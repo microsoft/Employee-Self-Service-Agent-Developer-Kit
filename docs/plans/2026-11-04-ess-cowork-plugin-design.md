@@ -367,7 +367,7 @@ Preferred identity model: when the ESS Agent accesses Microsoft 365 information 
 Cowork user → Plugin authentication → MCP gateway → Delegated/OBO identity → Work IQ → ESS Agent
 ```
 
-The exact token-exchange model depends on the supported Work IQ and Cowork/MCP authentication architecture.
+**Resolved during implementation:** this is a single Entra app registration, not two. On-Behalf-Of requires the inbound assertion token's audience to match the app performing the OBO exchange, so the app Cowork requests a token for (via its `OAuthPluginVault` connector) and the app the gateway uses to run the OBO exchange to Work IQ must be the same registration — it exposes an `access_as_user` scope (what Cowork authenticates against) and holds the admin-consented `WorkIQAgent.Ask` delegated permission (what the OBO exchange trades that token for). Splitting these into two registrations, as an earlier draft of this design assumed, breaks silently: Cowork surfaces it only as a generic tool-call "server error," not an auth-specific one. See `sources/dev/tools/EssMcpGateway/DEPLOYMENT.md` (ESSVivaCopilot repo) for the concrete, deployed configuration.
 
 ## 18. Authorization
 
