@@ -2,7 +2,7 @@
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.28/MicrosoftTeams.schema.json",
   "manifestVersion": "1.28",
   "version": "1.0.0",
-  "id": "PLACEHOLDER-GUID-REPLACE-BEFORE-PROVISIONING",
+  "id": "81c220e9-a1cf-47d6-9098-968241f0d56c",
   "developer": {
     "name": "Employee Self Service",
     "websiteUrl": "https://www.microsoft.com",
@@ -38,7 +38,7 @@
           },
           "authorization": {
             "type": "OAuthPluginVault",
-            "referenceId": "PLACEHOLDER-REPLACE-WITH-OAUTH-CLIENT-REGISTRATION-ID"
+            "referenceId": "MjVhYWYwZTAtOTY2ZC00NTA4LWFiZjItN2VmNTY2Y2U5MjQwIyNkYjA3NDE1OC0zM2ExLTRlMjYtYmE2Yy1lMWMxYTUwMzBmYTY="
           }
         }
       }
