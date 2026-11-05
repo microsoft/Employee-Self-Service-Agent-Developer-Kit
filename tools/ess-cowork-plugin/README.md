@@ -36,12 +36,37 @@ All resolved:
 
 ## Validate
 
-If `wiqd` is available:
+`wiqd plugin validate` only works on projects `wiqd plugin create` scaffolded
+itself — it doesn't recognize this hand-authored package ("Not a plugin
+project"), and `wiqd plugin import` expects Open Plugin/Claude-plugin format,
+not a native M365 manifest. Use the Agents Toolkit CLI (`atk`) instead, per
+the hand-assembled path in
+[Build plugins for Copilot Cowork](https://learn.microsoft.com/en-us/copilot/cowork/cowork-plugin-development#step-7-test):
 
 ```powershell
-wiqd plugin validate --mode deep
+# Package (manifest v1.29 is URL-only for agentConnectors -- no tools/
+# folder or mcpToolDescription file needed; Cowork discovers tools
+# dynamically from the MCP server at runtime)
+Compress-Archive -Path manifest.json, color.png, outline.png, skills `
+  -DestinationPath appPackage.zip -Force
+
+# Sideload for personal testing (requires atk auth login m365 first)
+atk install --file-path appPackage.zip --scope Personal
 ```
 
-Otherwise, check manually against the manifest-level (ASKILL-M00x),
-package-level (ASKILL-P00x), and connector validation rules documented in
-[Build plugins for Copilot Cowork](https://learn.microsoft.com/en-us/copilot/cowork/cowork-plugin-development#validation-rules).
+Sideloaded in the test tenant (`a830edad9050849coepfAL7Jp42.onmicrosoft.com`)
+as `test_user_3@...`: `TitleId: T_49ce3c9d-f258-b794-ffe7-b9cd3c727024`,
+`AppId: 2e4b9142-d7cc-4293-873f-d6ddc00948cb`. Save these IDs for updating
+or uninstalling (`atk uninstall`).
+
+Note: `tools/employee-self-service-tools.json` (the `mcpToolDescription`
+file) is kept in this repo as documentation of the tool's schema, but is no
+longer referenced from `manifest.json` or included in the package -- it only
+mattered for manifest v1.28, where it was required and had to ship inside
+the ZIP.
+
+For a full static+package validation instead of a live sideload, check
+manually against the manifest-level (ASKILL-M00x), package-level
+(ASKILL-P00x), and connector validation rules documented in the same
+article's [Validation rules](https://learn.microsoft.com/en-us/copilot/cowork/cowork-plugin-development#validation-rules)
+section.

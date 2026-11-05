@@ -1,6 +1,6 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.28/MicrosoftTeams.schema.json",
-  "manifestVersion": "1.28",
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.29",
   "version": "1.0.0",
   "id": "81c220e9-a1cf-47d6-9098-968241f0d56c",
   "developer": {
@@ -33,9 +33,6 @@
       "toolSource": {
         "remoteMcpServer": {
           "mcpServerUrl": "https://test-ess-mcp-gateway.azurewebsites.net/mcp",
-          "mcpToolDescription": {
-            "file": "./tools/employee-self-service-tools.json"
-          },
           "authorization": {
             "type": "OAuthPluginVault",
             "referenceId": "MjVhYWYwZTAtOTY2ZC00NTA4LWFiZjItN2VmNTY2Y2U5MjQwIyNkYjA3NDE1OC0zM2ExLTRlMjYtYmE2Yy1lMWMxYTUwMzBmYTY="
