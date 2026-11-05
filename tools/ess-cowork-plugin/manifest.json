@@ -32,7 +32,7 @@
       "description": "Remote MCP gateway that routes scoped HR/IT/benefits questions to the Employee Self Service Core Declarative Agent via Work IQ A2A.",
       "toolSource": {
         "remoteMcpServer": {
-          "mcpServerUrl": "https://PLACEHOLDER-REPLACE-WITH-GATEWAY-HOST/mcp",
+          "mcpServerUrl": "https://test-ess-mcp-gateway.azurewebsites.net/mcp",
           "mcpToolDescription": {
             "file": "./tools/employee-self-service-tools.json"
           },
