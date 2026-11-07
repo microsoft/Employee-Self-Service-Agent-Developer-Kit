@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ESS Cowork plugin — final architecture</title>
+<style>
+  :root {
+    --fg: #1b1f24;
+    --bg: #ffffff;
+    --muted: #6b7280;
+    --accent: #b45309;
+    --ok: #059669;
+    --warn: #b91c1c;
+    --repo-a: #eef2ff;
+    --repo-a-border: #6366f1;
+    --repo-b: #ecfdf5;
+    --repo-b-border: #059669;
+    --cloud: #fff7ed;
+    --cloud-border: #ea580c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --fg: #e6e8eb;
+      --bg: #14171a;
+      --muted: #9aa1aa;
+      --accent: #f0a858;
+      --ok: #34d399;
+      --warn: #f87171;
+      --repo-a: #1e2240;
+      --repo-a-border: #818cf8;
+      --repo-b: #112d24;
+      --repo-b-border: #34d399;
+      --cloud: #2a1c10;
+      --cloud-border: #fb923c;
+    }
+  }
+  :root[data-theme="dark"] {
+    --fg: #e6e8eb;
+    --bg: #14171a;
+    --muted: #9aa1aa;
+    --accent: #f0a858;
+    --ok: #34d399;
+    --warn: #f87171;
+    --repo-a: #1e2240;
+    --repo-a-border: #818cf8;
+    --repo-b: #112d24;
+    --repo-b-border: #34d399;
+    --cloud: #2a1c10;
+    --cloud-border: #fb923c;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 24px 16px 48px;
+  }
+  figure { margin: 0 auto; max-width: 1200px; }
+  svg { width: 100%; height: auto; max-width: 100%; }
+  figcaption {
+    margin-top: 16px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+    max-width: 960px;
+  }
+  h1 {
+    font-size: 19px;
+    max-width: 960px;
+    margin: 0 auto 6px;
+  }
+  .subtitle {
+    font-size: 13px;
+    color: var(--muted);
+    max-width: 960px;
+    margin: 0 auto 20px;
+  }
+</style>
+</head>
+<body>
+<h1>ESS Cowork Plugin — final architecture</h1>
+<p class="subtitle">As deployed and verified against the real ESS HR agent in the test tenant.</p>
+<figure>
+  <svg viewBox="0 0 1240 900" role="img" aria-label="End-to-end architecture: a user's question in Copilot Cowork flows through the sideloaded ESS plugin's MCP connector, authenticated via OAuthPluginVault, into the ESS MCP Gateway hosted on Azure App Service. The gateway validates the request, performs an On-Behalf-Of token exchange using a single Entra app registration shared by both auth legs, then calls Work IQ's A2A endpoint directly at a preconfigured interface URL, bypassing unreliable per-agent discovery. Work IQ routes the call to the real ESS HR Declarative Agent, which currently fails inside Microsoft's own TuringBot backend because it is a mock test instance, not fully wired to a real HR data source.">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+      </marker>
+    </defs>
+
+    <!-- Repo boundary: plugin repo -->
+    <rect x="20" y="40" width="280" height="150" rx="10" fill="var(--repo-a)" stroke="var(--repo-a-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="36" y="62" font-size="11.5" fill="var(--repo-a-border)" font-weight="600">Employee-Self-Service-Agent-Developer-Kit</text>
+    <text x="36" y="76" font-size="10.5" fill="var(--repo-a-border)">(users/rarame/Coworkplugin)</text>
+
+    <!-- Repo boundary: gateway repo -->
+    <rect x="320" y="40" width="360" height="150" rx="10" fill="var(--repo-b)" stroke="var(--repo-b-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="336" y="62" font-size="11.5" fill="var(--repo-b-border)" font-weight="600">ESSVivaCopilot</text>
+    <text x="336" y="76" font-size="10.5" fill="var(--repo-b-border)">(users/rarame/ess-mcp-gateway)</text>
+
+    <!-- Cloud boundary: Azure -->
+    <rect x="320" y="210" width="500" height="260" rx="10" fill="var(--cloud)" stroke="var(--cloud-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="336" y="232" font-size="11.5" fill="var(--cloud-border)" font-weight="600">Azure — copilot-credits-rg (ESSDAEvalbilling)</text>
+
+    <!-- User -->
+    <rect x="40" y="260" width="110" height="46" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="95" y="288" font-size="12.5" text-anchor="middle">User</text>
+
+    <!-- Cowork -->
+    <rect x="190" y="260" width="130" height="46" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="255" y="282" font-size="12.5" text-anchor="middle">Copilot Cowork</text>
+    <text x="255" y="297" font-size="10" text-anchor="middle" fill="var(--muted)">(test tenant)</text>
+
+    <!-- Plugin box -->
+    <rect x="36" y="56" width="248" height="112" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="160" y="78" font-size="12.5" text-anchor="middle" font-weight="600">ESS Cowork Plugin</text>
+    <text x="160" y="94" font-size="10.5" text-anchor="middle" fill="var(--muted)">tools/ess-cowork-plugin/</text>
+    <rect x="50" y="102" width="220" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="160" y="120" font-size="10.5" text-anchor="middle">Skill: employee-self-service</text>
+    <rect x="50" y="136" width="220" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="160" y="154" font-size="10.5" text-anchor="middle">Connector: remote MCP (v1.29)</text>
+
+    <!-- App Service plan box -->
+    <rect x="336" y="248" width="468" height="202" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="570" y="270" font-size="12" text-anchor="middle" font-weight="600">ess-mcp-gateway-plan (Linux, West US 2)</text>
+
+    <!-- Gateway app box -->
+    <rect x="352" y="284" width="436" height="150" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="570" y="304" font-size="12" text-anchor="middle" font-weight="600">test-ess-mcp-gateway (App Service)</text>
+    <text x="570" y="318" font-size="9.5" text-anchor="middle" fill="var(--muted)">gunicorn + aiohttp · image from essmcpgatewayacr</text>
+
+    <rect x="366" y="326" width="195" height="92" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="463" y="340" font-size="10" text-anchor="middle" font-weight="600">app.py</text>
+    <text x="463" y="353" font-size="9.5" text-anchor="middle" fill="var(--muted)">POST /mcp · GET /health</text>
+    <text x="463" y="366" font-size="9.5" text-anchor="middle" fill="var(--muted)">protocol.py (JSON-RPC)</text>
+    <text x="463" y="379" font-size="9.5" text-anchor="middle" fill="var(--muted)">tool.py: ask_employee_</text>
+    <text x="463" y="391" font-size="9.5" text-anchor="middle" fill="var(--muted)">self_service (validation)</text>
+    <text x="463" y="407" font-size="9.5" text-anchor="middle" fill="var(--ok)" font-weight="600">timeouts + clear errors</text>
+
+    <rect x="572" y="326" width="200" height="92" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="672" y="340" font-size="10" text-anchor="middle" font-weight="600">workiq_adapter.py</text>
+    <text x="672" y="353" font-size="9.5" text-anchor="middle" fill="var(--muted)">EssAgentClient</text>
+    <text x="672" y="366" font-size="9.5" text-anchor="middle" fill="var(--ok)">interface_url preset</text>
+    <text x="672" y="378" font-size="9.5" text-anchor="middle" fill="var(--muted)">(discovery skipped —</text>
+    <text x="672" y="390" font-size="9.5" text-anchor="middle" fill="var(--muted)">per-agent 404s unreliably)</text>
+    <text x="672" y="404" font-size="9.5" text-anchor="middle" fill="var(--muted)">SendMessage + GetTask poll</text>
+
+    <!-- Entra app registration box (spans both legs) -->
+    <rect x="860" y="60" width="340" height="150" rx="8" fill="var(--cloud)" stroke="var(--cloud-border)" stroke-width="1.5" />
+    <text x="1030" y="82" font-size="12" text-anchor="middle" font-weight="600">Entra app registration (single)</text>
+    <text x="1030" y="97" font-size="9.5" text-anchor="middle" fill="var(--muted)">a2388eb3-7d20-43c8-a8b7-fcd02fe3b19f</text>
+    <rect x="876" y="108" width="300" height="34" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="1026" y="122" font-size="10" text-anchor="middle">Exposes scope: access_as_user</text>
+    <text x="1026" y="134" font-size="9" text-anchor="middle" fill="var(--muted)">(what Cowork requests — leg A)</text>
+    <rect x="876" y="150" width="300" height="48" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="1026" y="166" font-size="10" text-anchor="middle">Delegated permission: WorkIQAgent.Ask</text>
+    <text x="1026" y="179" font-size="9" text-anchor="middle" fill="var(--ok)">admin-consented · used for OBO (leg B)</text>
+    <text x="1026" y="191" font-size="9" text-anchor="middle" fill="var(--muted)">same app, both roles — required for OBO</text>
+
+    <!-- Work IQ -->
+    <rect x="900" y="300" width="260" height="90" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="1030" y="322" font-size="12" text-anchor="middle" font-weight="600">Work IQ A2A</text>
+    <text x="1030" y="338" font-size="9.5" text-anchor="middle" fill="var(--muted)">workiq.svc.cloud.microsoft/a2a/…</text>
+    <text x="1030" y="352" font-size="9.5" text-anchor="middle" fill="var(--muted)">fixed interface URL (no discovery)</text>
+    <text x="1030" y="368" font-size="9.5" text-anchor="middle" fill="var(--muted)">SendMessage / GetTask (JSON-RPC)</text>
+    <text x="1030" y="382" font-size="9.5" text-anchor="middle" fill="var(--muted)">v1.0</text>
+
+    <!-- ESS HR Agent -->
+    <rect x="900" y="520" width="260" height="110" rx="8" fill="none" stroke="var(--accent)" stroke-width="2" />
+    <text x="1030" y="544" font-size="12.5" text-anchor="middle" font-weight="600" fill="var(--accent)">ESS Agent (HR)</text>
+    <text x="1030" y="560" font-size="9.5" text-anchor="middle" fill="var(--muted)">gptagent_copilotforemployee-</text>
+    <text x="1030" y="573" font-size="9.5" text-anchor="middle" fill="var(--muted)">selfservicehr.gpt.default</text>
+    <text x="1030" y="590" font-size="9.5" text-anchor="middle" fill="var(--muted)">"Employee Self-Service_NTTrust"</text>
+    <text x="1030" y="605" font-size="9.5" text-anchor="middle" fill="var(--muted)">mock/test instance</text>
+    <text x="1030" y="620" font-size="9.5" text-anchor="middle" fill="var(--warn)" font-weight="600">TuringBot backend currently fails →</text>
+
+    <!-- arrows: user -> cowork -->
+    <line x1="150" y1="283" x2="188" y2="283" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="169" y="275" font-size="9.5" text-anchor="middle">asks</text>
+
+    <!-- cowork -> plugin -->
+    <line x1="255" y1="258" x2="200" y2="170" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="250" y="210" font-size="9.5" text-anchor="middle">selects tool</text>
+
+    <!-- plugin -> gateway (leg A) -->
+    <line x1="284" y1="140" x2="434" y2="284" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <text x="330" y="190" font-size="10" font-weight="600">tools/call</text>
+    <text x="330" y="203" font-size="9" fill="var(--muted)">POST /mcp</text>
+    <text x="330" y="216" font-size="9" fill="var(--repo-a-border)" font-weight="600">auth: OAuthPluginVault</text>
+    <text x="330" y="228" font-size="9" fill="var(--muted)">(leg A — token aud =</text>
+    <text x="330" y="239" font-size="9" fill="var(--muted)">the one app registration)</text>
+
+    <!-- gateway -> entra registration (OBO exchange) -->
+    <line x1="788" y1="360" x2="862" y2="200" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <text x="835" y="280" font-size="10" font-weight="600" text-anchor="middle">OBO exchange</text>
+    <text x="835" y="293" font-size="9" fill="var(--muted)" text-anchor="middle">(auth.py: ObOTokenProvider)</text>
+    <text x="835" y="305" font-size="9" fill="var(--repo-b-border)" font-weight="600" text-anchor="middle">leg B — same app as leg A</text>
+
+    <!-- gateway -> workiq -->
+    <line x1="788" y1="400" x2="898" y2="370" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <text x="845" y="380" font-size="9.5" text-anchor="middle">Work IQ-scoped token</text>
+
+    <!-- workiq -> agent -->
+    <line x1="1030" y1="390" x2="1030" y2="518" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <text x="1055" y="460" font-size="10" font-weight="600">A2A request</text>
+
+    <!-- agent -> workiq response (dashed) -->
+    <line x1="995" y1="518" x2="995" y2="392" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+    <text x="965" y="460" font-size="9.5" text-anchor="middle" fill="var(--warn)">TASK_STATE_FAILED</text>
+
+    <!-- CI/CD: ACR build -->
+    <rect x="336" y="476" width="468" height="54" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="356" y="494" font-size="10.5" font-weight="600">essmcpgatewayacr (ACR)</text>
+    <text x="356" y="508" font-size="9.5" fill="var(--muted)">az acr build → image pulled by App Service (admin creds, no managed-identity RBAC available)</text>
+    <text x="356" y="520" font-size="9.5" fill="var(--muted)">no local Docker daemon in this environment — all builds run server-side</text>
+
+    <!-- Legend / notes box -->
+    <rect x="20" y="700" width="1180" height="170" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="40" y="724" font-size="12" font-weight="600">What changed to get here</text>
+    <text x="40" y="746" font-size="10.5" fill="var(--muted)">• One Entra app registration serves both auth legs — OBO requires the inbound token's audience to match the exchanging app; two separate registrations silently broke this.</text>
+    <text x="40" y="764" font-size="10.5" fill="var(--muted)">• Per-agent A2A discovery (GET .../well-known/agent-card.json) is unreliable — 404s even for Microsoft first-party agents with a valid token. ESS_AGENT_INTERFACE_URL bypasses it.</text>
+    <text x="40" y="782" font-size="10.5" fill="var(--muted)">• The real, working agent ID/interface URL came from Work IQ's authoritative GET /a2a/.agents listing and the interactive A2A demo — not from the mcp__workiq__list_agents surface.</text>
+    <text x="40" y="800" font-size="10.5" fill="var(--muted)">• SendMessage can return before a task finishes — ask() now polls GetTask until a terminal state, and surfaces TASK_STATE_FAILED's real message instead of returning blank.</text>
+    <text x="40" y="818" font-size="10.5" fill="var(--muted)">• Gateway hosted via az acr build + Azure App Service (West US 2 — East US had zero quota on this subscription); ACR admin credentials used since RBAC role assignment wasn't available to this account.</text>
+    <text x="40" y="836" font-size="10.5" fill="var(--muted)">• Current limitation: single ESS_AGENT_ID/ESS_AGENT_INTERFACE_URL pair per gateway deployment — serving multiple tenants needs per-request tenant resolution, not yet built.</text>
+    <text x="40" y="858" font-size="10.5" fill="var(--warn)" font-weight="600">• Remaining blocker: the test tenant's ESS HR agent is a mock/demo instance — it reaches a real backend call but that call fails inside Microsoft's own TuringBot service.</text>
+  </svg>
+  <figcaption>
+    End-to-end path: a user's question in Cowork is routed by the sideloaded ESS plugin's MCP
+    connector to the gateway (Azure App Service), authenticated via <strong>OAuthPluginVault</strong>.
+    The gateway performs an <strong>On-Behalf-Of</strong> exchange — using the <em>same</em> Entra
+    app registration that issued the inbound token — to get a Work IQ-scoped token, then calls
+    Work IQ's A2A endpoint directly at a preconfigured interface URL (bypassing per-agent discovery,
+    which proved unreliable). Work IQ routes the call to the real ESS HR Declarative Agent, which
+    is currently a mock/test instance and fails inside Microsoft's own backend — the one remaining
+    issue outside this project's code.
+  </figcaption>
+</figure>
+</body>
+</html>
