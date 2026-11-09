@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ESS shared gateway — runtime + maker architecture</title>
+<style>
+  :root {
+    --fg: #1b1f24;
+    --bg: #ffffff;
+    --muted: #6b7280;
+    --ok: #059669;
+    --warn: #b91c1c;
+    --runtime: #eef2ff;
+    --runtime-border: #6366f1;
+    --maker: #fdf2f8;
+    --maker-border: #db2777;
+    --cloud: #fff7ed;
+    --cloud-border: #ea580c;
+    --label-bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --fg: #e6e8eb;
+      --bg: #14171a;
+      --muted: #9aa1aa;
+      --ok: #34d399;
+      --warn: #f87171;
+      --runtime: #1e2240;
+      --runtime-border: #818cf8;
+      --maker: #2a1324;
+      --maker-border: #f472b6;
+      --cloud: #2a1c10;
+      --cloud-border: #fb923c;
+      --label-bg: #14171a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --fg: #e6e8eb;
+    --bg: #14171a;
+    --muted: #9aa1aa;
+    --ok: #34d399;
+    --warn: #f87171;
+    --runtime: #1e2240;
+    --runtime-border: #818cf8;
+    --maker: #2a1324;
+    --maker-border: #f472b6;
+    --cloud: #2a1c10;
+    --cloud-border: #fb923c;
+    --label-bg: #14171a;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 24px 16px 48px;
+  }
+  figure { margin: 0 auto; max-width: 1320px; }
+  svg { width: 100%; height: auto; max-width: 100%; }
+  figcaption {
+    margin-top: 16px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+    max-width: 1000px;
+  }
+  h1 { font-size: 19px; max-width: 1000px; margin: 0 auto 6px; }
+  .subtitle { font-size: 13px; color: var(--muted); max-width: 1000px; margin: 0 auto 20px; }
+</style>
+</head>
+<body>
+<h1>ESS Shared Gateway — Runtime + Maker Architecture (proposed)</h1>
+<p class="subtitle">One gateway, two tool families, two auth scopes, one workspace store added for maker state.</p>
+<figure>
+  <svg viewBox="0 0 1320 980" role="img" aria-label="A user or maker talks to Copilot Cowork, which selects either the ESS runtime plugin or the ESS maker plugin, both calling one shared MCP gateway. The gateway dispatches to either the read-only ask_employee_self_service tool, which calls Work IQ A2A, or to maker tools such as checkpoint, push, and run_eval, which call Power Platform and Dataverse APIs and read and write a persistent maker workspace store standing in for each maker's local working directory. Both tool families use On-Behalf-Of token exchange from the same shared Entra app registration, requesting different downstream scopes. Mutating maker tools are marked destructive and require explicit confirmation.">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+      </marker>
+    </defs>
+
+    <!-- ===== Top row: User + Cowork ===== -->
+    <rect x="40" y="20" width="150" height="50" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="115" y="50" font-size="12.5" text-anchor="middle">Maker / Employee</text>
+
+    <rect x="280" y="20" width="150" height="50" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="355" y="50" font-size="12.5" text-anchor="middle">Copilot Cowork</text>
+
+    <line x1="190" y1="45" x2="278" y2="45" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <rect x="195" y="15" width="78" height="16" fill="var(--label-bg)" />
+    <text x="234" y="27" font-size="9.5" text-anchor="middle">asks / builds</text>
+
+    <!-- ===== Plugins row ===== -->
+    <rect x="40" y="130" width="260" height="110" rx="8" fill="var(--runtime)" stroke="var(--runtime-border)" stroke-width="1.5" />
+    <text x="170" y="152" font-size="12.5" text-anchor="middle" font-weight="600">ESS Runtime Plugin</text>
+    <text x="170" y="167" font-size="10" text-anchor="middle" fill="var(--muted)">employee-facing, read-only</text>
+    <rect x="56" y="178" width="228" height="48" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="170" y="196" font-size="10" text-anchor="middle">Skill: employee-self-service</text>
+    <text x="170" y="212" font-size="10" text-anchor="middle">Connector → shared gateway</text>
+
+    <rect x="320" y="130" width="260" height="110" rx="8" fill="var(--maker)" stroke="var(--maker-border)" stroke-width="1.5" />
+    <text x="450" y="152" font-size="12.5" text-anchor="middle" font-weight="600">ESS Maker Plugin</text>
+    <text x="450" y="167" font-size="10" text-anchor="middle" fill="var(--muted)">31 ess-maker-skills, can mutate</text>
+    <rect x="336" y="178" width="228" height="48" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="450" y="196" font-size="10" text-anchor="middle">Skills: foundation-setup, connect,</text>
+    <text x="450" y="212" font-size="10" text-anchor="middle">topics, workflows, evaluations…</text>
+
+    <line x1="330" y1="70" x2="200" y2="128" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <line x1="360" y1="70" x2="420" y2="128" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <rect x="300" y="90" width="80" height="16" fill="var(--label-bg)" />
+    <text x="340" y="102" font-size="9.5" text-anchor="middle">selects skill</text>
+
+    <!-- ===== Shared Gateway box (Azure) ===== -->
+    <rect x="200" y="340" width="620" height="340" rx="10" fill="var(--cloud)" stroke="var(--cloud-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="220" y="366" font-size="12.5" fill="var(--cloud-border)" font-weight="600">Azure — Shared ESS MCP Gateway (App Service)</text>
+
+    <rect x="220" y="382" width="580" height="80" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="510" y="402" font-size="11.5" text-anchor="middle" font-weight="600">protocol.py — one JSON-RPC dispatch, one /mcp endpoint</text>
+    <text x="510" y="420" font-size="10" text-anchor="middle" fill="var(--muted)">Tool registry: ask_employee_self_service (read-only) · checkpoint · push · run_eval ·</text>
+    <text x="510" y="436" font-size="10" text-anchor="middle" fill="var(--muted)">create_topic · workday_connect · … (destructiveHint: true on mutating tools)</text>
+    <text x="510" y="452" font-size="9.5" text-anchor="middle" fill="var(--warn)">mutating tools require explicit user confirmation before running</text>
+
+    <rect x="220" y="478" width="280" height="76" rx="8" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="360" y="498" font-size="10.5" text-anchor="middle" font-weight="600">workiq_adapter.py</text>
+    <text x="360" y="514" font-size="9.5" text-anchor="middle" fill="var(--muted)">EssAgentClient</text>
+    <text x="360" y="528" font-size="9.5" text-anchor="middle" fill="var(--muted)">OBO scope: WorkIQAgent.Ask</text>
+    <text x="360" y="543" font-size="9.5" text-anchor="middle" fill="var(--muted)">(unchanged from today)</text>
+
+    <rect x="520" y="478" width="280" height="76" rx="8" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="660" y="498" font-size="10.5" text-anchor="middle" font-weight="600">maker_adapter.py (new)</text>
+    <text x="660" y="514" font-size="9.5" text-anchor="middle" fill="var(--muted)">wraps checkpoint/push/agentbuilder</text>
+    <text x="660" y="528" font-size="9.5" text-anchor="middle" fill="var(--muted)">OBO scope: Dataverse/Power Platform</text>
+    <text x="660" y="543" font-size="9.5" text-anchor="middle" fill="var(--muted)">(new downstream scope)</text>
+
+    <rect x="220" y="566" width="580" height="60" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="510" y="586" font-size="10.5" text-anchor="middle" font-weight="600">Maker Workspace Store (new) — Azure Files</text>
+    <text x="510" y="602" font-size="9.5" text-anchor="middle" fill="var(--muted)">per-maker mounted path: template-configs/ · workflows/ · .component-map.json · .baseline/ · .checkpoints/</text>
+    <text x="510" y="616" font-size="9.5" text-anchor="middle" fill="var(--muted)">replaces each maker's local agent.folder — scripts' file I/O unchanged, just redirected here</text>
+
+    <rect x="220" y="640" width="580" height="30" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="510" y="660" font-size="10" text-anchor="middle" fill="var(--muted)">No local MSAL token cache file anymore — replaced entirely by gateway's own OBO flow</text>
+
+    <!-- ===== Entra app registration ===== -->
+    <rect x="880" y="20" width="400" height="190" rx="8" fill="var(--cloud)" stroke="var(--cloud-border)" stroke-width="1.5" />
+    <text x="1080" y="44" font-size="12.5" text-anchor="middle" font-weight="600">Entra app registration (shared)</text>
+    <text x="1080" y="60" font-size="9.5" text-anchor="middle" fill="var(--muted)">one app, both tool families, both legs</text>
+    <rect x="896" y="72" width="368" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="1080" y="88" font-size="10" text-anchor="middle">Exposes scope: access_as_user (leg A)</text>
+    <text x="1080" y="102" font-size="9" text-anchor="middle" fill="var(--muted)">requested by both Cowork plugins</text>
+    <rect x="896" y="120" width="368" height="76" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="1080" y="137" font-size="10" text-anchor="middle" font-weight="600">Delegated permissions (leg B, per-tool):</text>
+    <text x="1080" y="153" font-size="9.5" text-anchor="middle" fill="var(--ok)">WorkIQAgent.Ask — for runtime tool</text>
+    <text x="1080" y="168" font-size="9.5" text-anchor="middle" fill="var(--ok)">Dataverse/Power Platform scope — for maker tools</text>
+    <text x="1080" y="183" font-size="9" text-anchor="middle" fill="var(--muted)">both admin-consented once per tenant</text>
+
+    <!-- ===== Downstream: Work IQ ===== -->
+    <rect x="900" y="330" width="220" height="100" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="1010" y="352" font-size="12" text-anchor="middle" font-weight="600">Work IQ A2A</text>
+    <text x="1010" y="370" font-size="9.5" text-anchor="middle" fill="var(--muted)">fixed interface URL</text>
+    <text x="1010" y="384" font-size="9.5" text-anchor="middle" fill="var(--muted)">SendMessage / GetTask</text>
+    <text x="1010" y="400" font-size="9.5" text-anchor="middle" fill="var(--ok)" font-weight="600">→ ESS Agent (HR)</text>
+    <text x="1010" y="416" font-size="9.5" text-anchor="middle" fill="var(--ok)">verified working</text>
+
+    <!-- ===== Downstream: Dataverse / Power Platform ===== -->
+    <rect x="900" y="560" width="220" height="100" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="1010" y="582" font-size="12" text-anchor="middle" font-weight="600">Dataverse /</text>
+    <text x="1010" y="596" font-size="12" text-anchor="middle" font-weight="600">Power Platform APIs</text>
+    <text x="1010" y="616" font-size="9.5" text-anchor="middle" fill="var(--muted)">botcomponents, workflows,</text>
+    <text x="1010" y="630" font-size="9.5" text-anchor="middle" fill="var(--muted)">template config records</text>
+    <text x="1010" y="646" font-size="9.5" text-anchor="middle" fill="var(--warn)" font-weight="600">mutated by push/checkpoint</text>
+
+    <!-- ===== Arrows: plugins -> gateway ===== -->
+    <line x1="170" y1="240" x2="420" y2="380" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <line x1="450" y1="240" x2="520" y2="378" stroke="currentColor" stroke-width="1.8" marker-end="url(#arrow)" />
+    <rect x="258" y="288" width="148" height="16" fill="var(--label-bg)" />
+    <text x="332" y="300" font-size="10" font-weight="600" text-anchor="middle">tools/call — POST /mcp</text>
+    <rect x="248" y="306" width="168" height="15" fill="var(--label-bg)" />
+    <text x="332" y="317" font-size="9.5" fill="var(--muted)" text-anchor="middle">auth: OAuthPluginVault (leg A)</text>
+
+    <!-- gateway -> entra (OBO) -->
+    <line x1="805" y1="460" x2="878" y2="160" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <rect x="800" y="285" width="90" height="16" fill="var(--label-bg)" />
+    <text x="845" y="297" font-size="9.5" text-anchor="middle">OBO exchange</text>
+    <rect x="788" y="302" width="114" height="15" fill="var(--label-bg)" />
+    <text x="845" y="313" font-size="9" fill="var(--muted)" text-anchor="middle">(scope chosen per tool)</text>
+
+    <!-- gateway -> workiq -->
+    <line x1="805" y1="430" x2="898" y2="390" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <rect x="802" y="398" width="96" height="15" fill="var(--label-bg)" />
+    <text x="850" y="409" font-size="9" text-anchor="middle">Work IQ-scoped token</text>
+
+    <!-- gateway -> dataverse -->
+    <line x1="805" y1="520" x2="898" y2="590" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <rect x="802" y="593" width="96" height="15" fill="var(--label-bg)" />
+    <text x="850" y="604" font-size="9" text-anchor="middle">Dataverse-scoped token</text>
+
+    <!-- ===== Notes ===== -->
+    <rect x="20" y="700" width="1280" height="280" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="40" y="726" font-size="13" font-weight="600">What's new vs. today's runtime-only gateway</text>
+    <text x="40" y="752" font-size="10.5" fill="var(--muted)">• Same app.py/protocol.py — just more tool classes registered alongside ask_employee_self_service.</text>
+    <text x="40" y="772" font-size="10.5" fill="var(--muted)">• Same Entra app registration — add a Dataverse/Power Platform delegated permission alongside WorkIQAgent.Ask, both admin-consented once.</text>
+    <text x="40" y="792" font-size="10.5" fill="var(--muted)">• New: Maker Workspace Store (Azure Files) replacing each maker's local agent.folder — scripts' file I/O logic is unchanged, only the path is redirected.</text>
+    <text x="40" y="812" font-size="10.5" fill="var(--muted)">• New: maker_adapter.py wraps the existing Python scripts (checkpoint.py, push.py, agentbuilder.py, eval_scenario.py, etc.) as MCP tool handlers.</text>
+    <text x="40" y="832" font-size="10.5" fill="var(--muted)">• Removed: the local MSAL token cache file (.local/.agentbuilder_token_cache.bin) — fully replaced by the gateway's own OBO flow, never written to the workspace.</text>
+    <text x="40" y="852" font-size="10.5" fill="var(--warn)" font-weight="600">• Mutating tools (push, checkpoint restore) are marked destructiveHint: true and require explicit user confirmation, per the design's existing consequential-action rule.</text>
+    <text x="40" y="878" font-size="10.5" fill="var(--muted)">• Blast-radius tradeoff accepted: one shared service now carries both read-only employee queries and tenant-mutating maker operations — mitigated by</text>
+    <text x="40" y="895" font-size="10.5" fill="var(--muted)">  per-tool authorization checks and confirmation gating, not physical separation.</text>
+    <text x="40" y="921" font-size="10.5" fill="var(--muted)">• Workspace scoping: one Azure Files path per maker identity (keyed by Entra object ID from the OBO token); no cross-maker locking needed since Cowork calls</text>
+    <text x="40" y="938" font-size="10.5" fill="var(--muted)">  within one conversation are sequential. No TTL/cleanup in v1 — checkpoints are meant to persist indefinitely across days, matching today's local-tool behavior.</text>
+    <text x="40" y="964" font-size="11" fill="var(--ok)" font-weight="600">• Not yet built: all of this is proposed design, not implemented. Next step is an implementation plan once this design is approved.</text>
+  </svg>
+  <figcaption>
+    Proposed design: the existing ESS runtime gateway is extended, not replaced. One shared
+    Azure App Service, one Entra app registration, one JSON-RPC dispatch — but two tool families
+    (read-only runtime queries vs. tenant-mutating maker-authoring operations), each using its own
+    OBO-exchanged downstream scope (Work IQ vs. Dataverse/Power Platform). The genuinely new piece
+    is the Maker Workspace Store, a cloud-backed filesystem standing in for each maker's local
+    working directory so checkpoint/baseline/component-map state persists across Cowork sessions
+    exactly as it does today locally.
+  </figcaption>
+</figure>
+</body>
+</html>
