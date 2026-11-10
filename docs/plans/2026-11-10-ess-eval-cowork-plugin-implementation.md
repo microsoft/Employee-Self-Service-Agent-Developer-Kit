@@ -9,24 +9,22 @@ Scope spans the same two repos/worktrees as the prior two plugins:
 
 Explicitly out of scope: anything already out of scope per the design (Section 5) — no changes to Copilot Studio's own eval authoring, no general-purpose pluggable rubric system, no custom A2A extension to add tool-trace support.
 
-## Phase 1 — Resolve the open items before writing code
+## Phase 1 — Resolve the open items before writing code (RESOLVED)
 
-Per the design's Section 13, these need real answers, not guesses:
-
-1. Read `solutions/ess-maker-skills/scripts/evaluation_runs.py` and `flightcheck/powerplatform_client.py`/`pp_admin_client.py` in full to extract the exact `testsets`/`testruns` API scope requirement, and confirm whether it's the same Dataverse/Power Platform OBO scope the maker-plugin design already introduces, or a distinct one requiring its own admin consent.
-2. Decide where the Eval Run Store lives: colocated with the Maker Workspace Store (Azure Files, new subfolder) vs. a lighter structured store (e.g., Azure Table Storage or a small SQL table) — the design notes eval-run state is more record-like than file-tree-like, which favors a structured store; confirm with whoever owns the gateway's Azure resources before committing.
-3. Pick the judge LLM/model and confirm its own cost/latency budget fits within the eval run's overall expected runtime for a realistic test-set size.
-4. Decide whether `start_eval_run` requires Cowork confirmation (it's not Dataverse-mutating, but does consume real cost) — a product/UX call, not a technical one.
+1. **Power Platform testsets/testruns scope — confirmed.** `evaluation_runs.py` routes every testsets/testruns call through `PowerPlatformClient` (`flightcheck/powerplatform_client.py`), which authenticates with scope `{audience}/.default` where `audience` resolves to the Power Platform API host (`api.powerplatform.com`, ring-dependent per `RING_CONFIG`), calling `/copilotstudio/environments/{environment_id}/...` paths. **This is a distinct resource from the Dataverse `{env_url}/user_impersonation` scope** the maker-plugin design uses for `push.py`/`checkpoint.py` — the eval plugin needs its **own** OBO scope on the shared Entra app registration, with its own tenant admin consent, not a reuse of the maker plugin's Dataverse permission.
+2. **Eval Run Store — decided: Azure Files, colocated with the Maker Workspace Store.** New subfolder per maker, alongside `template-configs/`, `.baseline/`, etc. (reuses existing infra rather than standing up a second storage type).
+3. **Judge model — decided: reuse whatever model is already available to this gateway's infrastructure** for other LLM-involving work, rather than introduce a new model dependency. Concrete model identity to confirm against actual available infra during Phase 5.
+4. **`start_eval_run` confirmation UX — still open**, deferred to implementation-time product judgment (Phase 6), not blocking earlier phases.
 
 ## Phase 2 — Power Platform testsets client + eval fetching
 
-1. Add a thin client to `EssMcpGateway/ess_mcp_gateway/` (e.g. `eval_sets_client.py`) wrapping the Power Platform `testsets`/`testruns` API calls, reusing the auth pattern confirmed in Phase 1 rather than reimplementing `evaluation_runs.py`'s logic from scratch.
+1. Add a thin client to `EssMcpGateway/ess_mcp_gateway/` (e.g. `eval_sets_client.py`) wrapping the Power Platform `testsets`/`testruns` API calls via the confirmed `{api.powerplatform.com-or-ring-variant}/.default` scope, reusing the auth pattern confirmed in Phase 1 rather than reimplementing `evaluation_runs.py`'s logic from scratch. Register this scope on the shared Entra app registration and get tenant admin consent before any live calls.
 2. Add the `list_eval_sets` MCP tool: lists available curated test sets, `readOnlyHint: true`.
 3. Unit tests: response parsing, error handling when the Power Platform API is unreachable or returns an unexpected shape — no silent fallback, matching the existing design principle.
 
 ## Phase 3 — Eval Run Store + async job tools
 
-1. Implement the store chosen in Phase 1, scoped per maker identity (Entra object ID from the OBO token) — same no-cross-maker-visibility principle as the Maker Workspace Store.
+1. Implement the Azure Files-backed store (per Phase 1's decision) as a new subfolder convention alongside the Maker Workspace Store, scoped per maker identity (Entra object ID from the OBO token) — same no-cross-maker-visibility principle as the Maker Workspace Store.
 2. Implement `start_eval_run`: validates the test-set selection, creates a run record (`status: "running"`), kicks off processing (likely as a background task within the gateway process, or a queued job — concrete mechanism to confirm during implementation since this affects how "kicks off server-side" is actually realized under aiohttp's request/response model), returns `run_id` immediately.
 3. Implement `check_eval_run_status`: given a `run_id` scoped to the calling maker, returns progress or full results once complete.
 4. Unit tests: run creation, status transitions, cross-maker isolation (a `run_id` from one maker's token must 404/unauthorized for another's).

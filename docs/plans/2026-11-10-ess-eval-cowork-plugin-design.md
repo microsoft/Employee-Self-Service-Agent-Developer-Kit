@@ -104,9 +104,10 @@ Every rubric checklist item listing "tool trace" as an evidence layer must there
 - **Integration test**: a full `start_eval_run` → `check_eval_run_status` round trip against a small real test set and the real ESS agent, confirming job-state persistence survives across separate tool calls (not just within one conversation turn).
 - **Adversarial**: confirm a `run_id` from one maker's session can't be used by another maker to read eval results they didn't start.
 
-## 13. Open Items to Confirm Before Implementation
+## 13. Open Items — Resolved
 
-- Exact Power Platform `testsets`/`testruns` API scope requirement — same open item already flagged in the maker-plugin implementation plan (Phase 1 there); confirm whether it's the same scope as Dataverse `botcomponents`/`workflows` access or a distinct one.
-- Where the Eval Run Store actually lives — likely colocated with the Maker Workspace Store (same Azure Files share, different subfolder), but could also be a lighter structured store (e.g., a small database table) given its contents are more record-like than file-tree-like. Needs a concrete choice during implementation, not assumed here.
-- Which LLM/model serves as the judge, and how its own cost/latency budget interacts with the job's overall runtime — not specified here.
-- Whether `start_eval_run` needs Cowork confirmation at all, given it's not destructive in the Dataverse-mutation sense but does consume real cost — a judgment call for implementation, not resolved in this design.
+- **Power Platform `testsets`/`testruns` API scope — confirmed distinct from Dataverse.** `evaluation_runs.py` routes these calls through `PowerPlatformClient` (`flightcheck/powerplatform_client.py`), authenticating with `{audience}/.default` where `audience` is the Power Platform API host (`api.powerplatform.com`, ring-dependent), calling `/copilotstudio/environments/{environment_id}/...`. This is **not** the same resource as the Dataverse `{env_url}/user_impersonation` scope the maker plugin uses for `push.py`/`checkpoint.py` — this plugin needs its own OBO scope and its own tenant admin consent.
+- **Eval Run Store — decided: Azure Files, colocated with the Maker Workspace Store** (new subfolder per maker, reusing existing infra).
+- **Judge model — decided: reuse an existing model already available to the gateway's infrastructure**, rather than introduce a new model dependency.
+- **`start_eval_run` confirmation UX — still open**, left to implementation-time product judgment.
+
