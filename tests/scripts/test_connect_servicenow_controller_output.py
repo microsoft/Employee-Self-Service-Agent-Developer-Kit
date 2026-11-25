@@ -24,6 +24,7 @@ def _output(result: dict[str, Any], command: str | None = None) -> dict[str, Any
 
 def _card(header: str, options: list[str] | None = None, body: str = "") -> dict:
     card: dict[str, Any] = {
+        "topic": "Agent choice",
         "header": header,
         "question": body or header,
         "allowFreeformInput": options is None,
@@ -82,7 +83,7 @@ def test_wait_cue_message_ends_turn_without_next_command(
     assert "afterReply" in out
 
 
-def test_pending_card_title_is_the_question_and_has_no_body() -> None:
+def test_pending_card_title_is_the_topic_and_message_is_the_question() -> None:
     out = _output(
         {
             "status": "input-required",
@@ -99,7 +100,8 @@ def test_pending_card_title_is_the_question_and_has_no_body() -> None:
     assert card["message"] == "Should we continue with ESS IT?"
     field = next(iter(card["requestedSchema"]["properties"].values()))
     assert "description" not in field
-    assert field["title"] == "Should we continue with ESS IT?"
+    assert field["title"] == "Agent choice"
+    assert field["title"] != card["message"]
     assert field["title"] not in {"Selection", "Input"}
     assert out["endTurn"] is False
     assert "pendingCard" in out["nextCommand"]
@@ -156,4 +158,5 @@ def test_agent_rules_pin_wait_and_card_behaviour() -> None:
     rules = " ".join(snow.AGENT_RULES)
     assert "endTurn is true" in rules
     assert "nextCommand" in rules
-    assert "card title is the question" in rules
+    assert "card title is a short topic" in rules
+    assert "message line is the question" in rules

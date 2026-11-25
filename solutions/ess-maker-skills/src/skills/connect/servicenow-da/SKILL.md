@@ -13,7 +13,7 @@ python scripts/connect_servicenow_da.py agent-chooser
 Show the exact returned `question`: a Yes/No card ("Connect {agent} to
 ServiceNow?") for the first prepared agent, never a list of agents. Its
 prepared-agent candidates come only from canonical HR/IT setup entries for the
-current bound workspace environment. The card title carries the agent's recorded
+current bound workspace environment. The card question carries the agent's recorded
 Copilot Studio display name only (no product suffix, ID, link, or slug); a
 product name or ordinal is added only when two candidates would otherwise read
 the same. They are prepared in this workspace, not every agent in the

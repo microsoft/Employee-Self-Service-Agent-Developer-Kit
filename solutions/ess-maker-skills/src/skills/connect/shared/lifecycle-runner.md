@@ -53,9 +53,10 @@ Other providers retain this runner's existing output.
 
 **Active ServiceNow question adapter:** Every DA ServiceNow interactive
 question remains a canonical
-`header`/`question`/`options`/`allowFreeformInput` object for business and
-state semantics. Before calling the actual tool, serialize that exact object
-unchanged to stdin for:
+`topic`/`header`/`question`/`options`/`allowFreeformInput` object for business
+and state semantics, where `topic` is a short (2-4 word) name for the step and
+`header` is the one-line question. Before calling the actual tool, serialize
+that exact object unchanged to stdin for:
 
 ```text
 python scripts/connect_servicenow_da.py --provider {PROVIDER} adapt-question
@@ -63,12 +64,13 @@ python scripts/connect_servicenow_da.py --provider {PROVIDER} adapt-question
 
 Require `schemaVersion: servicenow.ask-user-arguments.v1`, then call the
 active `ask_user` tool with the returned `askUserArguments` object verbatim.
-Do not recreate the schema. The adapter maps the canonical header to top-level
-`message` and to the response property `title` (the host shows the property
-title as the question, so it must never be a generic label such as
-"Selection"), emits explicit `oneOf` labels for options, and marks the
-response field required. Longer explanations stay in the chat message, not in
-the card. The actual callable contract is
+Do not recreate the schema. This matches the /setup card layout: the adapter
+maps the canonical `topic` to the response property `title` (the host shows
+the property title as the bold card title, so it must never be a generic label
+such as "Selection" and never repeat the question) and the canonical `header`
+(the question) to top-level `message`. It emits explicit `oneOf` labels for
+options and marks the response field required. Longer explanations stay in the
+chat message, not in the card. The actual callable contract is
 `{message, requestedSchema}`. `questions: [...]` is internal Agent Host output,
 not callable input. The canonical `allowFreeformInput` intent remains in the
 adapter envelope; the active host currently has a known defect that exposes
@@ -335,8 +337,9 @@ confirmation question through the active ServiceNow question adapter:
 ```json
 [
   {
-    "header": "Start connection",
-    "question": "Ready to start?",
+    "topic": "Start connection",
+    "header": "Ready to start?",
+    "question": "Confirm to begin the connection steps now.",
     "options": [
       { "label": "Yes, let's go" },
       { "label": "Not now" }

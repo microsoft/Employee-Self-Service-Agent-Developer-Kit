@@ -24,6 +24,7 @@ _MARKER = re.compile(
     re.DOTALL,
 )
 _ALLOWED_QUESTION_KEYS = {
+    "topic",
     "header",
     "question",
     "options",
@@ -84,8 +85,9 @@ def test_lifecycle_plan_confirmation_is_exact_and_separate_from_reply() -> None:
     assert _payloads(path) == [
         [
             {
-                "header": "Start connection",
-                "question": "Ready to start?",
+                "topic": "Start connection",
+                "header": "Ready to start?",
+                "question": "Confirm to begin the connection steps now.",
                 "options": [
                     {"label": "Yes, let's go"},
                     {"label": "Not now"},
@@ -356,13 +358,13 @@ def test_servicenow_questions_use_buttons_and_bounded_freeform() -> None:
             assert adapted["askUserArguments"]["requestedSchema"][
                 "required"
             ] == ["response"]
+            assert field["title"] == question["topic"]
+            assert field["title"] != question["header"]
             if question.get("options"):
-                assert field["title"] == "Selection"
                 assert [item["title"] for item in field["oneOf"]] == [
                     option["label"] for option in question["options"]
                 ]
             else:
-                assert field["title"] == "Input"
                 assert "oneOf" not in field
 
 
@@ -604,8 +606,9 @@ def test_topics_choice_is_a_yes_no_card_with_explanation_in_chat(
     )
     assert "<!-- visible-handoff-question:v1 -->" not in doc
     assert (
-        'the card title is the question "Should we enable the inactive '
-        'ServiceNow topics?" with exactly these short labels: **Yes** and '
+        'the card question is "Should we enable the inactive '
+        'ServiceNow topics?" under the topic title "Topic activation" with '
+        "exactly these short labels: **Yes** and "
         "**No**" in doc
     )
     assert "is sent as chat text, not in the card" in doc

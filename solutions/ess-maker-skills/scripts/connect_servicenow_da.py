@@ -853,16 +853,18 @@ def _validated_identity_requirement(
 
 def _native_question(
     *,
+    topic: str,
     header: str,
     question: str,
     option_labels: list[str] | None = None,
     allow_freeform_input: bool = False,
 ) -> dict[str, Any]:
-    if not header.strip() or not question.strip():
+    if not topic.strip() or not header.strip() or not question.strip():
         raise ServiceNowConnectError(
-            "Native question header and body must both be non-empty."
+            "Native question topic, header and body must all be non-empty."
         )
     payload: dict[str, Any] = {
+        "topic": topic,
         "header": header,
         "question": question,
         "allowFreeformInput": allow_freeform_input,
@@ -886,10 +888,15 @@ def adapt_question_to_ask_user(
     question: dict[str, Any],
 ) -> dict[str, Any]:
     canonical = copy.deepcopy(question)
+    topic = canonical.get("topic")
     header = canonical.get("header")
     body = canonical.get("question")
     allow_freeform = canonical.get("allowFreeformInput")
     options = canonical.get("options")
+    if not isinstance(topic, str) or not topic.strip():
+        raise ServiceNowConnectError(
+            "Canonical question topic must be a non-empty string."
+        )
     if not isinstance(header, str) or not header.strip():
         raise ServiceNowConnectError(
             "Canonical question header must be a non-empty string."
@@ -946,13 +953,12 @@ def adapt_question_to_ask_user(
             "A canonical question without options must allow freeform input."
         )
 
-    # The host renders the field title as the card's question (and in the
-    # answered summary), so it carries the question itself. The explanation
-    # (`question`) is sent as the agent's chat response, never repeated
-    # inside the card.
+    # Same layout as the /setup cards: the field title is a short topic and
+    # `message` is the question. The longer explanation (`question`) is sent
+    # as the agent's chat response, never repeated inside the card.
     field: dict[str, Any] = {
         "type": "string",
-        "title": header.strip(),
+        "title": topic.strip(),
     }
     if normalized_options:
         field["oneOf"] = normalized_options
@@ -991,6 +997,7 @@ def _identity_direct_questions(
     if stage == "entra":
         canonical = [
             _native_question(
+                topic="Entra reply",
                 header="What did your Entra administrator reply?",
                 question=(
                     "Paste your Entra administrator's non-sensitive reply, "
@@ -1006,6 +1013,7 @@ def _identity_direct_questions(
             normalize_client_id(captured_client_id)
             canonical = [
                 _native_question(
+                    topic="Claim name",
                     header="Which claim name did your Entra administrator confirm?",
                     question=(
                         "We have the Client ID. Next, we need the exact "
@@ -1028,6 +1036,7 @@ def _identity_direct_questions(
         if captured_user_field is None:
             canonical = [
                 _native_question(
+                    topic="User field",
                     header="Which User Field did your administrator select?",
                     question=(
                         "Ask your administrator which **User Field** they "
@@ -3327,6 +3336,7 @@ def _prepared_agent_result(choice: dict[str, Any]) -> dict[str, Any]:
 
 def _agent_link_question() -> dict[str, Any]:
     return {
+        "topic": "Agent link",
         "header": "What is the Copilot Studio link for the agent?",
         "question": (
             "Paste the full Copilot Studio link for the existing agent you "
@@ -3698,6 +3708,7 @@ def _product_not_prepared_result(product_word: str) -> dict[str, Any]:
         "branch": "requested-product-not-prepared",
         "requestedProduct": product_word.upper(),
         "question": {
+            "topic": "Agent link",
             "header": f"I can't find a prepared {label} agent in this workspace.",
             "question": (
                 f"Paste the link to your {label} agent and I'll set it up "
@@ -3964,6 +3975,7 @@ def _agent_candidate_result(
         "candidateIndex": index,
         "candidateCount": len(prepared_choices),
         "question": {
+            "topic": "Agent choice",
             "header": f"Connect {labels[index]} to ServiceNow?",
             "question": (
                 "This agent is prepared in this workspace. This is not a "
@@ -6425,6 +6437,7 @@ def _preflight_instance_question(
             "it when the connection is created."
         )
     manual_question = {
+        "topic": "ServiceNow instance",
         "header": f"Which ServiceNow instance should {agent_label} use?",
         "question": (
             "Send its public HTTPS URL, not credentials.\n\n"
@@ -6463,6 +6476,7 @@ def _instance_candidate_card(
         "No": "manual" if is_last else "next",
     }
     question = {
+        "topic": "ServiceNow instance",
         "header": (
             f"Should {agent_label} use the ServiceNow instance {candidate}?"
         ),
@@ -6642,6 +6656,7 @@ def _credential_candidate_questions(
         {
             "selectionKey": candidate["selectionKey"],
             "question": {
+                "topic": "Existing connection",
                 "header": f"Use the ServiceNow connection {candidate['label']}?",
                 "question": (
                     "It already uses Microsoft Entra ID User Login with the "
@@ -7081,6 +7096,7 @@ def portal_value_reuse_handoff(
         "nextSourceKey": next_source_key,
         "portalDecisionChoices": decision_choices,
         "question": {
+            "topic": "Portal URL reuse",
             "header": (
                 f"Reuse the saved employee portal URL "
                 f"{selected['portalUrl']}?"
@@ -7624,6 +7640,7 @@ def shared_reuse_handoff(
         "moreCandidates": len(candidates) > 1,
         "reuseDecisionChoices": decision_choices,
         "question": {
+            "topic": "Shared setup reuse",
             "header": (
                 f"Reuse the shared setup from your existing "
                 f"{source_label} agent?"
@@ -9843,6 +9860,7 @@ def portal_url_confirmation(
     return {
         "schemaVersion": "servicenow.portal-url-confirmation.v1",
         "portalUrl": normalized_url,
+        "topic": "Portal URL",
         "header": header,
         "question": question,
         "options": [
@@ -10463,6 +10481,7 @@ def topic_action_handoff(
         "actionResult": None,
         "replyBeforeQuestion": reply_before_question,
         "question": _native_question(
+            topic="Topic activation",
             header="Should we enable the inactive ServiceNow topics?",
             question=question,
             option_labels=["Yes", "No"],
@@ -10977,18 +10996,22 @@ def _business_group_availability_question(
 ) -> dict[str, Any]:
     copy_by_group = {
         "hr-prerequisite": {
+            "topic": "Admin availability",
             "question": "Is your ServiceNow administrator available to complete this step?",
         },
         "entra-identity": {
+            "topic": "Admin availability",
             "question": "Is your Microsoft Entra administrator available to complete this step?",
         },
         "servicenow-sso": {
+            "topic": "Admin availability",
             "question": (
                 "Is your ServiceNow administrator available to complete "
                 "this step?"
             ),
         },
         "maker-configuration": {
+            "topic": "Maker availability",
             "question": (
                 "Are you available, with the ESS Maker / Agent Developer "
                 "role, to complete this step?"
@@ -11001,6 +11024,7 @@ def _business_group_availability_question(
             "ServiceNow business-group availability copy is missing."
         )
     return _native_question(
+        topic=configured["topic"],
         header=configured["question"],
         question=str(group.get("label") or configured["question"]),
         option_labels=["Yes", "No"],
@@ -11486,6 +11510,7 @@ def _credential_completion_question() -> dict[str, Any]:
     so the maker confirms with an option instead of typing a reply.
     """
     return {
+        "topic": "Connection check",
         "header": (
             "Did you create the connection, and does Copilot Studio show it "
             "as Connected for this agent?"
@@ -15017,10 +15042,10 @@ AGENT_RULES = (
     "If endTurn is false, do NOT stop and do NOT wait: right after sending "
     "chatMessage, do exactly what nextCommand says in the same turn.",
     "When pendingCard is present, ask it with one ask_user call using "
-    "pendingCard.askUserArguments exactly as given: the card title is the "
-    "question, so add no body text, examples, or notes to the card; all "
-    "explanation was already sent in chatMessage. Option labels stay as "
-    "given (Yes/No or very short).",
+    "pendingCard.askUserArguments exactly as given: the card title is a "
+    "short topic and its message line is the question, so add no body text, "
+    "examples, or notes to the card; all explanation was already sent in "
+    "chatMessage. Option labels stay as given (Yes/No or very short).",
     "Run every command with the launcher resolved by /setup (py -3, "
     "python3, then python), never assuming bare `python`.",
     "Never edit lifecycle.json by hand; record results with "
