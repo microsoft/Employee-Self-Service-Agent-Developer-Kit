@@ -90,6 +90,14 @@ cancel/blocked Messages in the entry doc (blocker: say what to fix, ask the
 maker to fix it, then to tell me to finish setup and connect again; cancel:
 nothing to fix); never tell the maker to type `/setup`.
 
+A missing `.local/setup/config.json`, a controller crash with
+`ModuleNotFoundError`/`ImportError` (the launcher cannot import the kit's
+dependencies), or no working launcher is the same unprepared state: run the
+same automatic Setup handoff instead of stopping, never use the VS Code Python
+extension tools or another interpreter, and never tell the maker to type
+`/setup`. Connect itself does not create environments or install packages;
+Setup does.
+
 After selection, keep only invocation-local values:
 
 - `SELECTED_AGENT_ID`

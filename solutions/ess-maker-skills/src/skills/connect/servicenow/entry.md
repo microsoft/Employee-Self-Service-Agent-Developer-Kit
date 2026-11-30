@@ -16,9 +16,18 @@ Do not invoke `configurePythonEnvironment`, **Create Environment**, or any
 package-install tool, and do not create a new `.venv`. Use the launcher
 selected during setup (Windows: `py -3`, `python3`, then `python`;
 macOS or Linux: `python3`, then `python`), reuse that exact launcher for every
-command, and substitute it wherever a command shows `python`. If the launcher
-cannot import the kit's dependencies, stop and tell the maker to rerun
-`/setup`; do not repair the runtime from Connect.
+command, and substitute it wherever a command shows `python`. When Setup has
+not run yet and no launcher is recorded, try those launchers in that order and
+reuse the first that runs. Never use the VS Code Python extension tools
+(for example `getPythonEnvironmentInfo` or `getPythonExecutableCommand`) or any
+other interpreter. If the launcher cannot import the kit's dependencies (for
+example `ModuleNotFoundError: No module named 'requests'`) or the command
+crashes before returning JSON, the workspace is unprepared: do not repair the
+runtime from Connect, and never tell the maker to type `/setup`. Follow the
+automatic Setup handoff in **Choose the agent** (show its Message, then
+**Prepare the workspace for an integration** in `foundation-setup/SKILL.md`,
+which validates the runtime and installs the dependencies), then continue
+Connect with the launcher Setup resolved.
 
 **STOP — render before acting.** After every `resume-handoff` or `record-checkpoint-results`, your very next assistant message — before any other tool call — must contain `renderBlock.text` verbatim (the setup checklist; it already ends with the current step line). `renderBlock.text` is the only renderable field: never render anything under `internal`, never write your own checklist, and never add a Check/Status table. Never summarize it or write "render the plan" instead. Every turn that shows a step update must include the latest `renderBlock.text` verbatim; it is returned every time and never deduplicated, so never skip it or reuse an older copy. At the start of a fresh run `renderBlock.text` begins with the connection opening ("We'll connect ... so employees can ...", or "We'll add ..." when another ESS agent in the same environment already has shared sign-in setup); emit it verbatim as part of the same message, and never write your own opening or repeat it later. The Test-pane ready message in the current-task lead-in is controller-built: show it verbatim and never reword it, and when `record-test --result untested` or `--result empty` returns `message`, show that `message` verbatim (for `empty`, nothing is recorded and the Test step stays open; ask the result question again) and never claim the integration works. The portal URL question is controller-built plain chat text inside the current-task message: show it verbatim, end the turn, and wait for the Maker's typed reply (never call a question card for it). The portal URL confirmation question and options returned by `portal-url-confirmation` are controller-built: show them verbatim, and save nothing before the Maker selects Yes. This overrides the Message-block silence rule above.
 
