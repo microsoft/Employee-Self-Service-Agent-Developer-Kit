@@ -38,11 +38,15 @@ The selected entry point owns any metadata checks and missing-state handling.
   readiness blocker. A missing `.local` directory or a `Path does not exist`
   result is expected unprepared state, not a terminal Connect failure.
 - If the user typed `/connect servicenow`, or described ServiceNow work for the
-  ESS HR or ESS IT agent in plain words — connect or check ServiceNow, or a
-  request such as "We've now promoted ESS IT to Prod. Check ServiceNow there
-  too.", "deployed HR to Test", or "test the IT agent in Prod" — proceed with
+  ESS HR or ESS IT agent in plain words — connect or check ServiceNow (also
+  spelled "service now"), or a request such as "help me to connect service
+  now", "We've now promoted ESS IT to Prod. Check ServiceNow there too.",
+  "deployed HR to Test", or "test the IT agent in Prod" — proceed with
   `src/skills/connect/SKILL.md` and retain `servicenow` as the selected
-  integration. Follow `src/skills/connect/servicenow/entry.md`. When the request
+  integration. Follow `src/skills/connect/servicenow/entry.md`. This route
+  behaves exactly like `/connect servicenow`, even when setup is missing: the
+  entry point runs the automatic Setup handoff; do not show the setup-required
+  Message block or ask the maker to type `/setup`. When the request
   names Test or Prod (also as "there" after a promotion), the first controller
   commands are `agent-chooser`, then `discover-realm-target --realm <test|prod>`,
   then the destination check. Never ask the maker for an agent link, a URL, or
