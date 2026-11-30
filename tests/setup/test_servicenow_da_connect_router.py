@@ -1582,6 +1582,27 @@ def test_plain_servicenow_destination_requests_route_before_the_setup_gate() -> 
     assert "Never ask the maker for an agent link, a URL" in text
 
 
+def test_natural_language_servicenow_route_hands_off_to_setup_like_the_slash_path() -> None:
+    instructions = (_SOLUTION / ".github" / "copilot-instructions.md").read_text(
+        encoding="utf-8"
+    )
+    routes = instructions.split("### Setup-independent routes", 1)[1].split(
+        "### Setup gate for all other requests", 1
+    )[0]
+    bullet = " ".join(
+        routes.split("- If the user typed `/connect servicenow`", 1)[1]
+        .split("- If the user typed `/setup`", 1)[0]
+        .split()
+    )
+    assert '"help me to connect service now"' in bullet
+    assert 'spelled "service now"' in bullet
+    assert "behaves exactly like `/connect servicenow`, even when setup is missing" in bullet
+    assert "automatic Setup handoff" in bullet
+    assert "do not show the setup-required Message block" in bullet
+    assert "VS Code Python extension tools" in bullet
+    assert "ask the maker to type `/setup`" in bullet
+
+
 def test_no_doc_tells_the_model_to_ask_for_a_promoted_url_or_link() -> None:
     allowed = ("never", "do not", "don't", "not ", "without", "only the controller")
     pattern = re.compile(
