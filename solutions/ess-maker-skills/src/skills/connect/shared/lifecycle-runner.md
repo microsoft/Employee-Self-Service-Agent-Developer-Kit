@@ -339,7 +339,7 @@ confirmation question through the active ServiceNow question adapter:
   {
     "topic": "Start connection",
     "header": "Ready to start?",
-    "question": "Confirm to begin the connection steps now.",
+    "question": "Ready to start?",
     "options": [
       { "label": "Yes, let's go" },
       { "label": "Not now" }

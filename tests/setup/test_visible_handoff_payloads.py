@@ -87,7 +87,7 @@ def test_lifecycle_plan_confirmation_is_exact_and_separate_from_reply() -> None:
             {
                 "topic": "Start connection",
                 "header": "Ready to start?",
-                "question": "Confirm to begin the connection steps now.",
+                "question": "Ready to start?",
                 "options": [
                     {"label": "Yes, let's go"},
                     {"label": "Not now"},
@@ -106,7 +106,7 @@ def test_lifecycle_plan_confirmation_is_exact_and_separate_from_reply() -> None:
     )[0]
     assert "Ready to start?" not in ordinary_reply
     other_provider_section = plan_section.split("### Other providers", 1)[1]
-    assert other_provider_section.count("Ready to start?") == 1
+    assert other_provider_section.count("Ready to start?") == 2
     assert "DA ServiceNow business-group availability" in plan_section
 
 
