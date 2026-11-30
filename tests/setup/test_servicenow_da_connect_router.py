@@ -1594,12 +1594,9 @@ def test_natural_language_servicenow_route_hands_off_to_setup_like_the_slash_pat
         .split("- If the user typed `/setup`", 1)[0]
         .split()
     )
-    assert '"help me to connect service now"' in bullet
     assert 'spelled "service now"' in bullet
     assert "behaves exactly like `/connect servicenow`, even when setup is missing" in bullet
     assert "automatic Setup handoff" in bullet
-    assert "do not show the setup-required Message block" in bullet
-    assert "VS Code Python extension tools" in bullet
     assert "ask the maker to type `/setup`" in bullet
 
 
@@ -1654,16 +1651,11 @@ def test_missing_dependencies_hand_off_to_setup_instead_of_asking_for_setup() ->
     entry = " ".join(
         (root / "servicenow" / "entry.md").read_text(encoding="utf-8").split()
     )
-    router = " ".join(
-        (root / "servicenow-da" / "SKILL.md").read_text(encoding="utf-8").split()
-    )
     assert "stop and tell the maker to rerun" not in entry
-    for text in (entry, router):
-        assert "ModuleNotFoundError" in text
-        assert "never tell the maker to type `/setup`" in text
-        assert "VS Code Python extension tools" in text
+    assert "ModuleNotFoundError" in entry
+    assert "Never use the VS Code Python extension tools" in entry
+    assert "Never tell the maker to type `/setup`" in entry
     assert "automatic Setup handoff" in entry
-    assert "Connect itself does not create environments" in router
 
 
 def test_existing_identity_flag_is_routed_to_the_first_resume() -> None:

@@ -45,10 +45,8 @@ The selected entry point owns any metadata checks and missing-state handling.
   `src/skills/connect/SKILL.md` and retain `servicenow` as the selected
   integration. Follow `src/skills/connect/servicenow/entry.md`. This route
   behaves exactly like `/connect servicenow`, even when setup is missing: the
-  entry point runs the automatic Setup handoff for missing setup state or
-  missing dependencies, using only the launcher Setup resolves; do not show the
-  setup-required Message block, use the VS Code Python extension tools, or ask
-  the maker to type `/setup`. When the request
+  entry point runs the automatic Setup handoff; do not show the setup-required
+  Message block or ask the maker to type `/setup`. When the request
   names Test or Prod (also as "there" after a promotion), the first controller
   commands are `agent-chooser`, then `discover-realm-target --realm <test|prod>`,
   then the destination check. Never ask the maker for an agent link, a URL, or
