@@ -174,13 +174,16 @@ def public_plan(
     return result
 
 
-def agent_set_overview(evidence: OperationEvidence, catalog: Catalog) -> dict:
+def agent_set_overview(
+    evidence: OperationEvidence, catalog: Catalog, *, action: str | None = None,
+) -> dict:
     """Summarize present sets from one verified read, without planning a write."""
     snapshot = evidence.snapshot
     topics = {item.component_id: item for item in snapshot.evidence.topics}
+    definitions = catalog.document()["sets"]
     sets = []
     complete = True
-    for definition in catalog.document()["sets"]:
+    for definition in definitions:
         key = definition["key"]
         if f"set_absent:{key}" in snapshot.evidence.blockers:
             continue
@@ -203,10 +206,15 @@ def agent_set_overview(evidence: OperationEvidence, catalog: Catalog) -> dict:
             "topicCount": None if unresolved else len(identities),
             "state": state,
         })
+    desired = {"enable": "Enabled", "disable": "Disabled"}.get(action)
+    all_correct = bool(
+        desired and complete and sets and all(item["state"] == desired for item in sets)
+    )
     result = {
         "contractVersion": 1, "contractStatus": "provisional",
         "status": "sets_listed", "reason": "sets_listed",
-        "completed": False, "writeStatus": "not_attempted",
+        "completed": all_correct, "writeStatus": "not_attempted",
+        "action": action, "allAlreadyCorrect": all_correct,
         "target": {
             "tenantId": snapshot.evidence.target.tenant_id,
             "environmentId": snapshot.evidence.target.environment_id,
@@ -219,10 +227,33 @@ def agent_set_overview(evidence: OperationEvidence, catalog: Catalog) -> dict:
             "multiSelect": True,
             "options": [{"label": item["name"]} for item in sets],
             "allowFreeformInput": False,
-        } if complete and sets else None,
+        } if complete and sets and not all_correct else None,
         "warnings": list(snapshot.warnings),
         "availabilityDiagnostics": list(snapshot.evidence.blockers),
     }
+    if all_correct:
+        present_keys = {item["key"] for item in sets}
+        members = [
+            {"setKey": key, "schemaName": schema, "componentId": identity}
+            for key, schema, identity in snapshot.members if key in present_keys
+        ]
+        result.update(
+            status="already_correct", reason="already_correct",
+            plan={
+                "target": result["target"], "account": evidence.account_id,
+                "action": action, "selectedSets": [item["key"] for item in sets],
+                "setNames": {item["key"]: item["name"] for item in sets},
+                "setIntegrations": {
+                    item["key"]: item["integration"]["name"]
+                    for item in definitions if item["key"] in present_keys
+                },
+                "members": members,
+            },
+            topics=[
+                {"componentId": identity, "state": topics[identity].state, "status": "already_correct"}
+                for identity in sorted({item["componentId"] for item in members})
+            ],
+        )
     result["userMessage"] = result_text(result)
     return result
 

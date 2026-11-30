@@ -139,7 +139,9 @@ def validate_request(value: Any, *, list_sets: bool = False) -> dict[str, Any]:
             "invalid_request", "Provide one tenant, environment and agent ID."
         ) from exc
     action = value.get("action", "list" if list_sets else None)
-    if action not in (("list", "add") if list_sets else ("enable", "disable", "add")):
+    if action not in (
+        ("list", "enable", "disable", "add") if list_sets else ("enable", "disable", "add")
+    ):
         raise ManageTopicsError(
             "invalid_request", "Choose one action: add, enable or disable. Restore is not supported."
         )
@@ -497,7 +499,7 @@ def run_manage_topics(
                 result["callerContext"] = deepcopy(request["callerContext"])
                 return result
             if list_sets:
-                result = agent_set_overview(backend.read(), catalog)
+                result = agent_set_overview(backend.read(), catalog, action=request["action"])
                 result["callerContext"] = deepcopy(request["callerContext"])
                 return result
             if request["action"] == "add":
@@ -596,7 +598,7 @@ def _print_result(result: dict[str, Any], *, chat_output: bool) -> None:
         public = {key: result[key] for key in (
             "contractVersion", "status", "completed", "writeStatus", "userMessage",
             "reviewId", "expiresAt", "expiresInSeconds", "setCount", "discoveryComplete",
-            "selectionQuestion", "approvalQuestion",
+            "selectionQuestion", "approvalQuestion", "allAlreadyCorrect",
         ) if key in result}
         if "sets" in result:
             public["sets"] = [
