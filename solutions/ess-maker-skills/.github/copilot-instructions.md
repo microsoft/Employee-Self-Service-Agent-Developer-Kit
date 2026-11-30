@@ -98,7 +98,14 @@ The selected entry point owns any metadata checks and missing-state handling.
   `--list-agent-sets` to show the selected agent's live overview with friendly
   set names, present topic counts and Enabled/Disabled/Mixed/Unknown states.
   Listing stops without a set question or approval. For enable/disable with
-  unknown sets, pass that fresh result's `selectionQuestion` unchanged as
+  unknown sets, include the chosen `action` and omit `setKeys` in discovery.
+  If the fresh result's `allAlreadyCorrect` is true, render its `userMessage`
+  as the full "No change needed" report with zero changes, already-matching
+  count, target/account details and grouped per-topic result tables.
+  Stop without selection, review or approval; do not shorten it to an overview.
+  Empty, incomplete, Mixed
+  or Unknown evidence must not be treated as already matching.
+  Otherwise pass that fresh result's `selectionQuestion` unchanged as
   the sole next structured question. Picker options show only friendly set
   names for all four supported sets, without state/count suffixes or
   descriptions; keep counts and states in the overview only.

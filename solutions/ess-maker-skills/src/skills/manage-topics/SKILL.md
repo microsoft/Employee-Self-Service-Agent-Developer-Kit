@@ -306,8 +306,11 @@ selected agent's inventory using:
 
 Pass one JSON request on standard input containing `contractVersion: 1`,
 `target: {tenantId, environmentId, agentId}` and `entry: "direct"`.
-Omit `action` and `setKeys`; do not invent an enable/disable request to list
-sets. Keep private caller context in the calling conversation as below.
+Omit `setKeys`. For a listing request, omit `action`. For enable/disable
+without established sets, include the maker's chosen `action` (`enable` or
+`disable`) so discovery can recognize when every available set already
+matches. Discovery remains read-only and does not authorize changes.
+Keep private caller context in the calling conversation as below.
 Parse `MANAGE_TOPICS_RESULT_JSON:` and render `userMessage` verbatim.
 
 Run this fresh for the current invocation and selected target. Earlier chat
@@ -319,10 +322,23 @@ and aggregate state:
 topic is disabled; **Mixed** means both enabled and disabled; **Unknown** means a state or
 membership could not be resolved. Absent sets are omitted. Do not populate
 the overview from the source catalog alone or expand it into individual
-topic rows unless the maker explicitly requests topic details.
+topic rows unless the maker explicitly requests topic details or the helper
+returns the complete `already_correct` no-change report described below.
 
 For **List topic sets/current states**, stop after this overview. Do not
-ask for set selection or approval. For **Enable** or **Disable**, when
+ask for set selection or approval. For **Enable** or **Disable**, if
+`allAlreadyCorrect` is true, render the returned `already_correct`
+`userMessage` and stop
+without a set picker, review or approval. This requires nonempty, complete
+fresh discovery with every present member in the desired state. Empty,
+Mixed, Unknown or unresolved inventories must not take this shortcut.
+Keep the full "No change needed" report: zero changes, unique already-matching
+topic count, target/account details and grouped per-topic result tables.
+Do not replace it with an overview or a short message. This read-only result
+does not select or expand a write scope.
+Explicitly selected sets still use the normal fresh `--review` flow and
+its complete per-topic no-change results.
+Otherwise, when
 `discoveryComplete` is true and `sets` is nonempty, pass the helper's
 `selectionQuestion` unchanged as the sole next structured question. The
 helper supplies exactly one option per present set with only its friendly

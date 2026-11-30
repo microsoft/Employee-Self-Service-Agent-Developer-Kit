@@ -217,6 +217,81 @@ def test_agent_set_overview_distinguishes_smaller_sets_unknown_states_and_absenc
     backend.components.submit_state_payload.assert_not_called()
 
 
+@pytest.mark.parametrize("action,state", [("enable", "On"), ("disable", "Off")])
+@pytest.mark.parametrize("change", [None, "opposite", "mixed", "unknown", "ambiguous", "absent"])
+def test_action_aware_overview_skips_selection_only_when_all_present_sets_match(action, state, change):
+    states = dict.fromkeys(("a", "shared", "b"), state)
+    if change == "opposite":
+        states = dict.fromkeys(states, "Off" if state == "On" else "On")
+    elif change == "mixed":
+        states["b"] = "Off" if state == "On" else "On"
+    backend = dev_native_backend(selected=("alpha", "beta"), before=states)
+    body = deepcopy(next(backend.components.read_components.side_effect))
+    if change == "unknown":
+        body["botComponentChanges"][0]["component"].pop("status")
+    elif change == "ambiguous":
+        duplicate = deepcopy(body["botComponentChanges"][0])
+        duplicate["component"]["id"] = "duplicate"
+        body["botComponentChanges"].append(duplicate)
+    elif change == "absent":
+        body["botComponentChanges"] = body["botComponentChanges"][-1:]
+    backend.components.read_components.side_effect = [body]
+
+    result = agent_set_overview(backend.read(), backend.catalog, action=action)
+
+    assert result["allAlreadyCorrect"] is (change is None)
+    assert result["completed"] is (change is None)
+    assert result["writeStatus"] == "not_attempted"
+    if change is None:
+        assert result["status"] == "already_correct"
+        assert result["selectionQuestion"] is None
+        desired = "enabled" if action == "enable" else "disabled"
+        text = result["userMessage"]
+        assert text.startswith("## No change needed.\n\n**0 topics changed.**")
+        assert f"3 already {desired}, unchanged." in text
+        assert "- Agent:" in text and "- Environment:" in text and "- Account:" in text
+        assert "### Synthetic alpha" in text and "### Synthetic beta" in text
+        assert "Shared topics" in text
+        assert text.count(f"Already {desired} - unchanged") == 3
+        assert "| **#** | **Integration** | **Topic** | **Result** |" in text
+        assert "| **Topic set** |" not in text
+        assert "All available topic sets are already" not in text
+    else:
+        assert "No changes needed." not in result["userMessage"]
+        if change in ("opposite", "mixed", "unknown"):
+            assert result["selectionQuestion"]["options"] == [
+                {"label": "Synthetic alpha"}, {"label": "Synthetic beta"},
+            ]
+        else:
+            assert result["selectionQuestion"] is None
+    backend.components.read_components.assert_called_once()
+    backend.components.submit_state_payload.assert_not_called()
+
+
+@pytest.mark.parametrize("action,state", [("enable", "On"), ("disable", "Off")])
+def test_all_matching_report_omits_absent_sets_and_unrelated_topics(action, state):
+    backend = dev_native_backend(
+        selected=("alpha", "beta"), before=dict.fromkeys(("a", "shared", "b"), state),
+    )
+    body = deepcopy(next(backend.components.read_components.side_effect))
+    body["botComponentChanges"] = [
+        row for row in body["botComponentChanges"]
+        if row["component"]["id"] in ("a", "unrelated")
+    ]
+    backend.components.read_components.side_effect = [body]
+
+    result = agent_set_overview(backend.read(), backend.catalog, action=action)
+
+    assert result["status"] == "already_correct"
+    assert result["selectionQuestion"] is None
+    desired = "enabled" if action == "enable" else "disabled"
+    assert f"1 already {desired}, unchanged." in result["userMessage"]
+    assert f"| 1 | Synthetic | a | Already {desired} - unchanged |" in result["userMessage"]
+    assert "Synthetic beta" not in result["userMessage"]
+    assert "unrelated" not in result["userMessage"]
+    backend.components.submit_state_payload.assert_not_called()
+
+
 @pytest.mark.parametrize(("agent_schema", "expected"), [
     ("gptagent_copilotforemployeeselfservicehr", [
         ("workday-da-hr", "Workday HR Topics", "Enabled"),

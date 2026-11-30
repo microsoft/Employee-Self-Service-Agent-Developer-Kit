@@ -301,7 +301,7 @@ def test_agent_set_listing_cli_uses_read_only_discovery_without_set_keys_or_appr
 
 
 @pytest.mark.parametrize("update", [
-    {"action": "enable"}, {"action": "disable"}, {"action": "restore"}, {"setKeys": ["alpha"]},
+    {"action": "restore"}, {"setKeys": ["alpha"]},
 ])
 def test_agent_set_listing_rejects_mutation_or_selection_inputs_before_auth(request_value, update):
     value = {
@@ -309,6 +309,41 @@ def test_agent_set_listing_rejects_mutation_or_selection_inputs_before_auth(requ
     }
     with pytest.raises(entry.ManageTopicsError):
         entry.validate_request({**value, **update}, list_sets=True)
+
+
+@pytest.mark.parametrize("action,state", [("enable", "On"), ("disable", "Off")])
+def test_action_aware_listing_cli_returns_no_change_without_selection_or_review(
+    workspace, request_value, monkeypatch, capsys, action, state,
+):
+    from manage_topics_catalog import parse_catalog
+    from tests.scripts.test_manage_topics_runtime import SyntheticBackend, catalog_document, operation_evidence
+
+    calls = _auth(monkeypatch)
+    catalog = parse_catalog(catalog_document())
+    packet = operation_evidence(dict.fromkeys(("a", "shared", "b"), state), selected=("alpha", "beta"))
+    backend = SyntheticBackend([packet])
+    monkeypatch.setattr("manage_topics_catalog.load_catalog", lambda: catalog)
+    monkeypatch.setattr("manage_topics_native.NativeActionBackend", lambda *args: backend)
+    value = {key: item for key, item in request_value.items() if key != "setKeys"}
+    value["action"] = action
+    monkeypatch.setattr(entry.sys, "stdin", io.StringIO(json.dumps(value)))
+
+    assert entry.main(["--list-agent-sets", "--chat-output", "--workspace-root", str(workspace)]) == 0
+
+    result = json.loads(capsys.readouterr().out.removeprefix(entry.RESULT_MARKER))
+    assert result["status"] == "already_correct"
+    assert result["completed"] and result["allAlreadyCorrect"]
+    assert result["selectionQuestion"] is None
+    assert "approvalQuestion" not in result
+    assert result["writeStatus"] == "not_attempted"
+    desired = "enabled" if action == "enable" else "disabled"
+    assert result["userMessage"].startswith("## No change needed.\n\n**0 topics changed.**")
+    assert f"3 already {desired}, unchanged." in result["userMessage"]
+    assert result["userMessage"].count(f"Already {desired} - unchanged") == 3
+    assert "| **#** | **Integration** | **Topic** | **Result** |" in result["userMessage"]
+    assert calls[0][1]["allow_write"] is False
+    assert backend.reads == 1 and not backend.submissions
+    assert not (workspace / ".local" / "manage-topics").exists()
 
 
 def test_failed_agent_set_read_is_not_reported_as_an_empty_agent(workspace, request_value, monkeypatch):

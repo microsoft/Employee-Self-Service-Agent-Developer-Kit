@@ -22,6 +22,8 @@ is unknown, ask Enable/Disable/List in that order, keeping the host's
 `--list-agent-sets` for the currently selected agent before any set picker.
 If the action is already known but sets are unknown, run that same fresh
 discovery before asking for sets.
+For enable/disable discovery, include the chosen `action` in the input
+and omit `setKeys`; plain listing omits both.
 
 Use the actual question as both `header` and `question` so it appears in the
 card's top row, not under a generic "Manage topics", "Topic sets" or
@@ -29,7 +31,13 @@ card's top row, not under a generic "Manage topics", "Topic sets" or
 Do not add a separate question or option-summary paragraph. Read the answer
 under the exact supplied `header`, not the former generic title.
 
-Render the returned `userMessage`. For enable/disable, pass the returned
+Render the returned `userMessage`. If `allAlreadyCorrect` is true, stop:
+every available set already matches the chosen action, so no selection,
+review or approval is needed. Show the complete returned "No change needed"
+report with zero changes, already-matching count, target/account details and
+grouped per-topic result tables, not a short message or set overview.
+Never infer this from empty, incomplete,
+Mixed or Unknown evidence. Otherwise, for enable/disable, pass the returned
 `selectionQuestion` unchanged as the sole next structured question. Its
 options contain only friendly set names, without state/count suffixes or
 descriptions; keep counts and states in the overview only. This applies to
