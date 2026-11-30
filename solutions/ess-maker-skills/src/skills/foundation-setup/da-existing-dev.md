@@ -160,7 +160,13 @@ setup readiness. For ordinary standalone setup, continue below.
 
 After every successful `attach` or unchanged existing-workspace resume, run the two setup-readiness FlightChecks and the broad connection diagnostic for the exact agent. Attempt every check whose prerequisites remain available and present all three together.
 
-Run each checkpoint into its dedicated local evidence folder:
+Invoke `src/skills/flightcheck/SKILL.md` once for this whole readiness batch:
+pass the retained target/account, required checkpoints `DA-AGENT-001`,
+`DA-CONN-*`, and `DA-CONTENT-001`, and `resultContract: setup-maintenance`.
+FlightCheck owns backend selection; do not select a mode/version or substitute
+the hosted `setup` scenario here. Provide these unchanged local execution
+recipes and dedicated evidence folders to FlightCheck, rather than executing
+the checks independently in this skill:
 
 ```text
 python scripts/flightcheck/cli.py --checkpoint DA-AGENT-001 --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-AGENT-001
@@ -169,6 +175,12 @@ python scripts/flightcheck/cli.py --checkpoint DA-CONTENT-001 --preferred-userna
 ```
 
 Retain `--preferred-username "{SETUP_ACCOUNT}"` on every setup-owned FlightCheck, including retries and rechecks. Use the current selected account after an account change.
+
+Consume the returned evidence with the existing maintenance and progress rules
+below. A blocked FlightCheck handoff without compatible reports leaves these
+readiness steps pending; never pass a raw hosted response to the maintenance
+parser or synthesize a successful report. Completed workspace preparation and
+other completed steps remain intact.
 
 FlightCheck resolves the ring from the explicit ring persisted by setup and validates it against the canonical Power Platform environment endpoint using `ring_from_environment_host()`. If the ring is missing, malformed, or contradictory, do not assume production. Ask the maker to confirm whether the environment uses **prod**, **preprod**, or **test**, then rerun the affected checkpoint with `--ring "{CONFIRMED_RING}"`.
 
