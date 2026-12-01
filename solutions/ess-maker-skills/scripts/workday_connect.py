@@ -399,6 +399,13 @@ def _merge_entra_verification(
     partial = dict(
         state["phases"]["entra"]["administrator"]["partialEvidence"]
     )
+    supplied_application = verification.get("application")
+    if (
+        isinstance(supplied_application, Mapping)
+        and supplied_application.get("appId")
+        and supplied_application["appId"] != partial.get("applicationId")
+    ):
+        partial = {}
     merged = dict(verification)
     merged.setdefault(
         "tenantId",
@@ -423,6 +430,10 @@ def _merge_entra_verification(
     application_value = merged.get("application")
     if application_value is None or isinstance(application_value, Mapping):
         application = dict(application_value or {})
+        same_application = (
+            not application.get("appId")
+            or application["appId"] == partial.get("applicationId")
+        )
         for target, source in (
             ("displayName", "applicationDisplayName"),
             ("appId", "applicationId"),
@@ -431,14 +442,8 @@ def _merge_entra_verification(
             ("identifierUris", "applicationIdentifierUris"),
             ("replyUrls", "applicationReplyUrls"),
         ):
-            application.setdefault(target, partial.get(source))
-        app_id = str(application.get("appId") or "").strip()
-        workday_tenant = str(scope.get("workdayTenant") or "").strip()
-        if not application.get("identifierUris") and app_id and workday_tenant:
-            application["identifierUris"] = [
-                workday_saml_entity_id(workday_tenant),
-                f"api://{app_id}",
-            ]
+            if same_application:
+                application.setdefault(target, partial.get(source))
         reply_url = str(
             merged.get("replyUrl") or partial.get("replyUrl") or ""
         ).strip()
@@ -465,6 +470,11 @@ def _merge_entra_verification(
         ("checks", "entraChecks"),
     ):
         merged.setdefault(key, partial.get(partial_key))
+    if isinstance(verification.get("checks"), Mapping):
+        merged["checks"] = {
+            **(partial.get("entraChecks") or {}),
+            **verification["checks"],
+        }
     if expected_tenant_id:
         merged.setdefault(
             "microsoftEntraIdentifier",
@@ -784,6 +794,8 @@ def _record_entra(
         once_per_lifecycle=True,
     )
     store.set_phase_status("entra", "complete")
+    if store.load()["phases"]["workday-admin"]["status"] == "complete":
+        store.capture_tenant_foundation()
     return {
         "verified": True,
         "tenantFoundationReused": False,

@@ -199,8 +199,10 @@ This applies to all three federation guides below.
 3. **Configure tenant security.** Return to **Edit Tenant Setup - Security**.
    Enable **OAuth 2.0 Clients Enabled** and **SAML**. In SAML Setup, set the
    exact Service Provider ID to
-   `http://www.workday.com/{workdayTenant}`. Do not use
-   `api://{entraAppId}` in that Workday field. Set the identity-provider SSO
+   `http://www.workday.com/{workdayTenant}` for this documented setup.
+   Preserve existing working SSO; do not replace this value with a generated
+   Entra URI. This field's role does not establish which Entra aliases the
+   connector supports. Set the identity-provider SSO
    service URL to the packet's exact **Login URL** and the sign-on redirect URL
    to the packet's exact **Reply URL**.
 4. **Reuse or register the employee API client.** First inspect the approved
