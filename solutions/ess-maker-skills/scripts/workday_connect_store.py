@@ -1005,7 +1005,8 @@ def _initialize_promoted_target_from_foundation_in_state(
         foundation, foundation.get("identifiers") or {}
     ):
         raise WorkdayConnectStoreError(
-            "Confirm the actual SAML Identifier and connector resource URI "
+            "Confirm the actual SAML Identifier, connector resource URI, and "
+            "Application ID URI "
             "before reusing this legacy tenant foundation. Preserve existing SSO."
         )
     target = state["targets"].get(realm)
@@ -1617,7 +1618,7 @@ class WorkdayConnectStore:
                 if "applicationReplyUrls" in incoming and "replyUrl" not in incoming:
                     partial.pop("replyUrl", None)
                 retained_checks = partial.get("entraChecks") or {}
-                for field in ("samlIdentifier", "connectorResourceUri"):
+                for field in ENTRA_OBSERVED_IDENTIFIERS:
                     if (
                         {field, "entraChecks"} & set(administrator["invalidFields"])
                         or partial.get(field)

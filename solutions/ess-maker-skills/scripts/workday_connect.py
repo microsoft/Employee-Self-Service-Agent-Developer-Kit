@@ -401,7 +401,7 @@ def _merge_entra_verification(
     retained_checks = partial.get("entraChecks")
     if isinstance(retained_checks, Mapping):
         retained_checks = dict(retained_checks)
-        for field in ("samlIdentifier", "connectorResourceUri"):
+        for field in ("samlIdentifier", "connectorResourceUri", "applicationIdUri"):
             check = retained_checks.get(field) or {}
             if (
                 {field, "entraChecks"} & set(administrator["invalidFields"])
@@ -447,6 +447,10 @@ def _merge_entra_verification(
     application_value = merged.get("application")
     if application_value is None or isinstance(application_value, Mapping):
         application = dict(application_value or {})
+        same_application = (
+            not application.get("appId")
+            or application["appId"] == partial.get("applicationId")
+        )
         for target, source in (
             ("displayName", "applicationDisplayName"),
             ("appId", "applicationId"),
@@ -456,10 +460,8 @@ def _merge_entra_verification(
             ("samlIdentifiers", "applicationSamlIdentifiers"),
             ("replyUrls", "applicationReplyUrls"),
         ):
-            application.setdefault(target, partial.get(source))
-        app_id = str(application.get("appId") or "").strip()
-        if not application.get("identifierUris") and app_id:
-            application["identifierUris"] = [f"api://{app_id}"]
+            if same_application:
+                application.setdefault(target, partial.get(source))
         if application:
             merged["application"] = application
     certificate_value = merged.get("certificate")
@@ -805,6 +807,8 @@ def _record_entra(
         once_per_lifecycle=True,
     )
     store.set_phase_status("entra", "complete")
+    if store.load()["phases"]["workday-admin"]["status"] == "complete":
+        store.capture_tenant_foundation()
     return {
         "verified": True,
         "tenantFoundationReused": False,

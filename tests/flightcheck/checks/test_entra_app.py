@@ -787,8 +787,9 @@ class TestSigningOption:
             "00000000-0000-0000-0000-000000000000/saml2" in result.remediation
         )
         assert (
-            "api://11111111-1111-1111-1111-111111111111" in result.remediation
+            "api://11111111-1111-1111-1111-111111111111" not in result.remediation
         )
+        assert "SP audience" not in result.remediation
         assert "federationmetadata" in result.remediation
 
 

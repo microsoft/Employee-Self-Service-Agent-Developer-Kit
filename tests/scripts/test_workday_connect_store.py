@@ -1240,6 +1240,11 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
                 "provenance": "administrator-attestation",
                 "observedValue": identifiers["connectorResourceUri"],
             },
+            "applicationIdUri": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": identifiers["entraAppIdUri"],
+            },
         }
         import workday_connect_model as model
 
@@ -1253,6 +1258,7 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
                 substage,
                 valid_fields={
                     "applicationId": identifiers["entraAppId"],
+                    "applicationIdUri": identifiers["entraAppIdUri"],
                     "samlIdentifier": identifiers["workdaySamlEntityId"],
                     "connectorResourceUri": identifiers["connectorResourceUri"],
                     "entraChecks": evidence["checks"],
@@ -1383,7 +1389,7 @@ def test_promoted_target_reuses_complete_tenant_foundation(
 
 
 @pytest.mark.parametrize(
-    "field", ["samlIdentifier", "connectorResourceUri"]
+    "field", ["samlIdentifier", "connectorResourceUri", "applicationIdUri"]
 )
 def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path, field):
     import workday_connect_model as model

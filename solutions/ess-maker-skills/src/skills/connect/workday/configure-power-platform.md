@@ -170,6 +170,13 @@ These values were collected during the administrator handoffs. Do not ask
 the maker or administrator to provide them again. If any value is missing,
 return to the affected administrator evidence step rather than guessing.
 
+The resource URL selects the Entra resource used for the SAML token exchange.
+Do not assume HTTP and `api://` values are interchangeable or that every alias
+is unsupported. Alternative arrangements require API Hub owner confirmation
+of resource resolution and SAML audience behavior. After configuration, verify
+fresh connection authentication and an authorized employee Workday operation
+in approved non-production; **Connected** alone does not establish success.
+
 Then give the maker this creation process:
 
 1. Show a **Create Workday connection** link using the environment-scoped

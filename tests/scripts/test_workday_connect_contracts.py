@@ -90,6 +90,11 @@ def _entra_checks():
             "provenance": "administrator-attestation",
             "observedValue": "http://www.workday.com/contoso_impl",
         },
+        "applicationIdUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "api://44444444-4444-4444-4444-444444444444",
+        },
         "samlMode": {
             "outcome": "verified",
             "provenance": "microsoft-graph",
@@ -352,6 +357,7 @@ Authorized connector: Yes, confirmed
 Permissions and consent: Yes, permissions and consent are confirmed
 Employee assignment: Yes, access is confirmed or assignment is not required
 Connector resource URI: http://www.workday.com/contoso_impl
+Application ID URI: api://44444444-4444-4444-4444-444444444444
 """
 
 
@@ -1101,13 +1107,7 @@ def test_entra_handoff_selects_only_exact_service_provider_id():
     assert handoff["identifiers"]["workdaySamlEntityId"] == (
         "http://www.workday.com/contoso_impl"
     )
-    assert handoff["identifiers"]["entraAppIdUri"] == (
-        "api://44444444-4444-4444-4444-444444444444"
-    )
-    assert (
-        handoff["identifiers"]["workdaySamlEntityId"]
-        != (handoff["identifiers"]["entraAppIdUri"])
-    )
+    assert handoff["identifiers"]["entraAppIdUri"] is None
     assert "planHash" not in handoff
 
 
@@ -1275,6 +1275,7 @@ App ID: d64a50b6-f92c-43af-be17-53132d75b94d
 SAML Identifier (Entity ID): http://www.workday.com/contoso_impl
 Connector resource URI: http://www.workday.com/contoso_impl
 Reply URLs: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
+Application ID URI: http://www.workday.com/contoso_impl
 Reply URL: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
 Name ID source: user.userprincipalname
 SAML signing: Sign SAML response and assertion
@@ -1454,8 +1455,8 @@ def test_entra_verification_accepts_reduced_guided_evidence():
     assert "scopeGuid" not in result["identifiers"]
     assert "validFrom" not in result["identifiers"]["signingCertificate"]
     assert "certificateValidFrom" not in result["partialEvidence"]
-    assert result["partialEvidence"]["applicationIdentifierUris"] == [f"api://{app_id}"]
     assert "replyUrl" not in result["identifiers"]
+    assert "applicationIdentifierUris" not in result["partialEvidence"]
 
 
 def test_entra_verification_binds_reply_url_to_graph_evidence():
@@ -1875,7 +1876,7 @@ def test_workday_labeled_worksheet_rejects_incomplete_or_failed_evidence(
         )
 
 
-def test_workday_packet_rejects_identifier_aliasing():
+def test_workday_packet_accepts_matching_confirmed_identifiers():
     state = _state()
     state["identifiers"].update(
         {
@@ -1888,8 +1889,74 @@ def test_workday_packet_rejects_identifier_aliasing():
         }
     )
 
-    with pytest.raises(WorkdayConnectContractError, match="remain distinct"):
-        build_workday_admin_packet(state)
+    packet = build_workday_admin_packet(state)
+    assert packet["referenceValues"]["entraApplicationIdUri"] == (
+        packet["referenceValues"]["serviceProviderId"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("uri", "aliases"),
+    [
+        ("http://www.workday.com/contoso_impl", ["http://www.workday.com/contoso_impl"]),
+        ("api://44444444-4444-4444-4444-444444444444",
+         ["api://44444444-4444-4444-4444-444444444444"]),
+        ("https://example.com/workday", ["https://example.com/workday",
+                                        "http://www.workday.com/contoso_impl"]),
+    ],
+)
+def test_entra_uri_verification_preserves_explicit_value_and_aliases(uri, aliases):
+    verification = _entra_verification()
+    verification["application"]["identifierUris"] = aliases
+    verification["checks"]["applicationIdUri"]["observedValue"] = uri
+
+    result = validate_entra_verification(_state(), verification)
+
+    assert result["identifiers"]["entraAppIdUri"] == uri
+    assert result["partialEvidence"]["applicationIdentifierUris"] == aliases
+    assert result["evidence"]["checks"]["applicationIdUri"] == (
+        verification["checks"]["applicationIdUri"]
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "provenance", "wrong-app", "empty-list", "tenant"],
+)
+def test_entra_uri_verification_requires_bound_observed_evidence(failure):
+    verification = _entra_verification()
+    if failure == "missing":
+        verification["checks"].pop("applicationIdUri")
+    elif failure == "provenance":
+        verification["checks"]["applicationIdUri"].pop("provenance")
+    elif failure == "wrong-app":
+        verification["checks"]["applicationIdUri"]["observedValue"] = (
+            "https://example.com/another-application"
+        )
+    elif failure == "empty-list":
+        verification["application"]["identifierUris"] = []
+    else:
+        verification["tenantId"] = "another-tenant"
+
+    with pytest.raises(WorkdayConnectContractError):
+        validate_entra_verification(_state(), verification)
+
+
+def test_partial_uri_cannot_contradict_its_observed_evidence():
+    from workday_connect_administrator_contracts import (
+        validate_administrator_partial_evidence,
+    )
+
+    result = validate_administrator_partial_evidence(_state(), "entra", {
+        "applicationIdUri": "https://example.com/one",
+        "entraChecks": {"applicationIdUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "https://example.com/two",
+        }},
+    })
+    assert "applicationIdUri" in result["fieldErrors"]
+    assert "applicationIdUri" not in result["validFields"]
+    assert "entraChecks" not in result["validFields"]
 
 
 def test_workday_packet_preserves_non_tenant_derived_identifier():

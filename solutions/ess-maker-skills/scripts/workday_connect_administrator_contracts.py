@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from workday_connect_contract_common import (
     WorkdayConnectContractError,
     _absolute_https_url,
+    _application_id_uri,
     _certificate_thumbprint,
     _connector_resource_uri,
     _date_only,
@@ -114,6 +115,8 @@ def validate_administrator_partial_evidence(
                 return _safe_nonsecret_text(value, name)
             if name == "connectorResourceUri":
                 return _connector_resource_uri(value)
+            if name == "applicationIdUri":
+                return _application_id_uri(value)
             if name == "applicationReplyUrls":
                 reply_urls = _safe_string_list(
                     value,

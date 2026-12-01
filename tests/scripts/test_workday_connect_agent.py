@@ -99,6 +99,11 @@ def _entra_partial_evidence() -> dict:
                 "provenance": "administrator-attestation",
                 "observedValue": "http://www.workday.com/contoso_impl",
             },
+            "applicationIdUri": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": "api://44444444-4444-4444-4444-444444444444",
+            },
             "nameId": {
                 "outcome": "verified",
                 "provenance": "microsoft-graph",
@@ -135,6 +140,7 @@ def _entra_partial_evidence() -> dict:
         "applicationId": app_id,
         "samlIdentifier": "http://www.workday.com/contoso_impl",
         "connectorResourceUri": "http://www.workday.com/contoso_impl",
+        "applicationIdUri": f"api://{app_id}",
         "applicationDisplayName": "Workday",
         "applicationObjectId": (
             "55555555-5555-5555-5555-555555555555"
@@ -1873,6 +1879,9 @@ def test_entra_finalization_uses_retained_partial_evidence_and_replays(
             ],
         }
     )
+    changed_verification["checks"]["applicationIdUri"]["observedValue"] = (
+        "api://88888888-8888-8888-8888-888888888888"
+    )
     drift = workday_connect._record_entra(
         SimpleNamespace(
             verification_file=None,
@@ -1986,14 +1995,13 @@ def test_entra_signoff_requires_fresh_workday_handoff_despite_matching_foundatio
     assert store.load()["phases"]["workday-admin"]["status"] == "complete"
 
 
-
-
 @pytest.mark.parametrize(
     "fields",
     [
         ("samlIdentifier",),
         ("connectorResourceUri",),
         ("samlIdentifier", "connectorResourceUri"),
+        ("samlIdentifier", "connectorResourceUri", "applicationIdUri"),
     ],
 )
 def test_legacy_saml_resource_confirmation_preserves_workday_evidence(
@@ -2269,6 +2277,114 @@ def test_base_version_foundation_rejects_present_but_empty_resource(tmp_path, re
         store.load()
 
 
+@pytest.mark.parametrize(
+    ("uri", "confirmed_uri"),
+    [
+        ("http://www.workday.com/contoso_impl", "http://www.workday.com/contoso_impl"),
+        ("api://44444444-4444-4444-4444-444444444444",
+         "api://44444444-4444-4444-4444-444444444444"),
+        ("api://44444444-4444-4444-4444-444444444444",
+         "https://example.com/actual-workday-resource"),
+    ],
+)
+def test_legacy_uri_resume_requires_only_missing_confirmation(tmp_path, uri, confirmed_uri):
+    import workday_connect
+    import workday_connect_model as model
+    from workday_connect_contract_common import WorkdayConnectContractError
+    from workday_connect_store import WorkdayConnectStore
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", {
+        "entraTenantId": "00000000-0000-0000-0000-000000000000",
+        "workdayTenant": "contoso_impl",
+    })
+    _complete_preflight(store)
+    _advance_administrator_to_completion(store, "entra")
+    partial = _entra_partial_evidence()
+    partial["applicationIdUri"] = uri
+    partial["applicationIdentifierUris"] = [uri]
+    partial["entraChecks"]["applicationIdUri"]["observedValue"] = uri
+    store.record_administrator_progress(
+        "entra", "collecting-evidence", valid_fields=partial,
+    )
+    args = SimpleNamespace(verification_file=None, verification_json="{}")
+    workday_connect._record_entra(args, store)
+    for action in model.PHASE_REQUIRED_ACTIONS["workday-admin"]:
+        store.complete_action("workday-admin", action, evidence={"outcome": "verified"})
+    store.set_phase_status("workday-admin", "complete")
+    old = store.load()
+    identifiers = old["identifiers"].copy()
+    downstream_evidence = old["phases"]["workday-admin"]["evidence"]
+    for container in [old, *old["targets"].values()]:
+        if container is None:
+            continue
+        phase = container["phases"]["entra"]
+        phase["administrator"]["partialEvidence"].pop("applicationIdUri")
+        phase["administrator"]["partialEvidence"]["entraChecks"].pop("applicationIdUri")
+        for record in phase["evidence"]:
+            (record.get("checks") or {}).pop("applicationIdUri", None)
+    store.config_path.write_text(json.dumps(old), encoding="utf-8")
+
+    resumed = store.load()
+    assert resumed == store.load()
+    assert resumed["identifiers"] == identifiers
+    assert resumed["phases"]["entra"]["status"] == "active"
+    assert resumed["phases"]["workday-admin"]["status"] == "active"
+    assert resumed["phases"]["workday-admin"]["evidence"] == downstream_evidence
+    snapshot = next(
+        record for record in resumed["phases"]["entra"]["evidence"]
+        if record["action"] == "legacy-applicationIdUri-unconfirmed"
+    )
+    assert snapshot["applicationIdentifierUris"] == [uri]
+    status = store.status()["phases"]
+    entra = next(phase for phase in status if phase["id"] == "entra")
+    assert entra["administrator"]["outstandingFields"] == ["applicationIdUri"]
+    with pytest.raises(WorkdayConnectContractError, match="applicationIdUri"):
+        workday_connect._record_entra(args, store)
+    args.verification_json = json.dumps({
+        "checks": {"applicationIdUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": confirmed_uri,
+        }},
+    })
+    assert workday_connect._record_entra(args, store)["verified"] is True
+    confirmed = store.load()
+    assert confirmed["identifiers"] == {**identifiers, "entraAppIdUri": confirmed_uri}
+    assert confirmed["phases"]["entra"]["status"] == "complete"
+    if uri == confirmed_uri:
+        assert confirmed["phases"]["workday-admin"]["status"] == "active"
+        assert confirmed["phases"]["workday-admin"]["evidence"] == downstream_evidence
+    else:
+        assert confirmed["phases"]["workday-admin"]["status"] == "pending"
+        assert confirmed["phases"]["workday-admin"]["evidence"] == []
+
+
+def test_new_application_cannot_inherit_old_uri_or_security_checks(tmp_path):
+    import workday_connect
+    from workday_connect_store import WorkdayConnectStore
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    _complete_preflight(store)
+    _advance_administrator_to_completion(store, "entra")
+    store.record_administrator_progress(
+        "entra", "collecting-evidence", valid_fields=_entra_partial_evidence(),
+    )
+    merged = workday_connect._merge_entra_verification(
+        store.load(), {"application": {"appId": "another-app"}},
+    )
+    assert merged["application"]["appId"] == "another-app"
+    assert merged["application"].get("identifierUris") is None
+    assert merged["checks"] is None
+    assert merged["certificate"].get("thumbprint") is None
+    store.record_administrator_progress(
+        "entra", "collecting-evidence",
+        valid_fields={"applicationId": "another-app"},
+    )
+    saved = store.load()["phases"]["entra"]["administrator"]["partialEvidence"]
+    assert saved == {"applicationId": "another-app"}
 
 
 def test_workday_finalization_uses_retained_partial_evidence_and_replays(

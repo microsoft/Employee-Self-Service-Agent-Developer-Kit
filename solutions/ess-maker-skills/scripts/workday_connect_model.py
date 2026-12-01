@@ -236,6 +236,7 @@ ADMINISTRATOR_SUBSTAGES = (
 ENTRA_OBSERVED_IDENTIFIERS = {
     "samlIdentifier": "workdaySamlEntityId",
     "connectorResourceUri": "connectorResourceUri",
+    "applicationIdUri": "entraAppIdUri",
 }
 ADMINISTRATOR_PARTIAL_FIELDS = {
     Phase.ENTRA.value: frozenset(
@@ -243,6 +244,7 @@ ADMINISTRATOR_PARTIAL_FIELDS = {
             "selectedDirectoryId",
             "selectedDirectoryDisplayName",
             "applicationId",
+            "applicationIdUri",
             "applicationDisplayName",
             "applicationObjectId",
             "servicePrincipalId",
@@ -298,6 +300,7 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
             "applicationId",
             "samlIdentifier",
             "connectorResourceUri",
+            "applicationIdUri",
             "entraChecks",
             "nameIdSource",
             "samlSigningOption",
