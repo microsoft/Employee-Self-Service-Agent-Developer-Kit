@@ -13205,13 +13205,17 @@ _TEST_FAILURE_NOTE_MAX = 140
 # rejected instead of redacted.
 _TEST_FAILURE_NOTE_REJECT = re.compile(
     r"@"
+    r"|[\[(]\s*(?:at|dot)\s*[\])]"
+    r"|\bat\b.{1,40}\bdot\b"
     r"|https?:|www\."
-    r"|\b[\w-]+\.(?:com|net|org|io|dev|local)\b"
+    r"|[A-Za-z0-9]\.[A-Za-z0-9]"
     r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+    r"|\b(?:0x)?[0-9a-f]{8,}\b"
     r"|\b[A-Za-z]{2,8}\d{4,}\b"
-    r"|\d{6,}"
-    r"|[A-Za-z0-9_+/=-]{24,}"
-    r"|[\"`]",
+    r"|\d{5,}"
+    r"|[A-Za-z0-9_+/=.-]{24,}"
+    r"|[\"`]"
+    r"|(?<![A-Za-z])'|'(?![A-Za-z])",
     re.IGNORECASE,
 )
 
@@ -13225,7 +13229,7 @@ def _safe_test_failure_note(note: str) -> str:
             "The Test pane failure note must be at most "
             f"{_TEST_FAILURE_NOTE_MAX} characters."
         )
-    if _TEST_FAILURE_NOTE_REJECT.search(text):
+    if not text.isascii() or not text.isprintable() or _TEST_FAILURE_NOTE_REJECT.search(text):
         raise ServiceNowConnectError(
             "The Test pane failure note must be a short generic summary "
             "without emails, URLs, identifiers, ticket or case numbers, "
