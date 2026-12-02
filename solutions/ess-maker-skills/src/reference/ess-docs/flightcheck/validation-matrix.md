@@ -229,7 +229,7 @@ Workday → Entra Admin + Workday Admin).
 
 The shared DA route uses the maker scope above, including hybrid agents with Dataverse.
 
-`DA-SETUP-CONN-001` independently verifies the exact product registry's foundation connection using the native component snapshot and Power Platform Connectivity inventory. It does not depend on active action-topic discovery. Exact mapped Connected references pass; connected candidates without an exposed exact binding remain warnings with that limitation. Setup consumes only this connector-specific, target-bound report, not the aggregate `ENV-004` dependency verdict. The obsolete `DA-CONN-*` wildcard is not an executable DA selector.
+Foundation setup uses the stable `agent-access` and `agent-content` selectors. Integration connection diagnostics use the applicable checkpoints or profiles for the selected agent's active dependencies.
 
 The table below describes retained older narrow-scope behavior;
 its Dev-only authoring admission and candidate-connection fallback are not

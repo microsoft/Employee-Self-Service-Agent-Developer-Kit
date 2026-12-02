@@ -184,7 +184,7 @@ The checklist is a view, not another state model. It tracks local workspace setu
 - `connectionStatus: workspace-ready` with canonical workspace evidence and `SETUP-07` in state `done` completes local workspace materialization, independently of `connectReady`;
 - reviewing the factual completion report completes the handoff stage in the conversation and does not write another readiness marker.
 
-Before canonical setup begins, mark the first unresolved checklist stage with 🔄 and leave later stages marked ⬜. Mark a checklist stage ⛔ only when the operation named by that stage is itself blocked, and preserve its failure causes in the response. A blocked access, connection, or content FlightCheck belongs in the runtime-readiness table and does not change an already completed checklist marker. Do not mark a stage complete from a skipped internal setup record.
+Before canonical setup begins, mark the first unresolved checklist stage with 🔄 and leave later stages marked ⬜. Mark a checklist stage ⛔ only when the operation named by that stage is itself blocked, and preserve its failure causes in the response. A blocked access or content FlightCheck belongs in the runtime-readiness table and does not change an already completed checklist marker. Do not mark a stage complete from a skipped internal setup record.
 
 ## Choose the sign-in account
 
@@ -484,12 +484,11 @@ continuation:
    choice control without a recommended action.
 4. Otherwise, recommend **Add or change an external HR or IT system**.
 
-Do not treat **Connections: Not required**, an aggregate diagnostic row, or the
-presence or absence of native logical connector references as authoritative
-evidence that an applicable integration is configured. Those observations
-establish only the Foundation requirement or broad diagnostic state. Use only
-evidence whose owning integration route defines the checked configuration
-surface to suppress the default integration recommendation. The integration
+Use only authoritative product-specific evidence from the owning integration
+route's checked configuration surface to establish that an applicable
+integration is configured and suppress the default integration recommendation.
+Foundation readiness and general diagnostic results describe their own
+verification scope. The integration
 recommendation reflects the absence of completion evidence; it does not claim
 that an integration is missing or broken.
 
@@ -554,7 +553,7 @@ Then end the request.
 
 Replace `{FINAL_RUNTIME_READINESS_BLOCK}` with the complete `### Runtime
 readiness` block already rendered in the final handoff during this invocation.
-Reuse that block verbatim, including the four rows, statuses, evidence summaries,
+Reuse that block verbatim, including the three rows, statuses, evidence summaries,
 observation times, and Overall verdict. Do not regenerate the table from
 placeholders or read state again.
 
@@ -650,8 +649,8 @@ resolved workspace agent. Return to the caller's entry point in this same
 invocation, carrying the verified target and maker, without asking the maker
 to repeat Connect or choose it from the post-setup menu. This preparation
 return takes precedence over the usual post-attachment readiness-check and
-terminal-choice handoff. Do not wait for `connect_ready: true`, because
-integration connections may be needed to resolve runtime readiness. Do not
+terminal-choice handoff. Do not wait for `connect_ready: true`; the integration's
+Connect workflow owns connection verification. Do not
 claim that overall setup readiness passed or mark unfinished records done.
 Carry any unresolved local-cleanup warning into the return.
 

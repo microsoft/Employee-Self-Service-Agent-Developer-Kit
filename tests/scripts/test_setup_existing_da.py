@@ -710,7 +710,7 @@ def test_attach_materializes_complete_workspace(tmp_path: Path) -> None:
     assert "was not verified" in setup_state["steps"]["SETUP-02.2"]["note"]
     assert setup_state["steps"]["SETUP-05"]["state"] == "done"
     assert setup_state["steps"]["SETUP-05"]["mode"] == "skipped"
-    assert "declares no foundation connection requirement" in (
+    assert "Integration connections are configured and verified" in (
         setup_state["steps"]["SETUP-05"]["note"]
     )
     assert setup_state["steps"]["SETUP-04"]["mode"] == "skipped"
@@ -765,7 +765,7 @@ def test_attach_preserves_canonical_environment_display_name(
     )
 
 
-def test_unregistered_product_preserves_registry_uncertainty(
+def test_unregistered_product_uses_access_and_content_readiness(
     tmp_path: Path,
 ) -> None:
     _attach(
@@ -780,9 +780,11 @@ def test_unregistered_product_preserves_registry_uncertainty(
     assert connection_step["state"] == "done"
     assert connection_step["mode"] == "skipped"
     assert connection_step["note"] == (
-        "This agent's product identity is not registered in the product "
-        "setup registry; no foundation connection requirement was applied."
+        "Integration connections are configured and verified through "
+        "Connect and applicable FlightCheck diagnostics."
     )
+    _complete_setup_flightchecks(tmp_path)
+    assert _agent_setup_state(tmp_path)["connect_ready"] is True
 
 
 def test_same_environment_agents_keep_independent_state_and_folders(
@@ -1497,57 +1499,7 @@ def test_broad_connection_diagnostic_is_not_a_setup_gate(
     assert setup_step["failure_causes"] == []
 
 
-def _write_required_connection_results(
-    root: Path,
-    *,
-    self_help_status: str,
-    service_now_status: str = "NotConfigured",
-) -> Path:
-    path = root / "DA-CONN-family.json"
-    rows = [
-        {
-            "checkpoint_id": "DA-CONN-001",
-            "status": "NotConfigured",
-            "description": "Native agent connection readiness",
-            "result": "Two logical references were observed.",
-        },
-        {
-            "checkpoint_id": "DA-CONN-002",
-            "status": self_help_status,
-            "description": "Native connection reference: shared_alchemy",
-            "result": f"Self-Help returned {self_help_status}.",
-        },
-        {
-            "checkpoint_id": "DA-CONN-003",
-            "status": service_now_status,
-            "description": "Native connection reference: shared_service-now",
-            "result": f"ServiceNow returned {service_now_status}.",
-        },
-    ]
-    path.write_text(
-        json.dumps(
-            {
-                "scope": "checkpoint:DA-CONN-*",
-                "failed": sum(
-                    row["status"] == "Failed" for row in rows
-                ),
-                "errors": sum(
-                    row["status"] == "Error" for row in rows
-                ),
-                "results": rows,
-            }
-        ),
-        encoding="utf-8",
-    )
-    step_started = datetime.fromisoformat(
-        _agent_setup_state(root)["steps"]["SETUP-05"]["updated_at"]
-    ).timestamp()
-    fresh_time = max(path.stat().st_mtime, step_started + 1)
-    os.utime(path, (fresh_time, fresh_time))
-    return path
-
-
-def test_registry_required_connection_conditionally_gates_setup(
+def test_it_setup_completes_with_access_and_content_evidence(
     tmp_path: Path,
 ) -> None:
     client = FakeClient(
@@ -1560,100 +1512,92 @@ def test_registry_required_connection_conditionally_gates_setup(
     )
     _attach(client, tmp_path)
 
-    requirement = _agent_setup_state(tmp_path)["steps"]["SETUP-05"][
-        "requirement"
-    ]
-    assert requirement == {
-        "productKey": "employee-self-service-it",
-        "matchedBy": ["agent-schema-name", "catalog-name"],
-        "displayName": "Microsoft 365 Self-Help",
-        "connectorApiName": "shared_alchemy",
-    }
+    _complete_setup_flightchecks(tmp_path)
 
-    blocked = setup_existing_da.maintain_setup_flightcheck(
-        tmp_path,
-        agent_id=AGENT_ID,
-        checkpoint="DA-CONN-*",
-        results_path=_write_required_connection_results(
-            tmp_path,
-            self_help_status="NotConfigured",
-        ),
-    )
-
-    assert blocked["state"] == "blocked"
-    assert blocked["failureCauses"] == [
-        "Self-Help returned NotConfigured."
-    ]
-
-    ready = setup_existing_da.maintain_setup_flightcheck(
-        tmp_path,
-        agent_id=AGENT_ID,
-        checkpoint="DA-CONN-*",
-        results_path=_write_required_connection_results(
-            tmp_path,
-            self_help_status="Passed",
-            service_now_status="Failed",
-        ),
-    )
-
-    assert ready["state"] == "done"
-    assert ready["evidenceStatuses"] == ["Passed"]
+    assert _agent_setup_state(tmp_path)["connect_ready"] is True
     setup_step = _agent_setup_state(tmp_path)["steps"]["SETUP-05"]
-    assert setup_step["mode"] == "automated"
-    assert "Microsoft 365 Self-Help satisfies" in setup_step["note"]
+    assert setup_step["mode"] == "skipped"
+    assert setup_step["checkpoint"] is None
+    assert "requirement" not in setup_step
 
 
-@pytest.mark.parametrize(
-    "connector,status,expected",
-    [
-        ("shared_alchemy", "Passed", "done"),
-        ("shared_alchemy", "Warning", "done"),
-        ("shared_alchemy", "Failed", "blocked"),
-        ("shared_service-now", "Passed", "blocked"),
-    ],
-)
-def test_current_foundation_connection_report_preserves_exact_requirement(
-    tmp_path: Path, connector: str, status: str, expected: str,
+@pytest.mark.parametrize("old_state", ["pending", "blocked", "done"])
+@pytest.mark.parametrize("resume", ["attach", "maintain"])
+def test_setup_resumes_with_historical_connection_evidence(
+    tmp_path: Path, old_state: str, resume: str,
 ) -> None:
-    _attach(FakeClient(
+    client = FakeClient(
         agent_name="Employee Self-Service IT",
         schema_name=IT_SCHEMA_NAME,
         changeset=_changeset(
             schema_name=IT_SCHEMA_NAME,
             display_name="Employee Self-Service IT",
         ),
-    ), tmp_path)
-    checkpoint = setup_existing_da.SETUP_CONNECTION_CHECKPOINT
-    path = _write_flightcheck_results(tmp_path, "DA-AGENT-001", "Passed")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["coverage"]["requested"] = [checkpoint]
-    payload["results"] = [{
-        "checkpoint_id": checkpoint,
-        "description": "Native connection reference: shared_alchemy",
-        "status": status,
-        "result": "Required connector observation.",
-        "evidence": {"connectorApiName": connector},
-    }]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    started = datetime.fromisoformat(
-        _agent_setup_state(tmp_path)["steps"]["SETUP-05"]["updated_at"]
-    ).timestamp()
-    os.utime(path, (started + 1, started + 1))
-
-    result = setup_existing_da.maintain_setup_flightcheck(
-        tmp_path, agent_id=AGENT_ID, checkpoint=checkpoint, results_path=path,
     )
+    _attach(client, tmp_path)
+    _complete_setup_flightchecks(tmp_path)
+    _attach(
+        FakeClient(
+            agent_id=OTHER_AGENT_ID,
+            schema_name="gptagent_secondemployeeselfservice",
+            agent_name="Employee Self-Service HR",
+        ),
+        tmp_path,
+        agent_id=OTHER_AGENT_ID,
+    )
+    state = _setup_state(tmp_path)
+    other_agent = state["agents"][OTHER_AGENT_ID]
+    agent = state["agents"][AGENT_ID]
+    previous = setup_existing_da._step_record(
+        old_state,
+        mode="automated" if old_state == "done" else None,
+        checkpoint="DA-CONN-*",
+        note="Historical Self-Help observation.",
+        failure_causes=["Self-Help returned NotConfigured."] if old_state == "blocked" else [],
+        recorded_at=setup_existing_da._utc_now() if old_state == "done" else None,
+        requirement={
+            "productKey": "employee-self-service-it",
+            "displayName": "Microsoft 365 Self-Help",
+            "connectorApiName": "shared_alchemy",
+        },
+    )
+    agent["steps"]["SETUP-05"] = previous
+    agent["open_issues"] = ["Historical maker note."]
+    if old_state != "done":
+        agent.update(connect_ready=False, active_step="SETUP-05", completed_at=None)
+    state_path = tmp_path / setup_existing_da.CANONICAL_SETUP_STATE
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    before = state_path.read_bytes()
+    assert setup_existing_da._load_canonical_setup_state(tmp_path) == state
+    assert state_path.read_bytes() == before
 
-    assert result["state"] == expected
-    assert result["evidenceStatuses"] == ([status] if connector == "shared_alchemy" else [])
-    before = (tmp_path / setup_existing_da.CANONICAL_SETUP_STATE).read_bytes()
-    payload["validation_context"]["agentId"] = OTHER_AGENT_ID
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(setup_existing_da.ExistingDASetupError, match="validation_context.agentId"):
+    if resume == "attach":
+        _attach(client, tmp_path)
+        _complete_setup_flightchecks(tmp_path)
+    else:
         setup_existing_da.maintain_setup_flightcheck(
-            tmp_path, agent_id=AGENT_ID, checkpoint=checkpoint, results_path=path,
+            tmp_path,
+            agent_id=AGENT_ID,
+            setup_check="agent-content",
+            results_path=_write_flightcheck_results(tmp_path, "DA-CONTENT-001", "Passed"),
         )
-    assert (tmp_path / setup_existing_da.CANONICAL_SETUP_STATE).read_bytes() == before
+
+    updated = setup_existing_da._load_canonical_setup_state(tmp_path)
+    assert updated["agents"][OTHER_AGENT_ID] == other_agent
+    resumed = updated["agents"][AGENT_ID]
+    assert resumed["connect_ready"] is True
+    assert resumed["open_issues"] == ["Historical maker note."]
+    step = resumed["steps"]["SETUP-05"]
+    if old_state == "done":
+        assert step == previous
+    else:
+        assert step["state"] == "done"
+        assert step["mode"] == "skipped"
+        assert step["checkpoint"] is None
+        assert step["failure_causes"] == []
+        assert step["previous_evidence"] == previous
+    _attach(client, tmp_path)
+    assert _agent_setup_state(tmp_path)["steps"]["SETUP-05"] == step
 
 
 def test_setup_guidance_uses_stable_selectors_without_id_substitution() -> None:
@@ -1698,17 +1642,14 @@ def test_stable_setup_selector_rejects_invalid_report_without_writing_state(
     assert state_path.read_bytes() == before
 
 
-def test_product_registry_resolves_exact_it_requirement() -> None:
+def test_product_registry_resolves_it_identity_without_setup_connection_requirement() -> None:
     product = da_product_registry.resolve_product_setup(
         agent_schema_name=IT_SCHEMA_NAME,
     )
 
     assert product is not None
     assert product["productKey"] == "employee-self-service-it"
-    assert product["requiredConnection"] == {
-        "displayName": "Microsoft 365 Self-Help",
-        "connectorApiName": "shared_alchemy",
-    }
+    assert product["requiredConnection"] is None
     assert (
         da_product_registry.resolve_product_setup(
             catalog_name="Employee Self-Service (HR)",
@@ -2735,44 +2676,28 @@ def test_maintain_flightcheck_command_updates_local_state(
     assert '"state": "done"' in output
 
 
-def test_maintain_flightcheck_command_accepts_connection_family(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("checkpoint", ["DA-CONN-*", "DA-SETUP-CONN-001"])
+def test_maintain_flightcheck_rejects_setup_connection_checks(
+    tmp_path: Path, checkpoint: str,
 ) -> None:
-    client = FakeClient(
-        agent_name="Employee Self-Service IT",
-        schema_name=IT_SCHEMA_NAME,
-        changeset=_changeset(
-            schema_name=IT_SCHEMA_NAME,
-            display_name="Employee Self-Service IT",
-        ),
-    )
-    _attach(client, tmp_path)
-    results_path = _write_required_connection_results(
-        tmp_path,
-        self_help_status="Passed",
-        service_now_status="NotConfigured",
-    )
-
-    exit_code = setup_existing_da.main(
-        [
-            "maintain-flightcheck",
-            "--checkpoint",
-            "DA-CONN-*",
-            "--agent-id",
-            AGENT_ID,
-            "--results",
-            str(results_path),
-            "--kit-root",
-            str(tmp_path),
-        ]
-    )
-
-    assert exit_code == 0
-    output = capsys.readouterr().out
-    assert "DA_SETUP_FLIGHTCHECK_JSON:" in output
-    assert '"step": "SETUP-05"' in output
-    assert '"state": "done"' in output
+    _attach(FakeClient(), tmp_path)
+    state_path = tmp_path / setup_existing_da.CANONICAL_SETUP_STATE
+    before = state_path.read_bytes()
+    with pytest.raises(
+        setup_existing_da.ExistingDASetupError, match="Unsupported setup FlightCheck",
+    ):
+        setup_existing_da.maintain_setup_flightcheck(
+            tmp_path, agent_id=AGENT_ID, checkpoint=checkpoint,
+            results_path=tmp_path / "unused.json",
+        )
+    with pytest.raises(SystemExit) as result:
+        setup_existing_da.main([
+            "maintain-flightcheck", "--checkpoint", checkpoint,
+            "--agent-id", AGENT_ID, "--results", "unused.json",
+            "--kit-root", str(tmp_path),
+        ])
+    assert result.value.code == 2
+    assert state_path.read_bytes() == before
 
 
 def test_capacity_is_not_a_supported_setup_flightcheck(

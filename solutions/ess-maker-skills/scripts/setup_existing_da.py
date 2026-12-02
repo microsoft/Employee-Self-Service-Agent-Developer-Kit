@@ -46,10 +46,6 @@ from agentbuilder_object_model import (
     object_models_to_yaml,
     validate_object_model_runtime,
 )
-from da_product_registry import (
-    DAProductRegistryError,
-    resolve_product_setup,
-)
 from flightcheck.runner import FLIGHTCHECK_RESULT_SCHEMA_VERSION
 from flightcheck.da_checks import resolve_setup_checkpoint
 
@@ -97,8 +93,8 @@ SETUP_STEP_NOTES = {
         "foundation path."
     ),
     "SETUP-05": (
-        "The product registry declares whether a connection is required for "
-        "foundation readiness."
+        "Integration connections are configured and verified through "
+        "Connect and applicable FlightCheck diagnostics."
     ),
     "SETUP-06": (
         "Exact native agent content footprint verified by "
@@ -111,16 +107,13 @@ SETUP_STEP_NOTES = {
 }
 SETUP_FLIGHTCHECK_KEYS = {
     "agent-access": "SETUP-02.1",
-    "foundation-connection": "SETUP-05",
     "agent-content": "SETUP-06",
 }
 SETUP_FLIGHTCHECK_STEPS = {
     resolve_setup_checkpoint(key): step
     for key, step in SETUP_FLIGHTCHECK_KEYS.items()
-    if key != "foundation-connection"
 }
-SETUP_CONNECTION_CHECKPOINT = resolve_setup_checkpoint("foundation-connection")
-SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-02.2", "SETUP-04"}
+SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-02.2", "SETUP-04", "SETUP-05"}
 SUPPORTED_SETUP_SOURCES = {
     "existing-dev",
     "alm-import",
@@ -713,65 +706,27 @@ def _remove_directory(path: Path, label: str) -> str | None:
     return None
 
 
-def _setup_connection_policy(
-    connection: dict[str, Any],
-) -> tuple[dict[str, Any] | None, bool]:
-    try:
-        product = resolve_product_setup(
-            catalog_name=connection["agent"].get("name"),
-            agent_schema_name=connection["agent"].get("schemaName"),
-        )
-    except DAProductRegistryError as exc:
-        raise ExistingDASetupError(str(exc)) from exc
-    if product is None:
-        return None, False
-    if product["requiredConnection"] is None:
-        return None, True
-    return (
-        {
-            "productKey": product["productKey"],
-            "matchedBy": product["matchedBy"],
-            **product["requiredConnection"],
-        },
-        True,
-    )
-
-
-def _setup_connection_step(
-    requirement: dict[str, Any] | None,
+def _skip_permanent_setup_steps(
+    steps: dict[str, dict[str, Any]],
     now: str,
-    *,
-    product_recognized: bool,
-) -> dict[str, Any]:
-    if requirement is None:
-        note = (
-            "The product registry declares no foundation connection "
-            "requirement for this agent."
-            if product_recognized
-            else (
-                "This agent's product identity is not registered in the "
-                "product setup registry; no foundation connection "
-                "requirement was applied."
-            )
-        )
-        return _step_record(
+) -> None:
+    for step_id in sorted(SETUP_PERMANENTLY_SKIPPED_STEPS):
+        previous = steps[step_id]
+        if previous["state"] == "done":
+            continue
+        skipped = _step_record(
             "done",
             mode="skipped",
-            note=note,
+            note=SETUP_STEP_NOTES[step_id],
             recorded_at=now,
         )
-    return _step_record(
-        recorded_at=now,
-        checkpoint=SETUP_CONNECTION_CHECKPOINT,
-        requirement=requirement,
-    )
+        if step_id == "SETUP-05" and previous != _step_record():
+            skipped["previous_evidence"] = copy.deepcopy(previous)
+        steps[step_id] = skipped
 
 
 def _setup_steps_in_progress(
     now: str,
-    connection_requirement: dict[str, Any] | None,
-    *,
-    product_recognized: bool,
 ) -> dict[str, dict[str, Any]]:
     steps = {
         step_id: _step_record()
@@ -794,11 +749,6 @@ def _setup_steps_in_progress(
             ),
             recorded_at=now,
         )
-    steps["SETUP-05"] = _setup_connection_step(
-        connection_requirement,
-        now,
-        product_recognized=product_recognized,
-    )
     steps["SETUP-07"] = _step_record(
         "in-progress",
         recorded_at=now,
@@ -809,18 +759,10 @@ def _setup_steps_in_progress(
 def _begin_flightcheck_maintenance(
     steps: dict[str, dict[str, Any]],
     now: str,
-    connection_requirement: dict[str, Any] | None,
-    *,
-    product_recognized: bool,
 ) -> None:
     """Require fresh setup-owned FlightCheck evidence after every attachment."""
     for step_id in SETUP_FLIGHTCHECK_STEPS.values():
         steps[step_id] = _step_record(recorded_at=now)
-    steps["SETUP-05"] = _setup_connection_step(
-        connection_requirement,
-        now,
-        product_recognized=product_recognized,
-    )
 
 
 def _build_canonical_setup_progress(
@@ -830,33 +772,14 @@ def _build_canonical_setup_progress(
     reopen_flightchecks: bool,
 ) -> dict[str, Any]:
     now = _utc_now()
-    connection_requirement, product_recognized = _setup_connection_policy(
-        connection
-    )
     steps = (
         copy.deepcopy(existing["steps"])
         if existing
-        else _setup_steps_in_progress(
-            now,
-            connection_requirement,
-            product_recognized=product_recognized,
-        )
+        else _setup_steps_in_progress(now)
     )
-    for step_id in sorted(SETUP_PERMANENTLY_SKIPPED_STEPS):
-        if steps[step_id]["state"] != "done":
-            steps[step_id] = _step_record(
-                "done",
-                mode="skipped",
-                note=SETUP_STEP_NOTES[step_id],
-                recorded_at=now,
-            )
+    _skip_permanent_setup_steps(steps, now)
     if reopen_flightchecks:
-        _begin_flightcheck_maintenance(
-            steps,
-            now,
-            connection_requirement,
-            product_recognized=product_recognized,
-        )
+        _begin_flightcheck_maintenance(steps, now)
     if all(
         steps[step_id]["state"] == "done"
         for step_id in SETUP_STEP_ORDER[:-1]
@@ -1076,22 +999,11 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "Canonical DA setup state does not contain the requested agent."
         )
-    requirement: dict[str, Any] | None = None
-    if checkpoint in {SETUP_CONNECTION_CHECKPOINT, "DA-CONN-*"}:
-        step_id = "SETUP-05"
-        candidate = agent_state["steps"][step_id].get("requirement")
-        if not isinstance(candidate, dict):
-            raise ExistingDASetupError(
-                "This agent has no registry-declared setup connection "
-                "requirement."
-            )
-        requirement = candidate
-    else:
-        step_id = SETUP_FLIGHTCHECK_STEPS.get(checkpoint)
-        if step_id is None:
-            raise ExistingDASetupError(
-                f"Unsupported setup FlightCheck checkpoint: {checkpoint}"
-            )
+    step_id = SETUP_FLIGHTCHECK_STEPS.get(checkpoint)
+    if step_id is None:
+        raise ExistingDASetupError(
+            f"Unsupported setup FlightCheck checkpoint: {checkpoint}"
+        )
     try:
         payload = _load_json(results_path)
     except (OSError, ValueError) as exc:
@@ -1102,17 +1014,12 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "FlightCheck results have an invalid document shape."
         )
-    if checkpoint != "DA-CONN-*":
-        _validate_setup_checkpoint_report(
-            payload,
-            checkpoint=checkpoint,
-            environment=state["environment"],
-            agent=agent_state["agent"],
-        )
-    elif payload.get("scope") != f"checkpoint:{checkpoint}":
-        raise ExistingDASetupError(
-            f"FlightCheck results do not belong to {checkpoint}."
-        )
+    _validate_setup_checkpoint_report(
+        payload,
+        checkpoint=checkpoint,
+        environment=state["environment"],
+        agent=agent_state["agent"],
+    )
     step_updated_at = agent_state["steps"][step_id].get("updated_at")
     if not isinstance(step_updated_at, str):
         raise ExistingDASetupError(
@@ -1136,29 +1043,8 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "FlightCheck results have an invalid result-row shape."
         )
-    if requirement is not None:
-        description = (
-            "Native connection reference: "
-            f"{requirement['connectorApiName']}"
-        )
-        matching = [
-            row
-            for row in rows
-            if str(row.get("description") or "").casefold()
-            == description.casefold()
-            and (
-                checkpoint == "DA-CONN-*"
-                or (
-                    row.get("checkpoint_id") == SETUP_CONNECTION_CHECKPOINT
-                    and isinstance(row.get("evidence"), dict)
-                    and row["evidence"].get("connectorApiName")
-                    == requirement["connectorApiName"]
-                )
-            )
-        ]
-    else:
-        matching = _matching_flightcheck_rows(checkpoint, rows)
-    if not matching and requirement is None:
+    matching = _matching_flightcheck_rows(checkpoint, rows)
+    if not matching:
         raise ExistingDASetupError(
             f"FlightCheck results contain no rows for {checkpoint}."
         )
@@ -1167,59 +1053,40 @@ def maintain_setup_flightcheck(
         str(row.get("status") or "")
         for row in matching
     }
-    if requirement is not None:
-        complete = bool(statuses) and statuses <= {"Passed", "Warning"}
-    else:
-        run_blocked = (
-            payload.get("failed") != 0
-            or payload.get("errors") != 0
-        )
-        complete = not run_blocked and statuses == {"Passed"}
+    run_blocked = (
+        payload.get("failed") != 0
+        or payload.get("errors") != 0
+    )
+    complete = not run_blocked and statuses == {"Passed"}
 
     now = _utc_now()
     if complete:
         note = SETUP_STEP_NOTES[step_id]
-        mode = "automated"
-        if requirement is not None:
-            note = (
-                f"{requirement['displayName']} satisfies the "
-                "registry-declared setup requirement."
-            )
         agent_state["steps"][step_id] = _step_record(
             "done",
-            mode=mode,
+            mode="automated",
             note=note,
             recorded_at=now,
             checkpoint=checkpoint,
-            requirement=requirement,
         )
     else:
-        non_blocking_statuses = {"Passed", "Warning"}
-        causes = (
-            [
-                str(
-                    row.get("result")
-                    or row.get("status")
-                    or "FlightCheck failed"
-                )
-                for row in matching
-                if str(row.get("status") or "")
-                not in non_blocking_statuses
-            ]
-            if matching
-            else [
-                "The required connection result was not returned by "
-                "FlightCheck."
-            ]
-        )
+        causes = [
+            str(
+                row.get("result")
+                or row.get("status")
+                or "FlightCheck failed"
+            )
+            for row in rows
+            if str(row.get("status") or "") != "Passed"
+        ]
         agent_state["steps"][step_id] = _step_record(
             "blocked",
             recorded_at=now,
             failure_causes=causes,
             checkpoint=checkpoint,
-            requirement=requirement,
         )
 
+    _skip_permanent_setup_steps(agent_state["steps"], now)
     agent_state["active_step"] = _next_setup_step(agent_state["steps"])
     agent_state["connect_ready"] = all(
         agent_state["steps"][candidate]["state"] == "done"
@@ -2948,7 +2815,7 @@ def build_parser() -> argparse.ArgumentParser:
     checkpoint_selector = maintain_flightcheck.add_mutually_exclusive_group(required=True)
     checkpoint_selector.add_argument(
         "--checkpoint",
-        choices=(*SETUP_FLIGHTCHECK_STEPS, SETUP_CONNECTION_CHECKPOINT, "DA-CONN-*"),
+        choices=tuple(SETUP_FLIGHTCHECK_STEPS),
     )
     checkpoint_selector.add_argument(
         "--setup-check",

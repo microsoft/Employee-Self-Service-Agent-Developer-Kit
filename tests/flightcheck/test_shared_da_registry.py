@@ -147,31 +147,19 @@ def test_inventory_renames_propagate_through_cli_producers_and_setup(
         connection, None, reopen_flightchecks=True,
     )
     setup_existing_da._store_canonical_agent_state(ws.root, None, connection, progress)
-    scoped_capture = _capture("connectivity_selfhelp_connections.yaml")[0]
-    scoped_body = _body(scoped_capture)
-    properties = scoped_body["value"][0]["properties"]
-    properties["environment"]["name"] = ws.config["environmentId"]
-    properties["environment"]["id"] = (
-        f"/providers/Microsoft.PowerApps/environments/{ws.config['environmentId']}"
-    )
     for key, checkpoint in renamed_setup_inventory.items():
         assert registry.REGISTRY[checkpoint].da.setup_key == key
         with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
             _register_native(http, ws)
-            http.add(
-                scoped_capture["request"]["method"],
-                f"{derive_environment_host(ws.config['environmentId'], 'prod')}"
-                "/connectivity/connectors/shared_alchemy/connections",
-                json=scoped_body,
-            )
             payload, code = _run_cli(
                 ws, monkeypatch, http, ["--setup-check", key], output=key,
             )
+            assert not any("/connectivity/" in call.request.url for call in http.calls)
         assert code == 0
         assert payload["coverage"]["requested"] == [checkpoint]
         assert _row(payload, checkpoint)["status"] == "Passed"
         assert not any(
-            row["checkpoint_id"] in {"DA-AGENT-001", "DA-CONTENT-001", "DA-SETUP-CONN-001"}
+            row["checkpoint_id"] in {"DA-AGENT-001", "DA-CONTENT-001"}
             for row in payload["results"]
         )
         assert setup_existing_da.main([
@@ -182,6 +170,7 @@ def test_inventory_renames_propagate_through_cli_producers_and_setup(
         state = setup_existing_da._load_canonical_setup_state(ws.root)
         step = setup_existing_da.SETUP_FLIGHTCHECK_KEYS[key]
         assert state["agents"][selected["botId"]]["steps"][step]["state"] == "done"
+    assert state["agents"][selected["botId"]]["steps"]["SETUP-05"]["mode"] == "skipped"
 
 
 @pytest.mark.parametrize("access", ["tenant", "own", "neither", "consent"])

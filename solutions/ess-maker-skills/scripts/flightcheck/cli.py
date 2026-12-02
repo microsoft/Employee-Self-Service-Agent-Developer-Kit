@@ -2898,7 +2898,7 @@ def main():
     checkpoint_selector.add_argument(
         "--setup-check",
         help="Run one foundation setup check by stable inventory key: "
-             "agent-access, foundation-connection, or agent-content. "
+             "agent-access or agent-content. "
              "Mutually exclusive with --checkpoint/--scope/--profile.",
     )
     parser.add_argument(
