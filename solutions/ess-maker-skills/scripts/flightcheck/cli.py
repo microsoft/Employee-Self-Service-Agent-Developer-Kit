@@ -107,6 +107,7 @@ from flightcheck.checks.cloud_policy import run_cloud_policy_checks
 from flightcheck.checks.infrastructure import run_infrastructure_checks
 from flightcheck.checks.native_agent import run_native_agent_checks
 from flightcheck import consent
+from flightcheck.da_checks import resolve_setup_checkpoint
 
 
 SCOPE_MAP = {
@@ -346,6 +347,10 @@ def _print_checkpoint_list():
     print()
     print("Families (-*) run every emitted member; an exact dynamic ID "
           "(e.g. WD-FLOW-002) runs the family and reports just that row.")
+    print("\nFoundation setup selectors (run one with --setup-check <KEY>):")
+    for spec in specs:
+        if spec.da and spec.da.setup_key:
+            print(f"  {spec.da.setup_key:<24} {spec.key}")
 
 
 def _print_unknown_checkpoint(target):
@@ -2881,13 +2886,20 @@ def main():
         "--no-open", action="store_true",
         help="Don't open the HTML report in a browser after running",
     )
-    parser.add_argument(
+    checkpoint_selector = parser.add_mutually_exclusive_group()
+    checkpoint_selector.add_argument(
         "--checkpoint",
         help="Run exactly one checkpoint (or a family, e.g. WD-FLOW-*) by ID and "
              "report only its result. Hydrates the checkpoint's declared "
              "prerequisites under its registered client policy and initialises "
              "only the clients it needs. Mutually exclusive with "
              "--scope/--profile.",
+    )
+    checkpoint_selector.add_argument(
+        "--setup-check",
+        help="Run one foundation setup check by stable inventory key: "
+             "agent-access, foundation-connection, or agent-content. "
+             "Mutually exclusive with --checkpoint/--scope/--profile.",
     )
     parser.add_argument(
         "--compact-result",
@@ -3044,6 +3056,11 @@ def main():
              "JSON, then exit without running any checks.",
     )
     args = parser.parse_args()
+    if args.setup_check is not None:
+        try:
+            args.checkpoint = resolve_setup_checkpoint(args.setup_check)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.profile_config and not args.profile:
         parser.error("--profile-config requires --profile.")
     if args.output is None:

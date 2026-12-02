@@ -1656,6 +1656,48 @@ def test_current_foundation_connection_report_preserves_exact_requirement(
     assert (tmp_path / setup_existing_da.CANONICAL_SETUP_STATE).read_bytes() == before
 
 
+def test_setup_guidance_uses_stable_selectors_without_id_substitution() -> None:
+    root = Path(setup_existing_da.__file__).resolve().parents[1]
+    setup_owner = (root / "src/skills/foundation-setup/da-existing-dev.md").read_text(
+        encoding="utf-8",
+    )
+    flightcheck_owner = (root / "src/skills/flightcheck/SKILL.md").read_text(
+        encoding="utf-8",
+    )
+    for key in setup_existing_da.SETUP_FLIGHTCHECK_KEYS:
+        assert f"--setup-check {key}" in flightcheck_owner
+        assert f"--setup-check {key}" in setup_owner
+        assert f"/flightcheck/{key}/results.json" in setup_owner
+    assert "{FOUNDATION_CONNECTION_CHECKPOINT}" not in setup_owner
+    assert "setup-checkpoints.md" not in setup_owner + flightcheck_owner
+
+
+@pytest.mark.parametrize("invalid", ["checkpoint", "target", "stale"])
+def test_stable_setup_selector_rejects_invalid_report_without_writing_state(
+    tmp_path: Path, invalid: str,
+) -> None:
+    _attach(FakeClient(), tmp_path)
+    path = _write_flightcheck_results(tmp_path, "DA-AGENT-001", "Passed")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if invalid == "checkpoint":
+        payload["results"][0]["checkpoint_id"] = "DA-CONTENT-001"
+    elif invalid == "target":
+        payload["validation_context"]["agentId"] = OTHER_AGENT_ID
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    started = datetime.fromisoformat(
+        _agent_setup_state(tmp_path)["steps"]["SETUP-02.1"]["updated_at"]
+    ).timestamp()
+    modified = started - 1 if invalid == "stale" else started + 1
+    os.utime(path, (modified, modified))
+    state_path = tmp_path / setup_existing_da.CANONICAL_SETUP_STATE
+    before = state_path.read_bytes()
+    with pytest.raises(setup_existing_da.ExistingDASetupError):
+        setup_existing_da.maintain_setup_flightcheck(
+            tmp_path, agent_id=AGENT_ID, setup_check="agent-access", results_path=path,
+        )
+    assert state_path.read_bytes() == before
+
+
 def test_product_registry_resolves_exact_it_requirement() -> None:
     product = da_product_registry.resolve_product_setup(
         agent_schema_name=IT_SCHEMA_NAME,
@@ -2659,9 +2701,13 @@ def test_list_environments_preserves_authorization_failure(
     assert f"HTTP {status_code}" in captured.err
 
 
+@pytest.mark.parametrize(
+    "selector", [("--checkpoint", "DA-AGENT-001"), ("--setup-check", "agent-access")],
+)
 def test_maintain_flightcheck_command_updates_local_state(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    selector: tuple[str, str],
 ) -> None:
     _attach(FakeClient(), tmp_path)
     results_path = _write_flightcheck_results(
@@ -2673,8 +2719,7 @@ def test_maintain_flightcheck_command_updates_local_state(
     exit_code = setup_existing_da.main(
         [
             "maintain-flightcheck",
-            "--checkpoint",
-            "DA-AGENT-001",
+            *selector,
             "--agent-id",
             AGENT_ID,
             "--results",

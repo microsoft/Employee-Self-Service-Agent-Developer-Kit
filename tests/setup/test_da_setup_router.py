@@ -180,6 +180,10 @@ def test_setup_seeds_shared_cache_once_and_reuses_flightcheck_account() -> None:
     assert "DA_AUTH_CACHE_SEED_JSON:" in account_section
     assert "No later account change repeats the copy" in normalized
     assert '--preferred-username "{SETUP_ACCOUNT}"' in account_section
+    assert "except `setup_existing_da.py maintain-flightcheck`" in normalized
+    assert "do not pass it `--account` or `--select-account`" in normalized
+    assert "every later command covered by the account-scoping rule above" in normalized
+    assert "every later command in this invocation" not in normalized
 
     readiness = _DA_EXISTING_DEV.read_text(encoding="utf-8")
     commands = [
@@ -1508,7 +1512,7 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
         foundation
     )
     assert (
-        "later commands reuse its cached token and sign-in name"
+        "later authenticated commands reuse its cached token and sign-in name"
         in normalized_foundation
     )
     assert "setup_existing_da.py cached-accounts` again" not in foundation
@@ -2364,9 +2368,9 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
         "`state`, `connectReady`, `activeStep`, and `failureCauses` are the setup-readiness evidence"
         in normalized
     )
-    assert "`DA-CONN-*` remains broad diagnostic evidence" in text
+    assert "--setup-check foundation-connection" in text
     assert "src/reference/da-product-setup-registry.json" in text
-    assert "do not use its aggregate summary row" in normalized
+    assert "do not substitute or maintain checkpoint IDs in these commands" in normalized
     assert "current registry maps the IT product to `shared_alchemy`" in normalized
     assert (
         "Do not project `shared_service-now` or another undeclared reference"
@@ -2381,7 +2385,7 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
         "do not claim that the registry declares no requirement for that product"
     ) in normalized
     assert (
-        "run the two setup-readiness FlightChecks and the broad connection diagnostic"
+        "run the two setup-readiness FlightChecks and the registry-required foundation connection check"
     ) in normalized
     assert "present all three together" in normalized
     assert (

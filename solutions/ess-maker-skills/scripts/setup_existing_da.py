@@ -51,6 +51,7 @@ from da_product_registry import (
     resolve_product_setup,
 )
 from flightcheck.runner import FLIGHTCHECK_RESULT_SCHEMA_VERSION
+from flightcheck.da_checks import resolve_setup_checkpoint
 
 
 ATTACH_METADATA = ".agentbuilder/attach.json"
@@ -82,7 +83,7 @@ SETUP_STEP_NOTES = {
     ),
     "SETUP-02.1": (
         "Native environment and exact editable-agent access verified by "
-        "DA-AGENT-001."
+        f"{resolve_setup_checkpoint('agent-access')}."
     ),
     "SETUP-02.2": (
         "Copilot Studio message capacity is no longer required during "
@@ -100,18 +101,25 @@ SETUP_STEP_NOTES = {
         "foundation readiness."
     ),
     "SETUP-06": (
-        "Exact native agent content footprint verified by DA-CONTENT-001."
+        "Exact native agent content footprint verified by "
+        f"{resolve_setup_checkpoint('agent-content')}."
     ),
     "SETUP-07": (
         "Confirms workspace materialization and that integration "
         "configuration can begin safely."
     ),
 }
-SETUP_FLIGHTCHECK_STEPS = {
-    "DA-AGENT-001": "SETUP-02.1",
-    "DA-CONTENT-001": "SETUP-06",
+SETUP_FLIGHTCHECK_KEYS = {
+    "agent-access": "SETUP-02.1",
+    "foundation-connection": "SETUP-05",
+    "agent-content": "SETUP-06",
 }
-SETUP_CONNECTION_CHECKPOINT = "DA-SETUP-CONN-001"
+SETUP_FLIGHTCHECK_STEPS = {
+    resolve_setup_checkpoint(key): step
+    for key, step in SETUP_FLIGHTCHECK_KEYS.items()
+    if key != "foundation-connection"
+}
+SETUP_CONNECTION_CHECKPOINT = resolve_setup_checkpoint("foundation-connection")
 SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-02.2", "SETUP-04"}
 SUPPORTED_SETUP_SOURCES = {
     "existing-dev",
@@ -1043,10 +1051,20 @@ def maintain_setup_flightcheck(
     kit_root: Path,
     *,
     agent_id: str,
-    checkpoint: str,
+    checkpoint: str | None = None,
     results_path: Path,
+    setup_check: str | None = None,
 ) -> dict[str, Any]:
     """Persist one supported FlightCheck result into canonical setup state."""
+    if (checkpoint is None) == (setup_check is None):
+        raise ExistingDASetupError("Supply exactly one of checkpoint or setup_check.")
+    if setup_check is not None:
+        if setup_check not in SETUP_FLIGHTCHECK_KEYS:
+            raise ExistingDASetupError(f"Unsupported setup check: {setup_check!r}.")
+        try:
+            checkpoint = resolve_setup_checkpoint(setup_check)
+        except ValueError as exc:
+            raise ExistingDASetupError(str(exc)) from exc
     state = _load_canonical_setup_state(kit_root)
     if state is None:
         raise ExistingDASetupError(
@@ -2927,10 +2945,15 @@ def build_parser() -> argparse.ArgumentParser:
         "maintain-flightcheck",
         help="Apply one native FlightCheck result to canonical setup state.",
     )
-    maintain_flightcheck.add_argument(
+    checkpoint_selector = maintain_flightcheck.add_mutually_exclusive_group(required=True)
+    checkpoint_selector.add_argument(
         "--checkpoint",
         choices=(*SETUP_FLIGHTCHECK_STEPS, SETUP_CONNECTION_CHECKPOINT, "DA-CONN-*"),
-        required=True,
+    )
+    checkpoint_selector.add_argument(
+        "--setup-check",
+        choices=tuple(SETUP_FLIGHTCHECK_KEYS),
+        help="Resolve a stable setup key through the current FlightCheck inventory.",
     )
     maintain_flightcheck.add_argument(
         "--agent-id",
@@ -3193,6 +3216,7 @@ def main(argv: list[str] | None = None) -> int:
                 kit_root,
                 agent_id=args.agent_id,
                 checkpoint=args.checkpoint,
+                setup_check=args.setup_check,
                 results_path=results_path,
             )
             print(
