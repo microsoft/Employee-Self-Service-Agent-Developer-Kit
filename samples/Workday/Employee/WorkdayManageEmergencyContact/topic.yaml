@@ -268,19 +268,18 @@ beginDialog:
               properties:
                 Emergency_Contact:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       Emergency_Contact_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             "@Primary": String
                             "@Priority": String
-                            Emergency_Contact_ID: String
 
                       Emergency_Contact_Reference:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             "@Descriptor": String
                             ID:
@@ -292,17 +291,17 @@ beginDialog:
 
                 Person_Reference:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       "@Descriptor": String
 
                 Personal_Data:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       Contact_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             Address_Data:
                               type:
@@ -311,13 +310,14 @@ beginDialog:
                                   "@Formatted_Address": String
                                   Address_Line_Data:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
+                                        "@Type": String
                                         "#text": String
 
                                   Country_Reference:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         ID:
                                           type:
@@ -328,7 +328,7 @@ beginDialog:
 
                                   Country_Region_Reference:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         ID:
                                           type:
@@ -337,32 +337,89 @@ beginDialog:
                                               "@type": String
                                               "#text": String
 
-                                  Municipality: String
-                                  Postal_Code: String
+                                  Municipality:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Postal_Code:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
 
                             Phone_Data:
                               type:
-                                kind: Record
+                                kind: Table
                                 properties:
                                   "@Tenant_Formatted_Phone": String
-                                  International_Phone_Code: String
-                                  Phone_Number: String
+                                  International_Phone_Code:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Phone_Device_Type_Reference:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        ID:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              "@type": String
+                                              "#text": String
+
+                                  Phone_Number:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Usage_Data:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Type_Data:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Type_Reference:
+                                                type:
+                                                  kind: Table
+                                                  properties:
+                                                    ID:
+                                                      type:
+                                                        kind: Table
+                                                        properties:
+                                                          "@type": String
+                                                          "#text": String
 
                       Name_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             Legal_Name_Data:
                               type:
-                                kind: Record
+                                kind: Table
                                 properties:
                                   Name_Detail_Data:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         "@Formatted_Name": String
-                                        First_Name: String
-                                        Last_Name: String
+                                        First_Name:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
+
+                                        Last_Name:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
 
                 Related_Person_Relationship_Reference:
                   type:
@@ -384,29 +441,49 @@ beginDialog:
       variable: Topic.contactSelectionList
       value: |
         =ForAll(
-            Filter(
-                Topic.parsedContacts.EmergencyContacts,
-                !IsBlank(LookUp(ThisRecord.Emergency_Contact.Emergency_Contact_Reference.ID, '@type' = "WID").'#text')
-            ),
+          Topic.parsedContacts.EmergencyContacts As ParsedContact,
+          With(
             {
-                DisplayName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.'@Formatted_Name',
-                FirstName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.First_Name,
-                LastName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.Last_Name,
-                Phone: ThisRecord.Personal_Data.Contact_Data.Phone_Data.'@Tenant_Formatted_Phone',
-                PhoneNumber: ThisRecord.Personal_Data.Contact_Data.Phone_Data.Phone_Number,
-                PhoneCountryCode: ThisRecord.Personal_Data.Contact_Data.Phone_Data.International_Phone_Code,
-                Address: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).'@Formatted_Address',
-                AddressLine1: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Address_Line_Data.'#text',
-                City: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Municipality,
-                PostalCode: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Postal_Code,
-                StateProvince: LookUp(First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Country_Region_Reference.ID, '@type' = "Country_Region_ID").'#text',
-                CountryCode: LookUp(First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Country_Reference.ID, '@type' = "ISO_3166-1_Alpha-3_Code").'#text',
-                RelationshipType: First(ThisRecord.Related_Person_Relationship_Reference).'@Descriptor',
-                RelationshipTypeID: LookUp(First(ThisRecord.Related_Person_Relationship_Reference).ID, '@type' = "Related_Person_Relationship_ID").'#text',
-                IsPrimary: ThisRecord.Emergency_Contact.Emergency_Contact_Data.'@Primary',
-                Priority: ThisRecord.Emergency_Contact.Emergency_Contact_Data.'@Priority',
-                WID: LookUp(ThisRecord.Emergency_Contact.Emergency_Contact_Reference.ID, '@type' = "WID").'#text'
-            }
+              emergencyContact: First(ParsedContact.Emergency_Contact),
+              personalData: First(ParsedContact.Personal_Data),
+              relationshipReference: First(ParsedContact.Related_Person_Relationship_Reference)
+            },
+            With(
+              {
+                emergencyContactData: First(emergencyContact.Emergency_Contact_Data),
+                emergencyContactReference: First(emergencyContact.Emergency_Contact_Reference),
+                nameDetail: First(First(First(personalData.Name_Data).Legal_Name_Data).Name_Detail_Data),
+                contactData: First(personalData.Contact_Data)
+              },
+              With(
+                {
+                  addressData: First(contactData.Address_Data),
+                  phoneData: First(contactData.Phone_Data)
+                },
+                {
+                  DisplayName: IfError(nameDetail.'@Formatted_Name', ""),
+                  FirstName: IfError(First(nameDetail.First_Name).Value, ""),
+                  LastName: IfError(First(nameDetail.Last_Name).Value, ""),
+                  Phone: IfError(phoneData.'@Tenant_Formatted_Phone', ""),
+                  PhoneNumber: IfError(First(phoneData.Phone_Number).Value, ""),
+                  PhoneCountryCode: IfError(First(phoneData.International_Phone_Code).Value, ""),
+                  PhoneDeviceType: IfError(LookUp(First(phoneData.Phone_Device_Type_Reference).ID, '@type' = "Phone_Device_Type_ID").'#text', ""),
+                  PhoneUsageType: IfError(LookUp(First(First(First(phoneData.Usage_Data).Type_Data).Type_Reference).ID, '@type' = "Communication_Usage_Type_ID").'#text', ""),
+                  Address: IfError(addressData.'@Formatted_Address', ""),
+                  AddressLine1: IfError(LookUp(addressData.Address_Line_Data, '@Type' = "ADDRESS_LINE_1").'#text', ""),
+                  City: IfError(First(addressData.Municipality).Value, ""),
+                  PostalCode: IfError(First(addressData.Postal_Code).Value, ""),
+                  StateProvince: IfError(LookUp(First(addressData.Country_Region_Reference).ID, '@type' = "Country_Region_ID").'#text', ""),
+                  CountryCode: IfError(LookUp(First(addressData.Country_Reference).ID, '@type' = "ISO_3166-1_Alpha-3_Code").'#text', ""),
+                  RelationshipType: IfError(relationshipReference.'@Descriptor', ""),
+                  RelationshipTypeID: IfError(LookUp(relationshipReference.ID, '@type' = "Related_Person_Relationship_ID").'#text', ""),
+                  IsPrimary: IfError(emergencyContactData.'@Primary', ""),
+                  Priority: IfError(emergencyContactData.'@Priority', ""),
+                  WID: IfError(LookUp(emergencyContactReference.ID, '@type' = "WID").'#text', "")
+                }
+              )
+            )
+          )
         )
 
     - kind: ConditionGroup
@@ -877,7 +954,16 @@ beginDialog:
                 { title: "Home", value: "Home" },
                 { title: "Work", value: "Work" }
               ],
-              value: "Mobile",
+              value: If(
+                Topic.isUpdateMode,
+                Switch(
+                  Topic.selectedContactData.PhoneUsageType,
+                  "WORK", "Work",
+                  "HOME", If(Topic.selectedContactData.PhoneDeviceType = "Mobile", "Mobile", "Home"),
+                  If(Topic.selectedContactData.PhoneDeviceType = "Mobile", "Mobile", "Home")
+                ),
+                "Mobile"
+              ),
               spacing: "Medium"
             },
             {
@@ -1291,7 +1377,8 @@ beginDialog:
                               Priority: If(Topic.isPrimaryContact = "true", "1", Topic.priority),
                               Relationship_Type: Topic.relationshipType,
                               Phone_Number: Topic.phoneNumber,
-                              Phone_Device_Type: Topic.phoneDeviceType,
+                              Phone_Device_Type: If(Topic.phoneDeviceType = "Mobile", "Mobile", Coalesce(Topic.selectedContactData.PhoneDeviceType, "Mobile")),
+                              Phone_Usage_Type: Switch(Topic.phoneDeviceType, "Home", "HOME", "Work", "WORK", Coalesce(Topic.selectedContactData.PhoneUsageType, "HOME")),
                               Phone_Country_Code: Last(Split(Topic.phoneCountryCode, "_")).Value,
                               Address_Line_1: Topic.addressLine1,
                               City: Topic.city,
@@ -1328,7 +1415,8 @@ beginDialog:
                           Priority: If(Topic.isPrimaryContact = "true", "1", Topic.priority),
                           Relationship_Type: Topic.relationshipType,
                           Phone_Number: Topic.phoneNumber,
-                          Phone_Device_Type: Topic.phoneDeviceType,
+                          Phone_Device_Type: "Mobile",
+                          Phone_Usage_Type: Switch(Topic.phoneDeviceType, "Work", "WORK", "HOME"),
                           Phone_Country_Code: Last(Split(Topic.phoneCountryCode, "_")).Value,
                           Address_Line_1: Topic.addressLine1,
                           City: Topic.city,
