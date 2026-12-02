@@ -111,6 +111,7 @@ SETUP_FLIGHTCHECK_STEPS = {
     "DA-AGENT-001": "SETUP-02.1",
     "DA-CONTENT-001": "SETUP-06",
 }
+SETUP_CONNECTION_CHECKPOINT = "DA-SETUP-CONN-001"
 SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-02.2", "SETUP-04"}
 SUPPORTED_SETUP_SOURCES = {
     "existing-dev",
@@ -753,7 +754,7 @@ def _setup_connection_step(
         )
     return _step_record(
         recorded_at=now,
-        checkpoint="DA-CONN-*",
+        checkpoint=SETUP_CONNECTION_CHECKPOINT,
         requirement=requirement,
     )
 
@@ -1058,7 +1059,7 @@ def maintain_setup_flightcheck(
             "Canonical DA setup state does not contain the requested agent."
         )
     requirement: dict[str, Any] | None = None
-    if checkpoint == "DA-CONN-*":
+    if checkpoint in {SETUP_CONNECTION_CHECKPOINT, "DA-CONN-*"}:
         step_id = "SETUP-05"
         candidate = agent_state["steps"][step_id].get("requirement")
         if not isinstance(candidate, dict):
@@ -1083,7 +1084,7 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "FlightCheck results have an invalid document shape."
         )
-    if requirement is None:
+    if checkpoint != "DA-CONN-*":
         _validate_setup_checkpoint_report(
             payload,
             checkpoint=checkpoint,
@@ -1127,6 +1128,15 @@ def maintain_setup_flightcheck(
             for row in rows
             if str(row.get("description") or "").casefold()
             == description.casefold()
+            and (
+                checkpoint == "DA-CONN-*"
+                or (
+                    row.get("checkpoint_id") == SETUP_CONNECTION_CHECKPOINT
+                    and isinstance(row.get("evidence"), dict)
+                    and row["evidence"].get("connectorApiName")
+                    == requirement["connectorApiName"]
+                )
+            )
         ]
     else:
         matching = _matching_flightcheck_rows(checkpoint, rows)
@@ -2919,7 +2929,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     maintain_flightcheck.add_argument(
         "--checkpoint",
-        choices=(*SETUP_FLIGHTCHECK_STEPS, "DA-CONN-*"),
+        choices=(*SETUP_FLIGHTCHECK_STEPS, SETUP_CONNECTION_CHECKPOINT, "DA-CONN-*"),
         required=True,
     )
     maintain_flightcheck.add_argument(

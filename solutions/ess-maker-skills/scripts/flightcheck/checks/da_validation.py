@@ -667,11 +667,13 @@ def _run_history(runner, spec):
 
 def run_registered_da_check(runner):
     from .. import maker_diagnostics as maker
+    from .native_agent import run_foundation_connection_checks
     from .workday_da import _check_reviewed_workday_topics, _check_runtime_template_wiring
 
     spec = runner.da_current_spec
     strategy = spec.da.strategy
     component_checks = {
+        "foundation_connection": run_foundation_connection_checks,
         "workday_topics": _check_reviewed_workday_topics,
         "workday_wiring": _check_runtime_template_wiring,
         "workday_redirect": maker._check_workday_redirect,

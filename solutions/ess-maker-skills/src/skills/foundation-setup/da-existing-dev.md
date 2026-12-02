@@ -158,13 +158,13 @@ workspace materialization is verified, return to the retained caller before
 this readiness sequence or any setup terminal choices. Do not claim overall
 setup readiness. For ordinary standalone setup, continue below.
 
-After every successful `attach` or unchanged existing-workspace resume, run the two setup-readiness FlightChecks and the broad connection diagnostic for the exact agent. Attempt every check whose prerequisites remain available and present all three together.
+After every successful `attach` or unchanged existing-workspace resume, run the two setup-readiness FlightChecks and the registry-required foundation connection check for the exact agent. Attempt every check whose prerequisites remain available and present all three together.
 
 Run each checkpoint into its dedicated local evidence folder:
 
 ```text
 python scripts/flightcheck/cli.py --checkpoint DA-AGENT-001 --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-AGENT-001
-python scripts/flightcheck/cli.py --checkpoint "DA-CONN-*" --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONN
+python scripts/flightcheck/cli.py --checkpoint DA-SETUP-CONN-001 --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-SETUP-CONN-001
 python scripts/flightcheck/cli.py --checkpoint DA-CONTENT-001 --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONTENT-001
 ```
 
@@ -188,17 +188,19 @@ the connection guidance below. When that optional field is unavailable, replace
 the whole placeholder with `the selected Power Platform environment`; do not
 infer an environment name.
 
-When canonical `SETUP-05` contains a registry-declared `requirement`, also apply the broad connection result:
+When canonical `SETUP-05` contains a registry-declared `requirement`, also apply the foundation connection result:
 
 ```text
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint "DA-CONN-*" --results .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONN/results.json
+python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint DA-SETUP-CONN-001 --results .local/setup/agents/{AGENT_ID}/flightcheck/DA-SETUP-CONN-001/results.json
 ```
 
 Parse every `DA_SETUP_FLIGHTCHECK_JSON:` result. Its `state`, `connectReady`, `activeStep`, and `failureCauses` are the setup-readiness evidence. Use the two maintained checks and the exact Self-Help diagnostic projection below for maker-facing evidence and remediation. After successful materialization, render the compact in-progress runtime-readiness line defined below before the first check and whenever one of its three check statuses changes. Finish each snapshot before running the next operation or opening a maker question. Do not repeat a snapshot when no status changed. Attempt every available check before producing the final runtime-readiness table. When maker action is required or an operation prevents later checks from running, render the current in-progress line, then state the observed blocker and supported recovery. Do not use a FlightCheck result to roll back a completed maker-facing checklist stage.
 
 Read `src/reference/da-product-setup-registry.json` as the authoritative product requirement registry. Attachment resolves the product only by an exact registered catalog display name or agent schema name and records the declared requirement on `SETUP-05`. Do not infer requiredness from a partial name, persona wording, or the logical references returned by FlightCheck.
 
-`DA-CONN-*` remains broad diagnostic evidence. Preserve its complete result locally, but do not use its aggregate summary row for setup UX or canonical state. When `SETUP-05` declares a requirement, inspect only the individual row whose description identifies that exact `connectorApiName`; the current registry maps the IT product to `shared_alchemy`, displayed as **Microsoft 365 Self-Help**. Do not project `shared_service-now` or another undeclared reference into the table, remediation, Overall status, or completion choices.
+`DA-SETUP-CONN-001` checks only the exact product registry requirement, independently of active action dependencies. Its `connectorApiName` evidence must match the requirement recorded on `SETUP-05`; the current registry maps the IT product to `shared_alchemy`, displayed as **Microsoft 365 Self-Help**. Retain the current versioned report, exact target context, and any unverified-binding limitation. `DA-CONN-*` is an obsolete execution selector; `DA-CONN-001` resolves to the broader `ENV-004` dependency audit and cannot replace this foundation check. Do not project `shared_service-now` or another undeclared reference into the table, remediation, Overall status, or completion choices.
+
+The check uses the connector-scoped inventory filtered to the selected environment. An environment-wide connection listing may omit the required connection and does not establish that it is absent. Read errors remain diagnostic errors; the check does not repair or replace a connection.
 
 For the exact registry-required row:
 

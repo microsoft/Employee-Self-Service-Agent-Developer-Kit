@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from agentbuilder import AgentBuilderHTTPError
+from da_product_registry import resolve_product_setup
 from setup_existing_da import (
     ExistingDASetupError,
     inspect_agent_route,
@@ -224,6 +226,73 @@ def _connection_summary(details: list[CheckResult]) -> CheckResult:
             else ""
         ),
     )
+
+
+def run_foundation_connection_checks(runner) -> list[CheckResult]:
+    """Inspect only the exact product's registry-required native connector."""
+    snapshot = runner._da_native_snapshot
+    bot = snapshot["changeset"]["bot"]
+    product = resolve_product_setup(
+        catalog_name=bot.get("displayName"),
+        agent_schema_name=bot["schemaName"],
+    )
+    requirement = product["requiredConnection"] if product is not None else None
+    checkpoint = "DA-SETUP-CONN-001"
+    if requirement is None:
+        row = _result(
+            checkpoint, Status.NOT_CONFIGURED.value,
+            "Foundation connection readiness",
+            "No registry-declared foundation connection requirement was resolved for this agent.",
+        )
+        row.evidence = {"applicability": "not_applicable"}
+        return [row]
+
+    connector = requirement["connectorApiName"]
+    references = [
+        reference for reference in _connection_references(snapshot["changeset"])
+        if reference["connector"] == connector
+    ]
+    evidence = {"connectorApiName": connector}
+    if not references:
+        row = _result(
+            checkpoint, Status.NOT_CONFIGURED.value,
+            f"Native connection reference: {connector}",
+            f"The selected agent does not declare its required {requirement['displayName']} connector.",
+            "Inspect the required connection on this exact agent in Copilot Studio.",
+        )
+        row.evidence = evidence
+        return [row]
+
+    if runner.connectivity is None:
+        raise RuntimeError("Power Platform connection inventory authentication is unavailable.")
+    connections = runner.connectivity.list_connector_connections(runner.env_id, connector)
+    details = [
+        _classify_reference(reference, connections, checkpoint)
+        for reference in references
+    ]
+    summary = _connection_summary(details)
+    status = summary.status
+    if status == Status.PASSED.value and any(
+        not reference["connection_id"] for reference in references
+    ):
+        status = Status.WARNING.value
+    row = replace(
+        summary, checkpoint_id=checkpoint, status=status,
+        description=f"Native connection reference: {connector}",
+        result=" ".join(detail.result for detail in details),
+        remediation="\n".join(dict.fromkeys(
+            detail.remediation for detail in details if detail.remediation
+        )),
+        evidence={
+            **evidence,
+            "inventorySource": "connector_scoped",
+            "references": [
+                {**reference, "status": detail.status, "result": detail.result}
+                for reference, detail in zip(references, details)
+            ],
+        },
+    )
+    return [row]
 
 
 def run_native_agent_checks(runner) -> list[CheckResult]:

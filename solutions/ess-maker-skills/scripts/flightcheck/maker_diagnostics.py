@@ -79,7 +79,9 @@ def _configure(runner, args):
     runner.authenticated_account = account
     runner.self_profile_graph = partial(authenticate_self_profile, tenant_id, account)
     runner.agentbuilder = AgentBuilderClient(host, token, ring=ring, tenant_id=tenant_id, api_version=version)
-    runner.connectivity = ConnectivityClient(token, ring=ring, api_version=version)
+    runner.connectivity = ConnectivityClient(
+        token, ring=ring, api_version=version, environment_host=host,
+    )
     runner.connection_agent_ids = (agent_id,)
     runner.connection_dependency_token = partial(
         authenticate_flightcheck_dependency, tenant_id=tenant_id, ring=ring,

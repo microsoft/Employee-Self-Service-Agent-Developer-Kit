@@ -3,8 +3,9 @@
 
 """Selected DA CLI and binding regressions replay validated native/dependency captures.
 
-Authentication is stubbed; HTTP contracts come from agentbuilder_readiness.yaml
-and env004_dependencies.yaml. Scalar mutations exercise recorded field types.
+Authentication is stubbed; HTTP contracts come from agentbuilder_readiness.yaml,
+connectivity_selfhelp_connections.yaml and env004_dependencies.yaml.
+Scalar mutations exercise recorded field types.
 Local-file, report and orchestration assertions do not simulate external APIs.
 """
 
@@ -23,7 +24,11 @@ import respx
 import yaml
 
 from tests.conftest import require_validated_mock
-from tests.mocks import graph as graph_mock, powerplatform as powerplatform_mock
+from tests.mocks import (
+    agentbuilder_connectivity as native_mock,
+    graph as graph_mock,
+    powerplatform as powerplatform_mock,
+)
 
 import setup_existing_da
 from agentbuilder import AgentBuilderClient, ConnectivityClient, derive_environment_host
@@ -123,6 +128,92 @@ def _register_native(http, workspace, *, environment_body=None):
     url = urlsplit(environment["request"]["uri"])
     url = url._replace(path=url.path.rsplit("/", 1)[0] + "/" + ENV_ID, query="").geturl()
     http.add("GET", url, json=body)
+
+
+@pytest.mark.parametrize(
+    "declared,bound,physical_status,expected",
+    [
+        (True, True, "Connected", "Passed"),
+        (True, True, "Error", "Failed"),
+        (True, False, "Connected", "Warning"),
+        (False, True, "Connected", "NotConfigured"),
+    ],
+)
+def test_foundation_connection_checkpoint_verifies_only_required_connector(
+    setup_workspace, monkeypatch, declared, bound, physical_status, expected,
+):
+    require_validated_mock(native_mock)
+    ws = setup_workspace
+    schema = "gptagent_copilotforemployeeselfserviceit"
+    ws.config["agents"][0]["schemaName"] = schema
+    ws.content["bot"].update(schemaName=schema, displayName="Employee Self-Service IT")
+    ws.content["connectionReferenceChanges"] = [
+        native_mock.connection_reference_change(
+            connector="shared_service-now", connection_id="unrelated-missing",
+        ),
+    ]
+    if declared:
+        ws.content["connectionReferenceChanges"].append(
+            native_mock.connection_reference_change(
+                connector="shared_alchemy",
+                connection_id="mock-self-help-connection" if bound else None,
+            ),
+        )
+    scoped_capture = _capture("connectivity_selfhelp_connections.yaml")[0]
+    scoped_body = _body(scoped_capture)
+    properties = scoped_body["value"][0]["properties"]
+    properties["statuses"][0]["status"] = physical_status
+    properties["environment"]["name"] = ENV_ID
+    properties["environment"]["id"] = f"/providers/Microsoft.PowerApps/environments/{ENV_ID}"
+    (ws.root / ".local" / "config.json").write_text(json.dumps(ws.config), encoding="utf-8")
+    checkpoint = "DA-SETUP-CONN-001"
+    monkeypatch.setattr("sys.argv", [
+        "flightcheck", "--checkpoint", checkpoint, "--output", "foundation",
+        "--no-open", "--no-telemetry",
+    ])
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        http.add(
+            "GET",
+            f"https://api.powerplatform.com/connectivity/environments/{ENV_ID}/connections",
+            json={"value": []},
+        )
+        http.add(
+            scoped_capture["request"]["method"],
+            f"{derive_environment_host(ENV_ID, 'prod')}/connectivity/connectors/shared_alchemy/connections",
+            json=scoped_body,
+            match=[responses.matchers.query_param_matcher({
+                "api-version": "1",
+                "$filter": f"environment eq '{ENV_ID}'",
+            })],
+        )
+        with pytest.raises(SystemExit):
+            cli.main()
+        assert not any(
+            f"/connectivity/environments/{ENV_ID}/connections" in call.request.url
+            for call in http.calls
+        )
+    payload = json.loads((ws.root / "foundation" / "results.json").read_text(encoding="utf-8"))
+    row = next(item for item in payload["results"] if item["checkpoint_id"] == checkpoint)
+    assert row["status"] == expected
+    assert row["evidence"]["connectorApiName"] == "shared_alchemy"
+    assert row["evidence"]["verificationScope"]["agentId"] == ws.config["agents"][0]["botId"]
+    assert payload["coverage"]["planned"] == payload["coverage"]["emitted"]
+    if declared:
+        assert row["evidence"]["inventorySource"] == "connector_scoped"
+    if expected == "Passed":
+        assert "Exact mapped connection" in row["result"]
+        assert "status: Connected" in row["result"]
+        assert row["remediation"] == ""
+    if expected == "Failed":
+        assert "status: Error" in row["result"]
+        assert "Re-authenticate" in row["remediation"]
+    if not bound:
+        assert "exact binding remains unverified" in row["result"]
+    if not declared:
+        assert "does not declare its required Microsoft 365 Self-Help connector" in row["result"]
+        assert "Inspect the required connection on this exact agent" in row["remediation"]
+        assert not any("/connectivity/" in call.request.url for call in http.calls)
 
 
 @pytest.mark.parametrize("unverified", [False, True])

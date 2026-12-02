@@ -1603,6 +1603,59 @@ def test_registry_required_connection_conditionally_gates_setup(
     assert "Microsoft 365 Self-Help satisfies" in setup_step["note"]
 
 
+@pytest.mark.parametrize(
+    "connector,status,expected",
+    [
+        ("shared_alchemy", "Passed", "done"),
+        ("shared_alchemy", "Warning", "done"),
+        ("shared_alchemy", "Failed", "blocked"),
+        ("shared_service-now", "Passed", "blocked"),
+    ],
+)
+def test_current_foundation_connection_report_preserves_exact_requirement(
+    tmp_path: Path, connector: str, status: str, expected: str,
+) -> None:
+    _attach(FakeClient(
+        agent_name="Employee Self-Service IT",
+        schema_name=IT_SCHEMA_NAME,
+        changeset=_changeset(
+            schema_name=IT_SCHEMA_NAME,
+            display_name="Employee Self-Service IT",
+        ),
+    ), tmp_path)
+    checkpoint = setup_existing_da.SETUP_CONNECTION_CHECKPOINT
+    path = _write_flightcheck_results(tmp_path, "DA-AGENT-001", "Passed")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["coverage"]["requested"] = [checkpoint]
+    payload["results"] = [{
+        "checkpoint_id": checkpoint,
+        "description": "Native connection reference: shared_alchemy",
+        "status": status,
+        "result": "Required connector observation.",
+        "evidence": {"connectorApiName": connector},
+    }]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    started = datetime.fromisoformat(
+        _agent_setup_state(tmp_path)["steps"]["SETUP-05"]["updated_at"]
+    ).timestamp()
+    os.utime(path, (started + 1, started + 1))
+
+    result = setup_existing_da.maintain_setup_flightcheck(
+        tmp_path, agent_id=AGENT_ID, checkpoint=checkpoint, results_path=path,
+    )
+
+    assert result["state"] == expected
+    assert result["evidenceStatuses"] == ([status] if connector == "shared_alchemy" else [])
+    before = (tmp_path / setup_existing_da.CANONICAL_SETUP_STATE).read_bytes()
+    payload["validation_context"]["agentId"] = OTHER_AGENT_ID
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(setup_existing_da.ExistingDASetupError, match="validation_context.agentId"):
+        setup_existing_da.maintain_setup_flightcheck(
+            tmp_path, agent_id=AGENT_ID, checkpoint=checkpoint, results_path=path,
+        )
+    assert (tmp_path / setup_existing_da.CANONICAL_SETUP_STATE).read_bytes() == before
+
+
 def test_product_registry_resolves_exact_it_requirement() -> None:
     product = da_product_registry.resolve_product_setup(
         agent_schema_name=IT_SCHEMA_NAME,
