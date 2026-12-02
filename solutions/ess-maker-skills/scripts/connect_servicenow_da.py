@@ -11397,10 +11397,77 @@ def _dev_untested_message(
     )
 
 
+def _dev_test_failed_message(record: dict[str, Any]) -> str:
+    """What was recorded for a failed Test pane request, and the next step.
+
+    The first recorded failure gets one concrete next step. The same failure
+    recorded again stops repeating the test and lists what support needs.
+    No cause is claimed.
+    """
+    copy_ = _DEV_TEST_COPY[ACTIVE_PROFILE.key]
+    category = record.get("failureCategory")
+    recorded = _TEST_FAILURE_LABELS.get(str(category), "error")
+    note = record.get("failureNote")
+    if isinstance(note, str) and note:
+        recorded = f"{recorded}: {note.rstrip('.')}"
+    repeated = int(record.get("failureCount") or 1) >= 2
+    if repeated:
+        return (
+            "**The request failed again, so this test still isn't passed.**"
+            f"\n\nWe recorded: {recorded}.\n\n"
+            "We can't identify the cause automatically, so we'll stop "
+            "repeating the same test. Send your support contact:\n\n"
+            "- The link to this agent in Copilot Studio\n"
+            "- The UTC time of your latest test\n"
+            "- The conversation ID from the Test pane\n"
+            "- The name of the ServiceNow connection you used\n\n"
+            f"Don't include {copy_['record']} contents, employee "
+            "identifiers, tokens, or other secrets."
+        )
+    if category == "permission":
+        step = (
+            "Ask your ServiceNow administrator to review the access and "
+            "identity mapping for your account."
+        )
+    else:
+        step = (
+            f"In Copilot Studio, open **{_spec_agent_name()}**, go to "
+            "**Settings > Connection Settings**, and confirm the ServiceNow "
+            "connection is selected and shows **Connected**. Then save the "
+            "agent."
+        )
+    return (
+        "**The request didn't return what you expected, so this test "
+        f"isn't passed.**\n\nWe recorded: {recorded}.\n\n"
+        f"We haven't identified the cause yet. Next step: {step}\n\n"
+        "Then run the request again in the Test pane and tell us what "
+        "happened."
+    )
+
+
+def _current_test_failure(state: dict[str, Any]) -> dict[str, Any] | None:
+    evidence = state.get("evidence")
+    record = evidence.get("test") if isinstance(evidence, dict) else None
+    binding = record.get("binding") if isinstance(record, dict) else None
+    if not (
+        isinstance(record, dict)
+        and record.get("result") == "fail"
+        and isinstance(binding, dict)
+        and binding.get("draftSemanticHash") == state.get("draftSemanticHash")
+        and binding.get("connectionBindingHash")
+        == state.get("connectionBindingHash")
+    ):
+        return None
+    return record
+
+
 def _dev_test_guidance(
     context: dict[str, Any],
     state: dict[str, Any],
 ) -> str:
+    failure = _current_test_failure(state)
+    if failure is not None:
+        return _dev_test_failed_message(failure)
     evidence = state.get("evidence")
     record = evidence.get("test") if isinstance(evidence, dict) else None
     if not (isinstance(record, dict) and record.get("status") == "untested"):
@@ -13114,21 +13181,75 @@ def publish(
     )
 
 
+TEST_FAILURE_CATEGORIES = (
+    "authentication",
+    "permission",
+    "empty-result",
+    "connector",
+    "unexpected",
+    "no-answer",
+    "wrong-content",
+)
+_TEST_FAILURE_LABELS = {
+    "authentication": "sign-in problem",
+    "permission": "permission problem",
+    "empty-result": "empty result",
+    "connector": "connection problem",
+    "unexpected": "unexpected error",
+    "no-answer": "no answer",
+    "wrong-content": "wrong or unexpected answer",
+}
+_TEST_FAILURE_NOTE_MAX = 140
+# A failure note is a short paraphrase written by the agent, never a copy of
+# the Test pane. Anything that looks like data from the conversation is
+# rejected instead of redacted.
+_TEST_FAILURE_NOTE_REJECT = re.compile(
+    r"@"
+    r"|https?:|www\."
+    r"|\b[\w-]+\.(?:com|net|org|io|dev|local)\b"
+    r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+    r"|\b[A-Za-z]{2,8}\d{4,}\b"
+    r"|\d{6,}"
+    r"|[A-Za-z0-9_+/=-]{24,}"
+    r"|[\"`]",
+    re.IGNORECASE,
+)
+
+
+def _safe_test_failure_note(note: str) -> str:
+    text = " ".join(str(note).split())
+    if not text:
+        raise ServiceNowConnectError("The Test pane failure note is empty.")
+    if len(text) > _TEST_FAILURE_NOTE_MAX:
+        raise ServiceNowConnectError(
+            "The Test pane failure note must be at most "
+            f"{_TEST_FAILURE_NOTE_MAX} characters."
+        )
+    if _TEST_FAILURE_NOTE_REJECT.search(text):
+        raise ServiceNowConnectError(
+            "The Test pane failure note must be a short generic summary "
+            "without emails, URLs, identifiers, ticket or case numbers, "
+            "tokens, or quoted text."
+        )
+    return text
+
+
 def record_test_attestation(
     context: dict[str, Any],
     *,
     prompt_category: str,
     result: str,
     failure_category: str | None,
+    failure_note: str | None = None,
 ) -> dict[str, Any]:
     allowed_prompts = {ACTIVE_PROFILE.test_prompt_category}
-    allowed_failures = {
-        "authentication",
-        "permission",
-        "empty-result",
-        "connector",
-        "unexpected",
-    }
+    allowed_failures = set(TEST_FAILURE_CATEGORIES)
+    if failure_note is not None and result != "fail":
+        raise ServiceNowConnectError(
+            "Only a failing Test pane result can have a failure note."
+        )
+    if failure_note is not None:
+        failure_note = _safe_test_failure_note(failure_note)
     if prompt_category not in allowed_prompts:
         raise ServiceNowConnectError(
             "Unsupported privacy-safe Test pane prompt category."
@@ -13216,6 +13337,16 @@ def record_test_attestation(
             "connectionBindingHash": connection_binding_hash,
         },
     }
+    if result == "fail":
+        previous = evidence.get("test")
+        repeated = (
+            isinstance(previous, dict) and previous.get("result") == "fail"
+        )
+        attestation["failureCount"] = (
+            int(previous.get("failureCount") or 1) + 1 if repeated else 1
+        )
+        if failure_note is not None:
+            attestation["failureNote"] = failure_note
     evidence["test"] = attestation
     state["draftSemanticHash"] = draft_semantic_hash
     state["connectionBindingHash"] = connection_binding_hash
@@ -13229,6 +13360,8 @@ def record_test_attestation(
                 _second_agent_audience(context, state),
             ),
         }
+    if result == "fail":
+        return {**attestation, "message": _dev_test_failed_message(attestation)}
     return attestation
 
 
@@ -14593,12 +14726,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     test_parser.add_argument(
         "--failure-category",
-        choices=(
-            "authentication",
-            "permission",
-            "empty-result",
-            "connector",
-            "unexpected",
+        choices=TEST_FAILURE_CATEGORIES,
+    )
+    test_parser.add_argument(
+        "--failure-note",
+        help=(
+            "Short generic summary of what was wrong, with no emails, URLs, "
+            "identifiers, ticket numbers, or quoted Test pane text."
         ),
     )
     subparsers.add_parser(
@@ -15079,11 +15213,11 @@ def _test_reply_message(result: dict[str, Any]) -> str | None:
     reply_only = (
         result.get("status") == "open" and result.get("recorded") is False
     )
-    untested = (
+    attested = (
         result.get("kind") == "maker-attestation"
-        and result.get("result") == "untested"
+        and result.get("result") in {"untested", "fail"}
     )
-    return message if reply_only or untested else None
+    return message if reply_only or attested else None
 
 
 def has_wait_cue(text: str) -> bool:
@@ -18906,6 +19040,7 @@ def main(argv: list[str] | None = None) -> int:
                 prompt_category=args.prompt_category,
                 result=args.result,
                 failure_category=args.failure_category,
+                failure_note=args.failure_note,
             )
         elif args.command == "migrate-state":
             result = migrate_state(context)

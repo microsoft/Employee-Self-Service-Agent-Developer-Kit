@@ -10866,6 +10866,135 @@ def test_record_test_attestation_keeps_legacy_failure_category_compatible(
     assert result["failureCategory"] == "permission"
 
 
+def _seed_unrecorded_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> dict[str, Any]:
+    monkeypatch.chdir(tmp_path)
+    components = _components(CONNECTION_ID)
+    state = _seed_passing_test(tmp_path, components)
+    state["evidence"].pop("test")
+    _lifecycle_path(tmp_path).write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr(
+        snow,
+        "_agentbuilder_client",
+        lambda _context: type(
+            "FakeAgentBuilder",
+            (),
+            {"fetch_components": lambda self, _agent_id: components},
+        )(),
+    )
+    return components
+
+
+def test_record_test_fail_records_note_and_breaks_the_retest_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+
+    first = snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="no-answer",
+        failure_note="The agent returned no answer.",
+    )
+
+    assert first["status"] == "failed"
+    assert first["failureCategory"] == "no-answer"
+    assert first["failureNote"] == "The agent returned no answer."
+    assert first["failureCount"] == 1
+    assert "We recorded: no answer: The agent returned no answer." in (
+        first["message"]
+    )
+    assert "Connection Settings" in first["message"]
+    assert "support contact" not in first["message"]
+    assert "ready to try" not in first["message"]
+    recorded = json.loads(_lifecycle_path(tmp_path).read_text("utf-8"))
+    assert recorded["evidence"]["test"]["failureNote"] == (
+        "The agent returned no answer."
+    )
+
+    again = snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="wrong-content",
+    )
+
+    assert again["failureCount"] == 2
+    assert "We can't identify the cause automatically" in again["message"]
+    for needed in ("link to this agent", "UTC time", "conversation ID", "connection"):
+        assert needed in again["message"]
+    assert "Connection Settings" not in again["message"]
+
+
+@pytest.mark.parametrize(
+    "note",
+    (
+        "Reply mentioned jane.doe@example.com.",
+        "See https://example.com/x for details.",
+        "Conversation 00000000-0000-0000-0000-000000000000 failed.",
+        "The agent mentioned case HRC0010023.",
+        "The agent said \"no cases found\".",
+        "x" * 141,
+    ),
+)
+def test_record_test_fail_rejects_sensitive_or_long_notes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    note: str,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+    before = _lifecycle_path(tmp_path).read_text("utf-8")
+
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow.record_test_attestation(
+            _context(),
+            prompt_category="list-my-open-hr-cases",
+            result="fail",
+            failure_category=None,
+            failure_note=note,
+        )
+
+    assert _lifecycle_path(tmp_path).read_text("utf-8") == before
+
+
+def test_record_test_note_is_only_allowed_with_a_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow.record_test_attestation(
+            _context(),
+            prompt_category="list-my-open-hr-cases",
+            result="pass",
+            failure_category=None,
+            failure_note="The agent answered correctly.",
+        )
+
+
+def test_current_test_failure_replaces_the_ready_to_test_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+    snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="connector",
+    )
+    state = json.loads(_lifecycle_path(tmp_path).read_text("utf-8"))
+
+    guidance = snow._dev_test_guidance(_context(), state)
+
+    assert "We recorded: connection problem." in guidance
+    assert "Connection Settings" in guidance
+
+
 def test_record_test_requires_current_connection_and_binding_proof(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

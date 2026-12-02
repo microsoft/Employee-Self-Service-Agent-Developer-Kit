@@ -875,6 +875,21 @@ agent's Test pane and tell us whether the service areas appear.
 
 **End message.**
 
+**Test pane screenshot or text shared.** When the maker shares a Test pane
+screenshot or text, read it yourself (the script cannot read images) and do not
+run `test-failure-handoff`. Say in one sentence what you saw, in generic words
+with no data from it, and ask the Yes/No result question once; the maker's
+answer decides the result. **Yes** records `record-test --result pass`. **No**
+records `record-test --result fail` with an optional `--failure-category`
+(`authentication`, `permission`, `connector`, `no-answer`, `wrong-content`, or
+`unexpected`) only when the shared evidence clearly shows it, and an optional
+`--failure-note` (a short generic summary, at most 140 characters, no emails,
+URLs, identifiers, ticket or case numbers, or quoted text). Show the command's
+`message` verbatim: it says what was recorded and gives one next step, and when
+the failure is recorded again it stops repeating the test and lists what to send
+the support contact. Never store screenshot content, never name a cause, and
+never say the integration works after a failure.
+
 **The Test request didn't return the expected results.** When the maker says
 this agent's Test pane request did not return the expected results (including
 when another ESS agent or Knowledge still works), get the Message from the
