@@ -10743,6 +10743,13 @@ def _build_phase_progress(
         item["status"] not in {"pending", "current"} for item in items
     )
     headline = _setup_title()
+    is_complete = (
+        decision.get("decision") == "complete"
+        and completed_count == len(items)
+    )
+    # Only the first message and the completion message carry the title and lead.
+    title_shown = isinstance(state, dict) and bool(state.get("setupTitleShown"))
+    first_message = is_complete or not (has_prior_progress or title_shown)
 
     def render_grouped(
         *,
@@ -10760,6 +10767,7 @@ def _build_phase_progress(
             items,
             title=headline,
             current_override=override,
+            first_message=first_message,
         )
 
     grouped = render_grouped()
@@ -10770,13 +10778,13 @@ def _build_phase_progress(
             other_agent,
             _custom_identifier_active(state),
         )
-        if decision.get("decision") == "complete"
-        and completed_count == len(items)
+        if is_complete
         else None
     )
     internal: dict[str, Any] = {
         "renderable": False,
         "groupedText": grouped,
+        "firstMessage": first_message,
         "groupedFinalText": (
             f"{grouped}\n\n{final_message}"
             if final_message is not None
@@ -11858,6 +11866,7 @@ def _render_setup_checklist(
     *,
     title: str,
     current_override: tuple[str, str, str] | None = None,
+    first_message: bool = True,
 ) -> str:
     """Render the flat setup checklist used by every Connect transition.
 
@@ -11879,10 +11888,9 @@ def _render_setup_checklist(
         icon = "✅" if status.startswith("complete-") else "⬜"
         return f"- {icon} {label}"
 
-    lines = [
-        f"**{title}**",
-        "",
-    ]
+    lines: list[str] = []
+    if first_message:
+        lines += [f"**{title}**", ""]
     current_id = (
         current_override[0]
         if current_override is not None
@@ -11898,16 +11906,15 @@ def _render_setup_checklist(
     )
     current_item = items_by_id.get(current_id) if current_id else None
     if (
-        current_item is not None
+        not first_message
+        and current_item is not None
         and current_id != "preflight"
         and (current_override is None or current_override[1] != "❌")
         and current_item["status"] != "needs-attention"
     ):
         lines += [f"Moving on to {current_item['customerLabel']}", ""]
-    lines += [
-        "Complete these tasks to finish setup.",
-        "",
-    ]
+    if first_message:
+        lines += ["Complete these tasks to finish setup.", ""]
     for group in _business_groups(contract):
         for phase_id in group["phaseIds"]:
             item = items_by_id.get(phase_id)
@@ -11927,6 +11934,7 @@ def _business_group_transport(
     roles_available: bool | None,
     availability_group_id: str | None,
     availability_context_sha256: str | None,
+    first_message: bool = True,
 ) -> dict[str, Any]:
     groups = _business_groups(contract)
     current_phase = next(
@@ -11953,6 +11961,7 @@ def _business_group_transport(
             if isinstance(current_phase, dict) and current_phase.get("id")
             else None,
         ),
+        first_message=first_message,
     )
     group_context = (
         _business_group_context(context, contract, current_group)
@@ -12487,6 +12496,7 @@ def resume_handoff(
         contract=contract,
         state=state,
         title=str(progress["headline"]),
+        first_message=progress["internal"]["firstMessage"],
         phase_items=progress["items"],
         current_group=(
             None if bypass_availability else current_group
@@ -12496,6 +12506,14 @@ def resume_handoff(
         availability_context_sha256=availability_context_sha256,
     )
     opening = _take_dev_opening(context, state, progress)
+    if (
+        progress["internal"]["firstMessage"]
+        and progress["internal"]["groupedFinalText"] is None
+        and isinstance(state, dict)
+        and not state.get("setupTitleShown")
+    ):
+        state["setupTitleShown"] = {"shownAt": _utc_now()}
+        _write_lifecycle_state(context, state)
 
     def with_opening(block: dict[str, Any]) -> dict[str, Any]:
         if opening:

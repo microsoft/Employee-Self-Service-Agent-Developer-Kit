@@ -316,7 +316,7 @@ win for ServiceNow.
   checklist: a title, "Complete these tasks to finish setup.", and one
   checkbox line per setup task (checked when done, unchecked otherwise, a
   short note only when a task needs attention; no phases, roles, or legend).
-  Where a step is current, a "Moving on to {step label}" line sits right under the title.
+  The title and "Complete these tasks to finish setup." appear only on the first message (and the completion message); later messages start with a "Moving on to {step label}" line followed by the same checklist.
   It already ends with the current step line where one applies. Where
   `lifecycle-runner.md` describes grouped phases, collaboration groups, or
   the generic **Ready to start?** plan confirmation, the flat checklist and the

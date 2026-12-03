@@ -13357,6 +13357,12 @@ def test_checklist_leads_with_moving_on_line_except_for_a_failed_step() -> None:
     ]
     with snow.product_profile_context("hrsd"):
         normal = snow._render_setup_checklist(
+            contract,
+            items,
+            title="Set up ServiceNow HR",
+            first_message=False,
+        )
+        first = snow._render_setup_checklist(
             contract, items, title="Set up ServiceNow HR"
         )
         failed = snow._render_setup_checklist(
@@ -13364,12 +13370,21 @@ def test_checklist_leads_with_moving_on_line_except_for_a_failed_step() -> None:
             items,
             title="Set up ServiceNow HR",
             current_override=("test", "❌", "Needs attention"),
+            first_message=False,
         )
-    assert normal.splitlines()[:3] == [
+    assert normal.splitlines()[:2] == [
+        "Moving on to Test a ServiceNow request",
+        "",
+    ]
+    assert "Set up ServiceNow HR" not in normal
+    assert "Complete these tasks to finish setup." not in normal
+    assert "- ⬜ Test a ServiceNow request" in normal
+    assert first.splitlines()[:3] == [
         "**Set up ServiceNow HR**",
         "",
-        "Moving on to Test a ServiceNow request",
+        "Complete these tasks to finish setup.",
     ]
+    assert "Moving on to" not in first
     assert "Moving on to" not in failed
     assert "- ❌ Test a ServiceNow request" in failed
 
@@ -13739,7 +13754,7 @@ def test_resume_handoff_withholds_preflight_checkpoint_for_pending_instance(
     assert "Progress" not in body
     assert "Connection progress" not in body
     assert "**Phases**" not in body
-    assert "Complete these tasks to finish setup." in (
+    assert "Complete these tasks to finish setup." not in (
         result["transport"]["internal"]["ordinaryReply"]["text"]
     )
     assert result["businessGroupAvailabilityAccepted"] is False
@@ -14895,10 +14910,11 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
             roles_available=None,
             availability_group_id=None,
             availability_context_sha256=None,
+            first_message=False,
         )
 
     ordinary = transport["internal"]["ordinaryReply"]["text"]
-    assert ordinary.splitlines()[6:] == [
+    assert ordinary.splitlines()[2:] == [
         "- ✅ Confirm HR ServiceNow prerequisites",
         "- ⬜ Confirm Microsoft Entra identity details",
         "- ⬜ Confirm ServiceNow single sign-on and user mapping",
@@ -14982,14 +14998,11 @@ def test_flat_setup_checklist_matches_spec_format_for_both_profiles(
         f"- {'✅' if label in checked else '⬜'} {label}" for label in labels
     ]
     assert text.splitlines() == [
-        f"**{title}**",
-        "",
         "Moving on to Confirm ServiceNow single sign-on and user mapping",
-        "",
-        "Complete these tasks to finish setup.",
         "",
         *expected,
     ]
+    assert title not in text
     assert not snow.has_wait_cue(text)
 
 
@@ -15071,7 +15084,10 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             "question"
         ] is None
         plugin_guidance = plugin_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in plugin_guidance
+        assert "Moving on to Confirm HR ServiceNow prerequisites" in (
+            plugin_guidance
+        )
+        assert "Set up ServiceNow HR" not in plugin_guidance
         assert "First, your ServiceNow administrator needs to confirm" in (
             plugin_guidance
         )
@@ -15111,7 +15127,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         )
         entra_guidance = entra_yes["transport"]["internal"]["ordinaryReply"]["text"]
         # gate() already showed this unchanged checklist, so it is not repeated.
-        assert "Set up ServiceNow HR" in entra_guidance
+        assert "Moving on to " in entra_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-entra-registration.md",
             "does not prove app configuration",
@@ -15164,7 +15180,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=sso["contextIdentitySha256"],
         )
         sso_guidance = sso_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in sso_guidance
+        assert "Moving on to " in sso_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-servicenow-oidc.md",
             "Manual evidence does not prove a real employee token",
@@ -15208,7 +15224,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=maker["contextIdentitySha256"],
         )
         maker_guidance = maker_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in maker_guidance
+        assert "Moving on to " in maker_guidance
         auth_index = maker_guidance.index("Authentication type")
         resource_index = maker_guidance.index("Resource URI")
         instance_index = maker_guidance.index("Instance name")
@@ -18286,8 +18302,9 @@ def test_resume_render_block_final_is_grouped_final_text() -> None:
 
 
 def _assert_grouped_phase_view(text: str, contract: dict) -> None:
-    assert text.startswith("**Set up ServiceNow")
-    assert "Complete these tasks to finish setup." in text
+    # Later progress messages carry neither the title nor the lead line.
+    assert not text.startswith("**Set up ServiceNow")
+    assert "Complete these tasks to finish setup." not in text
     for removed in (
         "Connection progress:",
         "**Phases**",
@@ -18550,10 +18567,13 @@ def test_setup_checklist_shows_on_every_resume(
 
         first = resume({"preflight"})
         second = resume({"preflight"})
-        assert title in first
+        assert title not in first
+        assert "Complete these tasks to finish setup." not in first
+        assert "Moving on to " in first
         # A repeated resume still shows the checklist; the model may have
         # skipped the earlier output.
-        assert title in second
+        assert title not in second
+        assert "Moving on to " in second
         assert snow._lifecycle_state_path(context).read_bytes() == (
             lifecycle_before
         )
@@ -18571,14 +18591,71 @@ def test_setup_checklist_shows_on_every_resume(
         changed = resume(
             {"preflight", "plugin-prerequisites", "entra-registration"}
         )
-        assert title in changed
+        assert title not in changed
         assert "✅" in changed
         again = resume(
             {"preflight", "plugin-prerequisites", "entra-registration"}
         )
-        assert title in again
+        assert title not in again
         assert "✅" in again
 
+
+@pytest.mark.parametrize("profile", ["hrsd", "itsm"])
+def test_title_and_lead_appear_only_on_the_first_progress_message(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    profile: str,
+) -> None:
+    product = snow.PRODUCT_PROFILES[profile]
+    context = _profile_context(
+        profile,
+        agent_id="00000000-0000-4000-8000-000000002222",
+        agent_slug="employee-self-service-agent",
+    )
+    context["root"] = tmp_path
+    contract = json.loads(
+        (
+            snow.SOLUTION_ROOT
+            / "src"
+            / "skills"
+            / "connect"
+            / product.provider_key
+            / "contract.json"
+        ).read_text(encoding="utf-8")
+    )
+    contract_path = (
+        tmp_path
+        / "src"
+        / "skills"
+        / "connect"
+        / product.provider_key
+        / "contract.json"
+    )
+    contract_path.parent.mkdir(parents=True, exist_ok=True)
+    contract_path.write_text(json.dumps(contract), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    lead = "Complete these tasks to finish setup."
+    with snow.product_profile_context(profile):
+        title = snow._setup_title()
+        state = snow._state_base(context, _components())
+        state["attested"] = True
+        state["attestedAt"] = "2026-10-29T00:00:00Z"
+        state["acceptedContractRevision"] = contract["contractRevision"]
+        state["phases"] = {
+            phase["id"]: {"status": "pending", "checkpointResults": {}}
+            for phase in contract["phases"]
+        }
+        snow._write_lifecycle_state(context, state)
+        first = snow.resume_handoff(context)
+        second = snow.resume_handoff(context)
+
+    first_text = first["transport"]["internal"]["ordinaryReply"]["text"]
+    second_text = second["transport"]["internal"]["ordinaryReply"]["text"]
+    assert first_text.startswith(f"**{title}**")
+    assert lead in first_text
+    assert "Moving on to" not in first_text
+    assert title not in second_text
+    assert lead not in second_text
 
 def test_record_commands_never_carry_a_checklist_block() -> None:
     result = {
