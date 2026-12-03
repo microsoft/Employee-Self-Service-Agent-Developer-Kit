@@ -446,6 +446,14 @@ When the selected live identity is not locally configured, continue through the 
 The final handoff is the detailed setup report. Branch on the final
 `DA_SETUP_FLIGHTCHECK_JSON:` result before presenting another choice.
 
+When setup was entered for an explicit Agent Basics request and the selected
+canonical agent's final `DA_SETUP_FLIGHTCHECK_JSON:` reports `connectReady`
+equal to `true`, render the detailed report and return to
+`src/skills/agent-basics/SKILL.md` before the terminal setup choices. Preserve
+the original target and requested values. Agent Basics rechecks completed
+setup, the live target and permissions. If readiness is false or absent, use
+the incomplete-setup handoff below; do not start Agent Basics.
+
 When `connectReady` is false or absent, setup is not complete. Keep the
 runtime-readiness table and every applicable owning remediation, recheck, and
 local-cleanup block visible. After those messages, render every applicable
@@ -571,16 +579,19 @@ command lists, with the recommended command first:
   - Run `/connect` **(Recommended)** to add or change an external HR or IT system. Setup did not find authoritative evidence that an applicable external system is configured.
     {SUPPORTED_INTEGRATION_SHORTCUTS}
   - Run `/landing-page` to configure the branding and content employees see.
+  - Run `/org-announcements` to create or manage announcements for this agent.
   - Type `/menu` to see all available capabilities.
 - For the evidence-based landing-page recommendation:
   - Run `/landing-page` **(Recommended)** to configure the branding and content employees see. An applicable external HR or IT system is already configured, so this is the next useful customization step.
   - Run `/connect` to add or change an external HR or IT system.
     {SUPPORTED_INTEGRATION_SHORTCUTS}
+  - Run `/org-announcements` to create or manage announcements for this agent.
   - Type `/menu` to see all available capabilities.
 - For an explicitly requested `/connect` action:
   - Run `/connect` **(Recommended)** to add or change an external HR or IT system. This matches what you asked to do next.
     {SUPPORTED_INTEGRATION_SHORTCUTS}
   - Run `/landing-page` to configure the branding and content employees see.
+  - Run `/org-announcements` to create or manage announcements for this agent.
   - Type `/menu` to see all available capabilities.
 
 Every exit from setup when the active canonical agent has `connect_ready` equal
@@ -589,7 +600,7 @@ durable completion snapshot. These reminders are text, not another choice
 control.
 
 Do not render the case labels above. Replace
-`{POST_SETUP_COMMAND_REMINDERS}` with only the three bullets for the applicable
+`{POST_SETUP_COMMAND_REMINDERS}` with only the four bullets for the applicable
 case, and replace or omit `{SUPPORTED_INTEGRATION_SHORTCUTS}` under the
 `/connect` bullet using the authoritative product rule above.
 
