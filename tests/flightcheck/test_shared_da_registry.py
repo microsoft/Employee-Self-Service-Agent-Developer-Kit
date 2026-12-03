@@ -34,6 +34,7 @@ from tests.mocks import pp_admin as admin_mock
 from tests.mocks import dataverse as dataverse_mock
 from tests.mocks import agentbuilder_connectivity as native_mock
 import setup_existing_da
+import workday_connect_readiness_policy as connect_policy
 from agentbuilder import derive_environment_host
 
 
@@ -106,14 +107,15 @@ def renamed_setup_inventory(tmp_path, monkeypatch):
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
+    modules = (setup_existing_da, registry, maker_report, connect_policy)
     try:
         with monkeypatch.context() as patch:
             patch.setattr(da_checks, "INVENTORY_PATH", path)
-            for module in (setup_existing_da, registry, maker_report):
+            for module in modules:
                 importlib.reload(module)
             yield renamed
     finally:
-        for module in (setup_existing_da, registry, maker_report):
+        for module in modules:
             importlib.reload(module)
 
 
@@ -171,6 +173,18 @@ def test_inventory_renames_propagate_through_cli_producers_and_setup(
         step = setup_existing_da.SETUP_FLIGHTCHECK_KEYS[key]
         assert state["agents"][selected["botId"]]["steps"][step]["state"] == "done"
     assert state["agents"][selected["botId"]]["steps"]["SETUP-05"]["mode"] == "skipped"
+
+
+@pytest.mark.parametrize("profile", ["workday-da:setup-readiness", "workday-da:final"])
+def test_inventory_renames_propagate_to_connect_readiness(
+    renamed_setup_inventory, profile,
+):
+    policy = connect_policy.PROFILE_POLICIES[profile]
+    assert policy.checkpoints == registry.resolve_profile(profile).checkpoint_ids
+    for checkpoint in renamed_setup_inventory.values():
+        assert checkpoint in policy.checkpoints
+        assert connect_policy.CHECKPOINT_PHASES[checkpoint] == "preflight"
+        assert connect_policy.checkpoint_phase(checkpoint, "runtime") == "preflight"
 
 
 @pytest.mark.parametrize("access", ["tenant", "own", "neither", "consent"])

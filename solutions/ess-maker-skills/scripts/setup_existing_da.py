@@ -711,18 +711,14 @@ def _skip_permanent_setup_steps(
     now: str,
 ) -> None:
     for step_id in sorted(SETUP_PERMANENTLY_SKIPPED_STEPS):
-        previous = steps[step_id]
-        if previous["state"] == "done":
+        if steps[step_id]["state"] == "done":
             continue
-        skipped = _step_record(
+        steps[step_id] = _step_record(
             "done",
             mode="skipped",
             note=SETUP_STEP_NOTES[step_id],
             recorded_at=now,
         )
-        if step_id == "SETUP-05" and previous != _step_record():
-            skipped["previous_evidence"] = copy.deepcopy(previous)
-        steps[step_id] = skipped
 
 
 def _setup_steps_in_progress(

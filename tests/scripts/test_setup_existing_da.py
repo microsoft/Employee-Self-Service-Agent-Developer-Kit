@@ -1595,7 +1595,8 @@ def test_setup_resumes_with_historical_connection_evidence(
         assert step["mode"] == "skipped"
         assert step["checkpoint"] is None
         assert step["failure_causes"] == []
-        assert step["previous_evidence"] == previous
+        assert "previous_evidence" not in step
+        assert "requirement" not in step
     _attach(client, tmp_path)
     assert _agent_setup_state(tmp_path)["steps"]["SETUP-05"] == step
 
