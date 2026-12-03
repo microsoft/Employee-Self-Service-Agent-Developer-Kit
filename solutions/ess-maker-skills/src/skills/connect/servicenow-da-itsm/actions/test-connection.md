@@ -48,10 +48,15 @@ python scripts/connect_servicenow_da.py --provider servicenow-da-itsm --agent-sl
 ```
 
 - **Yes:** record `--result pass`.
-- **No:** do not record anything yet. Ask in the ordinary reply, as a short
-  chat question, what happened: "What did the request return: an empty result,
-  or an error? You can also tell us to finish without testing." Then map the
-  maker's typed reply:
+- **No:** do not record anything yet. Ask what happened with one typed input
+  card (`allowFreeformInput: true`, no options) whose title is the question
+  sentence: "What did the request return?" Build it as the canonical
+  question `{"topic": "Test result details", "header": "What did the request
+  return?", "question": "What did the request return?", "options": [],
+  "allowFreeformInput": true, "card": true}`, pass it through `adapt-question`, and call `ask_user` with the
+  returned `askUserArguments` verbatim. Explain in the preceding chat message
+  that the maker can also say they want to finish without testing. Then map
+  the maker's typed reply:
   - **Empty result:** run the same command with `--result empty`. Nothing is recorded and the test stays open; show the `message` field of the command output verbatim as an ordinary reply. Never record pass or fail for an empty result. The maker's next answer can still be pass, fail, or untested, so ask the result question again and return `ACTION_RESULT = "waiting"`.
   - **Empty HR service areas (HR agent only):** when the maker says the HR service-area list is empty, run `empty-service-areas-handoff` and send its `chatMessage` verbatim; it records nothing, does not claim any role was checked, and the empty list alone is not proof of the cause. End the turn and follow `afterReply`.
   - **Test or Prod destination replies:** for a Test or Prod agent, a "later" reply, a result from another realm, an offer to reuse the Dev connection, a Dev run that was never tested, an empty result that matches what the maker expected, a reply that gives no result, or a Test-pane error saying no ServiceNow user matches the sign-in claim value, run `realm-reply-notice --realm {test|prod} --situation {pause|wrong-realm|dev-connection|dev-untested|empty-matches|no-result|identity-mismatch}` and send its `chatMessage` verbatim with nothing before or after it. It records nothing, so write no statement about what was or was not recorded. End the turn and follow `afterReply`.

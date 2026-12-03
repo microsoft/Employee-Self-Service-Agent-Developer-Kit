@@ -858,6 +858,7 @@ def _native_question(
     question: str,
     option_labels: list[str] | None = None,
     allow_freeform_input: bool = False,
+    as_card: bool = False,
 ) -> dict[str, Any]:
     if not topic.strip() or not header.strip() or not question.strip():
         raise ServiceNowConnectError(
@@ -869,6 +870,12 @@ def _native_question(
         "question": question,
         "allowFreeformInput": allow_freeform_input,
     }
+    if as_card:
+        if not allow_freeform_input:
+            raise ServiceNowConnectError(
+                "Only a free-text native question can be a typed input card."
+            )
+        payload["card"] = True
     if option_labels is not None:
         if allow_freeform_input or len(option_labels) < 2 or any(
             not isinstance(label, str) or not label.strip()
@@ -953,12 +960,13 @@ def adapt_question_to_ask_user(
             "A canonical question without options must allow freeform input."
         )
 
-    # Same layout as the /setup cards: the field title is a short topic and
-    # `message` is the question. The longer explanation (`question`) is sent
-    # as the agent's chat response, never repeated inside the card.
+    # The host renders the field title as the card's question (and in the
+    # answered summary), so it carries the question sentence. The longer
+    # explanation (`question`) is sent as the agent's chat response, never
+    # repeated inside the card.
     field: dict[str, Any] = {
         "type": "string",
-        "title": topic.strip(),
+        "title": header.strip(),
     }
     if normalized_options:
         field["oneOf"] = normalized_options
@@ -998,7 +1006,7 @@ def _identity_direct_questions(
         canonical = [
             _native_question(
                 topic="Entra reply",
-                header="What did your Entra administrator reply?",
+                header="What Application (client) ID did your Entra administrator provide?",
                 question=(
                     "Paste your Entra administrator's non-sensitive reply, "
                     "including the Application (client) ID. If it names the "
@@ -1007,6 +1015,7 @@ def _identity_direct_questions(
                     "the claim name next."
                 ),
                 allow_freeform_input=True,
+                as_card=True,
             ),
         ]
         if captured_client_id is not None:
@@ -1025,6 +1034,7 @@ def _identity_direct_questions(
                         "need to resend the Client ID."
                     ),
                     allow_freeform_input=True,
+                    as_card=True,
                 )
             ]
     elif stage == "servicenow":
@@ -1043,6 +1053,7 @@ def _identity_direct_questions(
                         "selected. Send that value on its own."
                     ),
                     allow_freeform_input=True,
+                    as_card=True,
                 )
             ]
         else:
@@ -9448,7 +9459,7 @@ def _require_current_agent_binding(
 ) -> None:
     if not _agent_binding_proof_current(state, components):
         raise ServiceNowConnectError(
-            "Create and connect ServiceNow first: the agent's saved settings "
+            "Connect ServiceNow to this agent first: the agent's saved settings "
             "must use the verified connection before reviewing or changing "
             "topics or the portal URL.",
             details={
@@ -10507,22 +10518,23 @@ def _phase_progress_completion_kind(
     return "checked"
 
 
-_CONNECTION_STEP_LABEL = "Create and connect ServiceNow"
+_CONNECTION_STEP_LABEL = "Connect ServiceNow to this agent"
 
 
 def _phase_customer_label(
     phase_id: str,
     contract_label: str,
 ) -> str:
+    product = "IT" if ACTIVE_PROFILE.key == "itsm" else "HR"
     labels = {
         "preflight": "Review the current setup",
-        "plugin-prerequisites": "Confirm HR ServiceNow prerequisites",
+        "plugin-prerequisites": f"Confirm {product} ServiceNow prerequisites",
         "entra-registration": "Confirm Microsoft Entra identity details",
         "servicenow-oidc": (
-            "Confirm ServiceNow single sign-on and user mapping"
+            "Confirm ServiceNow sign-in and user mapping"
         ),
         "credential": _CONNECTION_STEP_LABEL,
-        "topics": "Turn on ServiceNow topics",
+        "topics": "Turn on the built-in ServiceNow topics",
         "portal-url": "Set the employee portal URL",
         "test": "Test a ServiceNow request",
         "publish": "Publish agent",
@@ -10570,14 +10582,16 @@ def _dev_final_message(
     in_env = f" in {environment_display_name}" if environment_display_name else ""
     if custom_identifier and not (existing_kind or other_agent):
         return (
-            f"**Your {lookup} worked{in_env}.** {_spec_agent_name()} returned "
+            "**Congratulations!**\n\n"
+            f"Your {lookup} worked{in_env}. {_spec_agent_name()} returned "
             f"the {records} you expected for your account.\n\n"
             "This confirms the lookup for your tested account, agent, and "
             f"environment\u2014not {records[:-1]} creation or other "
             "employees' sign-in and payroll mapping."
         )
     return (
-        f"**Your ServiceNow connection worked for the {lookup}{in_env}.** "
+        "**Congratulations!**\n\n"
+        f"Your ServiceNow connection worked for the {lookup}{in_env}.\n\n"
         f"{_spec_agent_name()} returned the {records} you expected in the "
         f"Test pane.\n\nCreating {records} and sign-in for other employees "
         "haven't been verified."
@@ -10727,6 +10741,7 @@ def _build_phase_progress(
             items,
             title=headline,
             current_override=override,
+            current_id=current_id,
         )
 
     grouped = render_grouped()
@@ -10763,14 +10778,13 @@ def _build_phase_progress(
     }
     if current_item is not None:
         label = current_item["customerLabel"]
-        start_verb = {
-            "rechecking": "Rechecking",
-            "checking": "Checking",
-            "needs-attention": "Needs attention",
-        }.get(current_item["status"], "Starting")
         progress["currentPhase"] = dict(current_item)
         internal["currentPhase"] = {
-            "startText": f"{start_verb}: {label}",
+            "startText": _setup_lead(
+                label,
+                str(current_item["status"]),
+                moved_on=completed_count > 0,
+            ),
             "groupedWaitingText": render_grouped(
                 current_status=("⏳", "Waiting")
             ),
@@ -11558,6 +11572,26 @@ def _portal_url_ask_guidance(
     )
 
 
+def _portal_url_question(
+    context: dict[str, Any],
+    state: dict[str, Any],
+) -> dict[str, Any]:
+    """Typed input card for the portal URL step.
+
+    The card title is the question sentence of the controller-built
+    current-task message, which is already in chat, so the card has no body.
+    """
+    sentence = _portal_url_ask_guidance(context, state).split("\n\n")[-1]
+    header = sentence.split("?", 1)[0].strip() + "?"
+    return _native_question(
+        topic="Portal URL",
+        header=header,
+        question=header,
+        allow_freeform_input=True,
+        as_card=True,
+    )
+
+
 def _new_connection_handoff_active(
     context: dict[str, Any],
     state: dict[str, Any],
@@ -11773,11 +11807,35 @@ def redo_step_notice(
 
 
 def _setup_title() -> str:
-    return (
-        "Set up ServiceNow IT"
-        if ACTIVE_PROFILE.key == "itsm"
-        else "Set up ServiceNow HR"
-    )
+    return "SET UP SERVICENOW"
+
+
+_SETUP_LEAD = (
+    "Complete these milestones to finish connecting ServiceNow to this agent."
+)
+_SETUP_DIVIDER = "---"
+
+
+def _setup_lead(
+    label: str | None,
+    status: str | None,
+    *,
+    moved_on: bool,
+) -> str:
+    """One lead line above the checklist.
+
+    ``label`` is the current step's customer label (``None`` once every
+    milestone is complete); ``status`` is its progress status or the ❌ marker.
+    """
+    if label is None:
+        return "All milestones completed!"
+    if status in {"needs-attention", "failed"}:
+        return f"{label} needs attention"
+    if status == "rechecking":
+        return f"Checking {label} again"
+    if not moved_on:
+        return _SETUP_LEAD
+    return f"Moving on to {label}"
 
 
 def _render_setup_checklist(
@@ -11786,38 +11844,81 @@ def _render_setup_checklist(
     *,
     title: str,
     current_override: tuple[str, str, str] | None = None,
+    current_id: str | None = None,
 ) -> str:
-    """Render the flat setup checklist used by every Connect transition.
+    """Render the checklist used by every Connect transition.
 
-    One checkbox line per phase, in group order. Done phases are checked and
-    the rest are unchecked; only a phase that needs attention gets a note.
-    ``current_override`` is ``(phase_id, icon, text)`` for the current step.
+    Title, one lead line, then one marker per milestone in group order: ✅ done,
+    ⬜ pending, ⚙️ the step in progress, ⏳ waiting on a person and ❌ needs
+    attention. ``current_override`` is ``(phase_id, icon, text)`` for the
+    current step; ``current_id`` names the step in progress without override.
     """
     items_by_id = {str(item["id"]): item for item in items}
+    if current_override is not None:
+        current_id = current_override[0]
+    moved_on = any(
+        str(item["status"]).startswith("complete-") for item in items
+    )
 
-    def task_line(item: dict[str, Any]) -> str:
+    def marker(item: dict[str, Any]) -> str:
         status = str(item["status"])
-        needs_attention = status == "needs-attention"
-        if current_override is not None and item["id"] == current_override[0]:
-            status = "current"
-            needs_attention = current_override[1] == "❌"
-        label = item["customerLabel"]
-        if needs_attention:
-            return f"- ❌ {label} — needs attention"
-        icon = "✅" if status.startswith("complete-") else "⬜"
-        return f"- {icon} {label}"
+        is_current = item["id"] == current_id
+        if is_current and current_override is not None:
+            if current_override[1] in {"❌", "⏳"}:
+                return current_override[1]
+        if status == "needs-attention":
+            return "❌"
+        if status.startswith("complete-"):
+            return "✅"
+        if is_current and moved_on and status in {
+            "current",
+            "checking",
+            "rechecking",
+        }:
+            return "⚙️"
+        return "⬜"
 
-    lines = [
-        f"**{title}**",
-        "",
-        "Complete these tasks to finish setup.",
-        "",
-    ]
+    ordered: list[dict[str, Any]] = []
     for group in _business_groups(contract):
         for phase_id in group["phaseIds"]:
             item = items_by_id.get(phase_id)
             if item is not None:
-                lines.append(task_line(item))
+                ordered.append(item)
+    markers = {str(item["id"]): marker(item) for item in ordered}
+    focus = next(
+        (
+            item
+            for item in ordered
+            if item["id"] == current_id or markers[str(item["id"])] == "❌"
+        ),
+        None,
+    )
+    if ordered and all(markers[str(item["id"])] == "✅" for item in ordered):
+        focus = None
+        lead = _setup_lead(None, None, moved_on=moved_on)
+    elif focus is None:
+        lead = _SETUP_LEAD
+    else:
+        lead = _setup_lead(
+            focus["customerLabel"],
+            "failed"
+            if markers[str(focus["id"])] == "❌"
+            else str(focus["status"]),
+            moved_on=moved_on,
+        )
+    lines = [
+        f"**{title}**",
+        "",
+        lead,
+        "",
+        _SETUP_DIVIDER,
+        "",
+    ]
+    for item in ordered:
+        icon = markers[str(item["id"])]
+        suffix = " \u2014 needs attention" if icon == "❌" else ""
+        lines.append(f"- {icon} {item['customerLabel']}{suffix}")
+    lines.extend(["", _SETUP_DIVIDER])
     return "\n".join(lines)
 
 
@@ -11834,9 +11935,6 @@ def _business_group_transport(
     availability_context_sha256: str | None,
 ) -> dict[str, Any]:
     groups = _business_groups(contract)
-    ordinary_text = _render_setup_checklist(
-        contract, phase_items, title=title
-    )
     group_context = (
         _business_group_context(context, contract, current_group)
         if current_group is not None
@@ -11870,6 +11968,16 @@ def _business_group_transport(
             }
         ),
         None,
+    )
+    ordinary_text = _render_setup_checklist(
+        contract,
+        phase_items,
+        title=title,
+        current_id=(
+            str(current_phase["id"])
+            if isinstance(current_phase, dict) and current_phase.get("id")
+            else None
+        ),
     )
     if (
         acknowledged
@@ -12281,8 +12389,6 @@ def _resume_render_block(
                 else internal["groupedText"]
             )
         ]
-        if isinstance(current, dict) and not availability["gateRequired"]:
-            parts.append(str(current["startText"]))
     return {
         "kind": kind,
         "text": "\n\n".join(parts),
@@ -12491,6 +12597,8 @@ def resume_handoff(
             _new_connection_handoff_active(context, state)
         ):
             result["question"] = _credential_completion_question()
+        elif phase.get("id") == "portal-url" and isinstance(state, dict):
+            result["question"] = _portal_url_question(context, state)
     elif decision.get("decision") == "run-checkpoints":
         phase = decision.get("phase")
         checkpoints = (
@@ -15180,10 +15288,11 @@ AGENT_RULES = (
     "If endTurn is false, do NOT stop and do NOT wait: right after sending "
     "chatMessage, do exactly what nextCommand says in the same turn.",
     "When pendingCard is present, ask it with one ask_user call using "
-    "pendingCard.askUserArguments exactly as given: the card title is a "
-    "short topic and its message line is the question, so add no body text, "
+    "pendingCard.askUserArguments exactly as given: the card title is the "
+    "question itself, so add no body text, "
     "examples, or notes to the card; all explanation was already sent in "
-    "chatMessage. Option labels stay as given (Yes/No or very short).",
+    "chatMessage. Option labels stay as given (Yes/No or very short); a "
+    "typed input card has no options, so the maker types the answer in it.",
     "Run every command with the launcher resolved by /setup (py -3, "
     "python3, then python), never assuming bare `python`.",
     "Never edit lifecycle.json by hand; record results with "
@@ -15238,11 +15347,23 @@ def _is_raw_card(value: dict[str, Any]) -> bool:
 
 
 def _is_typed_question(value: dict[str, Any]) -> bool:
-    """A free-text question: no options, the maker types the answer in chat."""
+    """A free-text question asked in plain chat (not a typed input card)."""
     return (
         _is_raw_card(value)
         and value["allowFreeformInput"] is True
         and not value.get("options")
+        and value.get("card") is not True
+    )
+
+
+def _is_input_card(value: Any) -> bool:
+    """A free-text question the host shows as a typed input card."""
+    return (
+        isinstance(value, dict)
+        and _is_raw_card(value)
+        and value["allowFreeformInput"] is True
+        and not value.get("options")
+        and value.get("card") is True
     )
 
 
@@ -15253,8 +15374,9 @@ def _pending_cards(
 ) -> list[dict[str, Any]]:
     """Canonical card questions this output asks, in order, without duplicates.
 
-    Free-text questions are never cards; ``typed=True`` returns only those so
-    they can be sent as plain chat text.
+    Selection cards and typed input cards (``card: true``) are returned by
+    default. Other free-text questions are sent as plain chat text;
+    ``typed=True`` returns only those.
     """
     found: list[dict[str, Any]] = []
 
@@ -15263,6 +15385,9 @@ def _pending_cards(
             if _is_raw_card(node):
                 if _is_typed_question(node) == typed:
                     found.append(node)
+                return
+            if not typed and _is_input_card(node.get("canonicalQuestion")):
+                found.append(node["canonicalQuestion"])
                 return
             for key, item in node.items():
                 if (

@@ -1,4 +1,4 @@
-# Create and connect ServiceNow
+# Connect ServiceNow to this agent
 
 Treat connection creation and agent binding as one maker-visible step with one
 pause boundary. The maker creates the connection from the agent's own

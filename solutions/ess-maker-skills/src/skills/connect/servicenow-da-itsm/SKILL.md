@@ -111,7 +111,7 @@ standalone lifecycle phase; legacy
 evidence is retained only as historical state and never treated as proof that
 the direct connector-action path was independently verified.
 
-**Create and connect ServiceNow:** The Maker creates the ServiceNow connection from
+**Connect ServiceNow to this agent:** The Maker creates the ServiceNow connection from
 the agent's Copilot Studio Connection Settings, which also selects it for the
 agent, then confirms it shows Connected. FlightCheck verifies one exact healthy
 connection and that the agent's saved draft uses it in a single check. Connect
@@ -120,8 +120,8 @@ does not enable ServiceNow topics before this check passes.
 **Topics and Portal:** After the connection check passes, Connect reads the topic
 states for Maker review and saves only approved changes. It also saves the
 administrator-provided portal URL after Maker confirmation. The controller asks
-for the URL as plain chat text and the agent waits for the typed reply; it does
-not call a question card for the URL. The confirmation
+for the URL as a typed input card (title = the question, no options) and the
+agent waits for the typed reply. The confirmation
 question comes from `portal-url-confirmation`: show its `question` and
 `options` verbatim, and save nothing before the Maker selects Yes. FlightCheck
 verifies the resulting topic states and portal value.

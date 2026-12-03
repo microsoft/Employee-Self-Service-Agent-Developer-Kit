@@ -1988,7 +1988,7 @@ def test_topic_activation_requires_current_agent_binding(
 
     with pytest.raises(
         snow.ServiceNowConnectError,
-        match="Create and connect ServiceNow first",
+        match="Connect ServiceNow to this agent first",
     ) as raised:
         snow.enable_all_servicenow_topics(_context(), confirmed=True)
 
@@ -2635,10 +2635,8 @@ def test_generated_question_families_have_distinct_headers_and_bodies() -> None:
         assert adapted["askUserArguments"]["requestedSchema"]["required"] == [
             "response"
         ], family
-        assert field["title"] == question["topic"], family
-        assert field["title"] != question["header"], family
+        assert field["title"] == question["header"], family
         assert field["title"] not in {"Selection", "Input"}, family
-        assert 1 <= len(field["title"].split()) <= 4, family
         if options:
             assert [item["title"] for item in field["oneOf"]] == [
                 option["label"] for option in options
@@ -2675,7 +2673,7 @@ def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
     assert adapted["askUserArguments"]["message"] == "Choose agent"
     assert field == {
         "type": "string",
-        "title": "Agent choice",
+        "title": "Choose agent",
         "oneOf": [
             {
                 "const": "prepared:hr",
@@ -2703,7 +2701,7 @@ def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
             "properties": {
                 "response": {
                     "type": "string",
-                    "title": "ServiceNow instance",
+                    "title": "ServiceNow instance URL",
                 }
             },
             "required": ["response"],
@@ -2743,7 +2741,7 @@ def test_adapt_question_cli_reads_canonical_json_from_stdin(
     field = result["askUserArguments"]["requestedSchema"]["properties"][
         "response"
     ]
-    assert field["title"] == "Admin availability"
+    assert field["title"] == "HR prerequisite"
     assert "description" not in field
     assert [item["title"] for item in field["oneOf"]] == [
         option["label"] for option in question["options"]
@@ -7708,8 +7706,7 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         "Is your Microsoft Entra administrator available to complete this "
         "step?"
     )
-    assert gated_field["title"] == "Admin availability"
-    assert gated_field["title"] != gated_arguments["message"]
+    assert gated_field["title"] == gated_arguments["message"]
     assert "description" not in gated_field
     assert [option["title"] for option in gated_field["oneOf"]] == [
         "Yes",
@@ -7743,7 +7740,7 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         item["canonicalQuestion"]["header"]
         for item in entra["questions"]
     ] == [
-        "What did your Entra administrator reply?",
+        "What Application (client) ID did your Entra administrator provide?",
     ]
     assert "Selected User Claim" not in json.dumps(entra["questions"])
     assert "non-sensitive reply" in entra["questions"][0]["canonicalQuestion"][
@@ -7755,8 +7752,8 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         field = arguments["requestedSchema"]["properties"]["response"]
         assert arguments["message"] == canonical["header"]
         assert "description" not in field
-        assert field["title"] == canonical["topic"]
-        assert field["title"] != canonical["header"]
+        assert field["title"] == canonical["header"]
+        assert canonical["card"] is True
         assert arguments["requestedSchema"]["required"] == ["response"]
 
     with snow.product_profile_context(profile_key):
@@ -8074,8 +8071,9 @@ def test_direct_identity_handoff_pauses_before_instructions_until_ack(
     assert after_yes["decision"] == "instructions-required"
     assert after_yes["ordinaryReply"]["text"]
     assert after_yes["questions"][0]["canonicalQuestion"]["header"] == (
-        "What did your Entra administrator reply?"
+        "What Application (client) ID did your Entra administrator provide?"
     )
+    assert after_yes["questions"][0]["canonicalQuestion"]["card"] is True
     assert [
         item["canonicalQuestion"]["header"]
         for item in after_client["questions"]
@@ -8105,7 +8103,7 @@ def test_direct_identity_handoff_pauses_before_instructions_until_ack(
     assert same_group_resume["availability"]["acknowledged"] is True
     assert same_group_resume["questions"][0]["canonicalQuestion"][
         "header"
-    ] == "What did your Entra administrator reply?"
+    ] == "What Application (client) ID did your Entra administrator provide?"
     assert same_group_resume["questions"] == after_yes["questions"]
     assert path.read_bytes() == acknowledged_bytes
 
@@ -8605,7 +8603,7 @@ def test_direct_identity_cli_roundtrips_both_admin_stages(
     entra_handoff = json.loads(capsys.readouterr().out)
     assert entra_handoff["questions"][0]["askUserArguments"][
         "message"
-    ] == "What did your Entra administrator reply?"
+    ] == "What Application (client) ID did your Entra administrator provide?"
     assert snow.main(
         [
             "identity-direct-handoff",
@@ -13287,14 +13285,14 @@ def test_portal_url_ask_is_plain_text_per_setup_mode(
         assert "ask_user" not in text
 
 
-def test_portal_url_docs_ask_in_plain_text_not_a_card() -> None:
+def test_portal_url_docs_describe_a_typed_input_card() -> None:
     root = snow.SOLUTION_ROOT / "src" / "skills" / "connect"
     for profile in ("hrsd", "itsm"):
         text = (
             root / f"servicenow-da-{profile}" / "actions"
             / "configure-portal-url.md"
         ).read_text(encoding="utf-8")
-        assert "plain chat text built by the controller" in text
+        assert "typed input card built by the controller" in text
         assert "visible-handoff-question:v1 -->" not in text
         assert "What is the full HTTPS base URL of your ServiceNow" not in text
         assert "allowFreeformInput\": true" not in text
@@ -13538,7 +13536,7 @@ def test_resume_handoff_consumes_controller_and_returns_exact_action(
     )
     internal = result["progress"]["internal"]
     assert internal["currentPhase"]["startText"] == (
-        "Starting: Turn on ServiceNow topics"
+        "Moving on to Turn on the built-in ServiceNow topics"
     )
     assert result["progress"]["completedCount"] == 1
     assert internal["groupedFinalText"] is None
@@ -13665,10 +13663,9 @@ def test_resume_handoff_withholds_preflight_checkpoint_for_pending_instance(
     assert "Progress" not in body
     assert "Connection progress" not in body
     assert "**Phases**" not in body
-    assert "Complete these tasks to finish setup." in (
+    assert snow._SETUP_LEAD in (
         result["transport"]["internal"]["ordinaryReply"]["text"]
     )
-    assert result["businessGroupAvailabilityAccepted"] is False
     assert result["transport"]["businessGroupAvailability"][
         "gateRequired"
     ] is False
@@ -13800,16 +13797,16 @@ def test_phase_progress_uses_provider_contract_labels_and_order(
             else []
         ),
         "Confirm Microsoft Entra identity details",
-        "Confirm ServiceNow single sign-on and user mapping",
-        "Create and connect ServiceNow",
-        "Turn on ServiceNow topics",
+        "Confirm ServiceNow sign-in and user mapping",
+        "Connect ServiceNow to this agent",
+        "Turn on the built-in ServiceNow topics",
         "Set the employee portal URL",
         "Test a ServiceNow request",
     ]
     assert [item["customerLabel"] for item in progress["items"]] == (
         expected_customer_labels
     )
-    assert progress["headline"] == "Set up ServiceNow HR"
+    assert progress["headline"] == "SET UP SERVICENOW"
 
 
 def _real_contract(provider: str) -> dict[str, object]:
@@ -13872,7 +13869,7 @@ def test_phase_progress_distinguishes_reused_manual_recheck_and_blocked() -> Non
     assert progress["items"][1]["text"] == "Complete — admin confirmed"
     internal = progress["internal"]["currentPhase"]
     assert internal["startText"] == (
-        "Rechecking: Confirm ServiceNow single sign-on and user mapping"
+        "Checking Confirm ServiceNow sign-in and user mapping again"
     )
     assert internal["waitingText"] == (
         "We're waiting for your ServiceNow administrator's "
@@ -13912,7 +13909,7 @@ def test_phase_progress_distinguishes_reused_manual_recheck_and_blocked() -> Non
     grouped = progress["internal"]["groupedText"]
     assert "Review the current setup" not in grouped
     assert "- ✅ Confirm Microsoft Entra identity details" in grouped
-    assert "- ❌ Turn on ServiceNow topics — needs attention" in grouped
+    assert "- ❌ Turn on the built-in ServiceNow topics — needs attention" in grouped
 
 
 def test_hrsd_plugin_waiting_text_is_fixed_in_doc() -> None:
@@ -13964,9 +13961,7 @@ def test_phase_progress_does_not_complete_after_action_only() -> None:
     assert topics["status"] == "checking"
     assert progress["completedCount"] == 0
     assert progress["internal"]["groupedFinalText"] is None
-    assert progress["internal"]["currentPhase"]["startText"] == (
-        "Checking: Turn on ServiceNow topics"
-    )
+    assert progress["internal"]["currentPhase"]["startText"] == snow._SETUP_LEAD
 
 
 def test_phase_progress_grouped_text_follows_transitions_wait_and_error(
@@ -14010,14 +14005,15 @@ def test_phase_progress_grouped_text_follows_transitions_wait_and_error(
     assert "- ✅" not in initial["internal"]["groupedText"]
     grouped = transitioned["internal"]["groupedText"]
     assert "Review the current setup" not in grouped
-    assert "- ⬜ Confirm Microsoft Entra identity details" in grouped
+    assert "- ⚙️ Confirm Microsoft Entra identity details" in grouped
+    assert "Moving on to Confirm Microsoft Entra identity details" in grouped
     assert "Connection progress:" not in grouped
     assert "questionText" not in transitioned["currentPhase"]
     current = transitioned["internal"]["currentPhase"]
-    assert "- ⬜ Confirm Microsoft Entra identity details" in (
+    assert "- ⏳ Confirm Microsoft Entra identity details" in (
         current["groupedWaitingText"]
     )
-    assert "Waiting" not in current["groupedWaitingText"]
+    assert "⚙️" not in current["groupedWaitingText"]
     assert "- ❌ Confirm Microsoft Entra identity details — needs attention" in (
         current["groupedErrorText"]
     )
@@ -14062,11 +14058,12 @@ def test_phase_progress_final_text_requires_every_current_verified_marker() -> N
         "verified."
     )
     assert (
-        "**Your ServiceNow connection worked for the IT ticket lookup.** "
+        "**Congratulations!**\n\n"
+        "Your ServiceNow connection worked for the IT ticket lookup.\n\n"
         "Employee Self-Service IT returned the tickets you expected in the "
         "Test pane."
     ) in final
-    assert final.startswith("**Set up ServiceNow IT**")
+    assert final.startswith("**SET UP SERVICENOW**")
     assert "Responsible role:" not in final
     assert "Connection progress:" not in final
     assert "- ✅ Test a ServiceNow request\n" in final
@@ -14257,7 +14254,7 @@ def test_resume_handoff_cli_initializes_preflight_without_role_question(
     availability = result["transport"]["businessGroupAvailability"]
     assert availability["gateRequired"] is False
     assert availability["question"] is None
-    assert "Complete these tasks to finish setup." in (
+    assert "Complete these milestones to finish connecting ServiceNow to this agent." in (
         result["transport"]["internal"]["ordinaryReply"]["text"]
     )
     state_path = (
@@ -14534,11 +14531,8 @@ def test_initial_plan_shows_business_groups_without_preflight_gate(
         - 1
     )
     assert initial["lifecycle"]["phase"]["id"] == "preflight"
-    assert ordinary.startswith(
-        "**Set up ServiceNow HR**" if profile == "hrsd"
-        else "**Set up ServiceNow IT**"
-    )
-    assert "Complete these tasks to finish setup." in ordinary
+    assert ordinary.startswith("**SET UP SERVICENOW**")
+    assert "Complete these milestones to finish connecting ServiceNow to this agent." in ordinary
     for removed in (
         "Automatic setup",
         "**Phases**",
@@ -14815,7 +14809,7 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
             context=context,
             contract=contract,
             state=state,
-            title="Set up ServiceNow HR",
+            title="SET UP SERVICENOW",
             phase_items=phase_items,
             current_group=None,
             roles_available=None,
@@ -14825,13 +14819,17 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
 
     ordinary = transport["internal"]["ordinaryReply"]["text"]
     assert ordinary.splitlines()[4:] == [
+        "---",
+        "",
         "- ✅ Confirm HR ServiceNow prerequisites",
-        "- ⬜ Confirm Microsoft Entra identity details",
-        "- ⬜ Confirm ServiceNow single sign-on and user mapping",
-        "- ⬜ Create and connect ServiceNow",
-        "- ❌ Turn on ServiceNow topics — needs attention",
+        "- ⚙️ Confirm Microsoft Entra identity details",
+        "- ⬜ Confirm ServiceNow sign-in and user mapping",
+        "- ⬜ Connect ServiceNow to this agent",
+        "- ❌ Turn on the built-in ServiceNow topics — needs attention",
         "- ⬜ Set the employee portal URL",
         "- ✅ Test a ServiceNow request",
+        "",
+        "---",
     ]
     assert "Responsible role:" not in ordinary
     assert "Pending" not in ordinary
@@ -14845,13 +14843,13 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
         (
             "hrsd",
             "servicenow-da-hrsd",
-            "Set up ServiceNow HR",
+            "SET UP SERVICENOW",
             [
                 "Confirm HR ServiceNow prerequisites",
                 "Confirm Microsoft Entra identity details",
-                "Confirm ServiceNow single sign-on and user mapping",
-                "Create and connect ServiceNow",
-                "Turn on ServiceNow topics",
+                "Confirm ServiceNow sign-in and user mapping",
+                "Connect ServiceNow to this agent",
+                "Turn on the built-in ServiceNow topics",
                 "Set the employee portal URL",
                 "Test a ServiceNow request",
             ],
@@ -14859,12 +14857,12 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
         (
             "itsm",
             "servicenow-da-itsm",
-            "Set up ServiceNow IT",
+            "SET UP SERVICENOW",
             [
                 "Confirm Microsoft Entra identity details",
-                "Confirm ServiceNow single sign-on and user mapping",
-                "Create and connect ServiceNow",
-                "Turn on ServiceNow topics",
+                "Confirm ServiceNow sign-in and user mapping",
+                "Connect ServiceNow to this agent",
+                "Turn on the built-in ServiceNow topics",
                 "Set the employee portal URL",
                 "Test a ServiceNow request",
             ],
@@ -14904,15 +14902,24 @@ def test_flat_setup_checklist_matches_spec_format_for_both_profiles(
             i for i in progress["items"] if i["id"] != "preflight"
         ]) if item["status"].startswith("complete-")
     ]
-    expected = [
-        f"- {'✅' if label in checked else '⬜'} {label}" for label in labels
-    ]
+    current_label = "Confirm ServiceNow sign-in and user mapping"
+
+    def _marker(label: str) -> str:
+        if label in checked:
+            return "✅"
+        return "⚙️" if label == current_label else "⬜"
+
+    expected = [f"- {_marker(label)} {label}" for label in labels]
     assert text.splitlines() == [
         f"**{title}**",
         "",
-        "Complete these tasks to finish setup.",
+        f"Moving on to {current_label}",
+        "",
+        "---",
         "",
         *expected,
+        "",
+        "---",
     ]
     assert not snow.has_wait_cue(text)
 
@@ -14995,7 +15002,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             "question"
         ] is None
         plugin_guidance = plugin_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in plugin_guidance
+        assert "SET UP SERVICENOW" in plugin_guidance
         assert "First, your ServiceNow administrator needs to confirm" in (
             plugin_guidance
         )
@@ -15035,7 +15042,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         )
         entra_guidance = entra_yes["transport"]["internal"]["ordinaryReply"]["text"]
         # gate() already showed this unchanged checklist, so it is not repeated.
-        assert "Set up ServiceNow HR" in entra_guidance
+        assert "SET UP SERVICENOW" in entra_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-entra-registration.md",
             "does not prove app configuration",
@@ -15088,7 +15095,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=sso["contextIdentitySha256"],
         )
         sso_guidance = sso_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in sso_guidance
+        assert "SET UP SERVICENOW" in sso_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-servicenow-oidc.md",
             "Manual evidence does not prove a real employee token",
@@ -15132,7 +15139,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=maker["contextIdentitySha256"],
         )
         maker_guidance = maker_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in maker_guidance
+        assert "SET UP SERVICENOW" in maker_guidance
         auth_index = maker_guidance.index("Authentication type")
         resource_index = maker_guidance.index("Resource URI")
         instance_index = maker_guidance.index("Instance name")
@@ -15146,7 +15153,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         card = wrapped["pendingCard"]["askUserArguments"]
         field = card["requestedSchema"]["properties"]["response"]
         assert card["message"] == completion_title
-        assert field["title"] == "Connection check"
+        assert field["title"] == completion_title
         assert [item["title"] for item in field["oneOf"]] == ["Yes", "No"]
         assert wrapped["endTurn"] is False
         assert "prepare-credential.md" in wrapped["nextCommand"]
@@ -17980,9 +17987,11 @@ def test_resume_handoff_render_block_is_one_ready_to_emit_message(
     block = result["renderBlock"]
     assert block["kind"] == "progress"
     assert result["progress"]["internal"]["groupedText"] in block["text"]
-    assert block["text"].endswith(
+    assert (
         result["progress"]["internal"]["currentPhase"]["startText"]
+        in block["text"]
     )
+    assert "Next:" not in block["text"]
     assert "assistant message" in block["instruction"]
     assert "Replace the leading `python`" in (result["checkpoints"]["interpreterNote"])
 
@@ -18086,23 +18095,24 @@ def test_dev_final_message_follows_spec_and_omits_unrecorded_environment(
         unnamed = snow._dev_final_message(None)
 
     assert named.startswith(
-        f"**Your ServiceNow connection worked for the {lookup} in Contoso Dev.**"
+        "**Congratulations!**\n\n"
+        f"Your ServiceNow connection worked for the {lookup} in Contoso Dev."
     )
     assert f"returned the {records} you expected in the Test pane." in named
     assert named.endswith(
         f"Creating {records} and sign-in for other employees haven't been "
         "verified."
     )
-    assert f"for the {lookup}.**" in unnamed
+    assert f"for the {lookup}.\n\n" in unnamed
 
 
 @pytest.mark.parametrize(
     ("progress", "group_changed", "gate", "waiting", "kind", "expected"),
     [
-        ({"mode": "fresh"}, False, False, False, "plan", "PLAN\n\nSTART"),
-        ({"mode": "resume"}, True, False, False, "plan", "PLAN\n\nSTART"),
+        ({"mode": "fresh"}, False, False, False, "plan", "PLAN"),
+        ({"mode": "resume"}, True, False, False, "plan", "PLAN"),
         ({"mode": "resume"}, False, True, False, "plan", "PLAN"),
-        ({"mode": "resume"}, False, False, False, "progress", "G\n\nSTART"),
+        ({"mode": "resume"}, False, False, False, "progress", "G"),
         (
             {"mode": "resume"},
             False,
@@ -18210,8 +18220,8 @@ def test_resume_render_block_final_is_grouped_final_text() -> None:
 
 
 def _assert_grouped_phase_view(text: str, contract: dict) -> None:
-    assert text.startswith("**Set up ServiceNow")
-    assert "Complete these tasks to finish setup." in text
+    assert text.startswith("**SET UP SERVICENOW")
+    assert snow._SETUP_DIVIDER in text.splitlines()
     for removed in (
         "Connection progress:",
         "**Phases**",
@@ -18265,10 +18275,12 @@ def test_progress_render_block_is_grouped_and_shows_reused_status(
 
     assert block["kind"] == "progress"
     _assert_grouped_phase_view(block["text"], contract)
-    assert "- ✅ Create and connect ServiceNow\n" in block["text"]
+    assert "- ✅ Connect ServiceNow to this agent\n" in block["text"]
     assert "Reused" not in block["text"]
-    assert block["text"].count("Starting:") == 1
-    assert block["text"].endswith("Starting: Turn on ServiceNow topics")
+    assert "Moving on to Turn on the built-in ServiceNow topics" in block["text"]
+    assert "Starting:" not in block["text"]
+    assert "Next:" not in block["text"]
+    assert "- ⚙️ Turn on the built-in ServiceNow topics\n" in block["text"]
     serialized = json.dumps({"progress": progress, "block": block})
     for removed in (
         "checklistText",
@@ -18361,8 +18373,8 @@ def test_hr_and_it_maker_messages_share_the_same_wording(
         assert _profile_words(rendered["hrsd"][key], "hrsd") == _profile_words(
             rendered["itsm"][key], "itsm"
         ), key
-    assert rendered["hrsd"]["title"] == "Set up ServiceNow HR"
-    assert rendered["itsm"]["title"] == "Set up ServiceNow IT"
+    assert rendered["hrsd"]["title"] == "SET UP SERVICENOW"
+    assert rendered["itsm"]["title"] == "SET UP SERVICENOW"
 
 
 @pytest.mark.parametrize("profile", ("hrsd", "itsm"))
@@ -18406,8 +18418,8 @@ def test_redo_step_notice_rejects_unknown_steps(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("profile", "slug", "title"),
     (
-        ("hrsd", "employee-self-service-hr", "Set up ServiceNow HR"),
-        ("itsm", "employee-self-service-it", "Set up ServiceNow IT"),
+        ("hrsd", "employee-self-service-hr", "SET UP SERVICENOW"),
+        ("itsm", "employee-self-service-it", "SET UP SERVICENOW"),
     ),
 )
 def test_setup_checklist_shows_on_every_resume(
@@ -18515,7 +18527,7 @@ def test_record_commands_never_carry_a_checklist_block() -> None:
         )
     )
     assert wrapped["chatMessage"].startswith("Saved.")
-    assert "Set up ServiceNow" not in wrapped["chatMessage"]
+    assert "SET UP SERVICENOW" not in wrapped["chatMessage"]
     assert "checklistBlock" not in wrapped
     assert "pendingCard" not in wrapped
     assert wrapped["endTurn"] is False
@@ -20053,8 +20065,9 @@ def test_second_agent_final_message_names_the_agent_that_was_not_retested(
         first_agent = snow._dev_final_message("Example Dev")
     assert audience == earlier
     assert final.startswith(
-        f"**Your ServiceNow connection worked for the {lookup} in Example "
-        "Dev.**"
+        "**Congratulations!**\n\n"
+        f"Your ServiceNow connection worked for the {lookup} in Example "
+        "Dev."
     )
     assert final.endswith(
         f"Creating {records} and sign-in for other employees haven't been "
@@ -20320,7 +20333,9 @@ def test_payroll_id_messages_follow_the_spec_wording(
     )
     assert "your expected" in standard_clarify
     assert "or your payroll ID." in ready
-    assert final.startswith(f"**Your {lookup} worked in Contoso Dev.**")
+    assert final.startswith(
+        f"**Congratulations!**\n\nYour {lookup} worked in Contoso Dev."
+    )
     assert (
         "This confirms the lookup for your tested account, agent, and "
         f"environment\u2014not {records[:-1]} creation or other employees' "
@@ -20680,3 +20695,28 @@ def test_explicit_wait_flag_overrides_the_wait_cue_guess() -> None:
     assert snow._with_agent_rules(stop_without_cue, "resume-handoff")[
         "endTurn"
     ] is True
+
+
+@pytest.mark.parametrize("profile", ["hrsd", "itsm"])
+def test_portal_url_question_is_a_typed_input_card(
+    profile: str,
+    tmp_path: Path,
+) -> None:
+    context = _profile_context(
+        profile,
+        agent_id=AGENT_ID,
+        agent_slug="employee-self-service",
+    )
+    context["root"] = tmp_path
+    with snow.product_profile_context(profile):
+        question = snow._portal_url_question(context, {"adminSetup": {}})
+        arguments = snow.adapt_question_to_ask_user(question)[
+            "askUserArguments"
+        ]
+    assert question["card"] is True
+    assert question["allowFreeformInput"] is True
+    assert question["header"].startswith("What is the full HTTPS base URL")
+    assert question["header"].endswith("?")
+    field = next(iter(arguments["requestedSchema"]["properties"].values()))
+    assert "oneOf" not in field
+    assert field["title"] == question["header"] == arguments["message"]

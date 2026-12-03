@@ -358,8 +358,7 @@ def test_servicenow_questions_use_buttons_and_bounded_freeform() -> None:
             assert adapted["askUserArguments"]["requestedSchema"][
                 "required"
             ] == ["response"]
-            assert field["title"] == question["topic"]
-            assert field["title"] != question["header"]
+            assert field["title"] == question["header"]
             if question.get("options"):
                 assert [item["title"] for item in field["oneOf"]] == [
                     option["label"] for option in question["options"]
