@@ -1688,3 +1688,23 @@ def test_test_failure_handoff_is_routed_in_docs() -> None:
         text = " ".join(path.read_text(encoding="utf-8").split())
         assert "test-failure-handoff" in text, path.name
         assert "shared identity failure" in text, path.name
+        assert "after a recorded" in text, path.name
+        assert "Request did not return the expected results" not in text
+
+
+def test_test_no_branch_skips_the_card_when_evidence_shows_the_failure() -> None:
+    root = _SOLUTION / "src" / "skills" / "connect"
+    texts = {
+        profile: " ".join(
+            (root / profile / "actions" / "test-connection.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        for profile in ("servicenow-da-hrsd", "servicenow-da-itsm")
+    }
+    for profile, text in texts.items():
+        assert "skip the typed card and record `--result fail` directly" in text, (
+            profile
+        )
+        assert "Ask this card at most once per failure" in text, profile
+        assert "do not ask a second question about the failure" not in text

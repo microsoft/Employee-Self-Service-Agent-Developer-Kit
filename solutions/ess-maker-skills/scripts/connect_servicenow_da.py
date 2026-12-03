@@ -10736,6 +10736,8 @@ def _build_phase_progress(
             if current_status is not None and current_id is not None
             else None
         )
+        if override is None:
+            override = _test_failure_override(state, current_id)
         return _render_setup_checklist(
             contract,
             items,
@@ -11475,6 +11477,20 @@ def _current_test_failure(state: dict[str, Any]) -> dict[str, Any] | None:
     return record
 
 
+def _test_failure_override(
+    state: dict[str, Any] | None,
+    current_id: str | None,
+) -> tuple[str, str, str] | None:
+    """Failed marker for the Test step while a current failure is recorded."""
+    if (
+        current_id == "test"
+        and isinstance(state, dict)
+        and _current_test_failure(state) is not None
+    ):
+        return (current_id, "❌", "Needs attention")
+    return None
+
+
 def _dev_test_guidance(
     context: dict[str, Any],
     state: dict[str, Any],
@@ -11969,15 +11985,17 @@ def _business_group_transport(
         ),
         None,
     )
+    ordinary_current_id = (
+        str(current_phase["id"])
+        if isinstance(current_phase, dict) and current_phase.get("id")
+        else None
+    )
     ordinary_text = _render_setup_checklist(
         contract,
         phase_items,
         title=title,
-        current_id=(
-            str(current_phase["id"])
-            if isinstance(current_phase, dict) and current_phase.get("id")
-            else None
-        ),
+        current_override=_test_failure_override(state, ordinary_current_id),
+        current_id=ordinary_current_id,
     )
     if (
         acknowledged

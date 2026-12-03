@@ -899,9 +899,11 @@ the failure is recorded again it stops repeating the test and lists what to send
 the support contact. Never store screenshot content, never name a cause, and
 never say the integration works after a failure.
 
-**The Test request didn't return the expected results.** When the maker says
-this agent's Test pane request did not return the expected results (including
-when another ESS agent or Knowledge still works), get the Message from the
+**Follow-up diagnosis after a recorded Test failure.** When a Test failure has
+already been recorded (the first No answer follows the Test-pane No flow above
+and is never routed here) and the maker returns asking what to check, or with an
+administrator's reply (including when another ESS agent or Knowledge still
+works), get the Message from the
 controller instead of writing it: run
 `python scripts/connect_servicenow_da.py --provider {PROVIDER} test-failure-handoff`,
 send `chatMessage` verbatim as the whole reply, and follow `endTurn` and

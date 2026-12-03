@@ -11003,6 +11003,113 @@ def test_current_test_failure_replaces_the_ready_to_test_guidance(
     assert "Connection Settings" in guidance
 
 
+@pytest.mark.parametrize(
+    ("profile", "prompt_category"),
+    (
+        ("hrsd", "list-my-open-hr-cases"),
+        ("itsm", "list-my-open-it-tickets"),
+    ),
+)
+def test_test_failure_marks_the_checklist_until_a_later_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    profile: str,
+    prompt_category: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    context = _context()
+    components = _components(CONNECTION_ID)
+    if profile == "itsm":
+        context = {
+            **context,
+            "agent": {
+                **context["agent"],
+                "schema_name": snow.IT_SCHEMA_NAME,
+                "workspace_slug": "employee-self-service-it",
+            },
+            "active": {"slug": "employee-self-service-it"},
+        }
+        components = _itsm_components()
+    with snow.product_profile_context(profile):
+        state = snow._state_base(context, components)
+        _add_current_agent_binding(context, state, components)
+        state_path = snow._lifecycle_state_path(context)
+        state_path.parent.mkdir(parents=True)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        monkeypatch.setattr(
+            snow,
+            "_agentbuilder_client",
+            lambda _context: type(
+                "FakeAgentBuilder",
+                (),
+                {"fetch_components": lambda self, _agent_id: components},
+            )(),
+        )
+        contract = _real_contract(snow.ACTIVE_PROFILE.provider_key)
+        other_phases = [
+            phase["id"] for phase in contract["phases"] if phase["id"] != "test"
+        ]
+
+        def progress() -> dict[str, Any]:
+            current = json.loads(state_path.read_text(encoding="utf-8"))
+            for phase_id in other_phases:
+                current["phases"][phase_id] = {
+                    "status": "done",
+                    "checkpointResults": {"X": "Passed"},
+                }
+            current["phases"]["test"] = {
+                "status": "in-progress",
+                "checkpointResults": {},
+            }
+            return snow._build_phase_progress(
+                contract,
+                current,
+                {"decision": "run-action", "phase": {"id": "test"}},
+                executed_actions=frozenset(),
+                verified_phases=frozenset(other_phases),
+            )["internal"]["groupedText"]
+
+        def guidance() -> str:
+            return snow._dev_test_guidance(
+                context, json.loads(state_path.read_text(encoding="utf-8"))
+            )
+
+        assert "Moving on to Test a ServiceNow request" in progress()
+
+        snow.record_test_attestation(
+            context,
+            prompt_category=prompt_category,
+            result="fail",
+            failure_category="no-answer",
+        )
+        failed = progress()
+        assert "- ❌ Test a ServiceNow request — needs attention" in failed
+        assert "Test a ServiceNow request needs attention" in failed
+        assert "Moving on to Test a ServiceNow request" not in failed
+        assert "⚙️" not in failed
+        assert "We recorded: no answer." in guidance()
+
+        snow.record_test_attestation(
+            context,
+            prompt_category=prompt_category,
+            result="fail",
+            failure_category="wrong-content",
+        )
+        assert "- ❌ Test a ServiceNow request" in progress()
+        assert "We can't identify the cause automatically" in guidance()
+
+        snow.record_test_attestation(
+            context,
+            prompt_category=prompt_category,
+            result="pass",
+            failure_category=None,
+        )
+        passed = progress()
+        assert "❌" not in passed
+        assert "needs attention" not in passed
+        assert "We recorded:" not in guidance()
+
+
 def test_record_test_requires_current_connection_and_binding_proof(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
