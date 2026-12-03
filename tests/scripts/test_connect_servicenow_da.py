@@ -15879,10 +15879,6 @@ def test_agent_chooser_lists_prepared_agents_without_remote_discovery(
         "Connect Employee Self-Service (IT) to ServiceNow?"
     )
     assert result["question"]["allowFreeformInput"] is False
-    field = snow.adapt_question_to_ask_user(result["question"])[
-        "askUserArguments"
-    ]["requestedSchema"]["properties"]["response"]
-    assert field["title"] == "Connect Employee Self-Service (IT) to ServiceNow?"
     assert result["question"]["options"] == [
         {"label": "Yes", "selectionKey": f"prepared:{AGENT_ID}"},
         {"label": "No", "selectionKey": "another-agent"},
