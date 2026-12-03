@@ -1405,8 +1405,7 @@ def test_realms_guide_carries_the_s5_recovery_wording() -> None:
         "That changes the shared-instance assumption behind this promotion path.",
         "We'll retain the earlier result only for its original instance and "
         "identify which setup information needs review.",
-        "Bring back their non-sensitive reply after any required access work is "
-        "complete.",
+        "answer the question below with their non-sensitive reply.",
         "We're continuing ServiceNow validation for **{Agent} in {Environment}**.",
         "Emit it verbatim as an assistant message",
     ):
@@ -1990,15 +1989,22 @@ def test_destination_replies_are_fixed_plain_text_and_record_nothing(
         result = snow.realm_reply_notice(context, realm, situation, **extra)
         assert result["recordsNothing"] is True
         wrapped = snow._with_agent_rules(result, "realm-reply-notice")
-        assert wrapped["endTurn"] is True
-        assert "pendingCard" not in wrapped and "nextCommand" not in wrapped
         assert "nothing before or after" in wrapped["afterReply"]
+        if situation in {"dev-connection", "dev-untested"}:
+            assert wrapped["endTurn"] is True
+            assert "pendingCard" not in wrapped and "nextCommand" not in wrapped
+        else:
+            # Replies that wait on the maker carry an input card.
+            assert wrapped["endTurn"] is False
+            card = wrapped["pendingCard"]["canonicalQuestion"]
+            assert card["allowFreeformInput"] is True
+            assert card["header"] == "What did the request return?"
         return wrapped
 
     assert reply("pause")["chatMessage"] == (
         f"We're waiting for your real-data request in **{agent} in {label}**."
-        "\n\nWhen you return, tell us what happened and whether it matched "
-        f"what you expected. Don't include {record} contents, employee "
+        "\n\nWhen you return, answer the question below about what happened. "
+        f"Don't include {record} contents, employee "
         "identifiers, tokens, or other secrets. The completed setup "
         "information stays in place."
     )
@@ -2006,8 +2012,7 @@ def test_destination_replies_are_fixed_plain_text_and_record_nothing(
     assert reply("wrong-realm", reported_realm=reported)["chatMessage"] == (
         f"That's a {reported.title()} result; we still need a result from "
         f"**{label}**.\n\nOpen **{agent} in {label}** and run the request in "
-        "that agent's **Test pane**. Then tell us whether it returns the "
-        "expected data."
+        "that agent's **Test pane**. Then answer the question below."
     )
     assert reply("dev-connection")["chatMessage"] == (
         "A working Dev connection doesn't tell us whether a usable "
@@ -2029,7 +2034,7 @@ def test_destination_replies_are_fixed_plain_text_and_record_nothing(
         "That matches what you expected, but an empty result alone doesn't "
         f"show whether the agent can retrieve your {audience} data.\n\n"
         "Try a supported request for ServiceNow data you know exists for "
-        "your account, then tell us whether the result matches. You can "
+        "your account, then answer the question below. You can "
         "also finish without testing."
     )
     assert reply("no-result")["chatMessage"] == (
@@ -2154,7 +2159,9 @@ def test_discovery_asks_only_when_no_unique_promoted_agent_is_found(
         "discover-realm-target",
     )
     assert result["status"] == "realm-target-not-found"
-    assert result["endTurn"] is True
+    assert result["endTurn"] is False
+    card = result["pendingCard"]["canonicalQuestion"]
+    assert card["allowFreeformInput"] is True
     text = result["chatMessage"]
     assert snow._spec_agent_name() in text
     assert "Prod" in text
@@ -2163,7 +2170,7 @@ def test_discovery_asks_only_when_no_unique_promoted_agent_is_found(
         assert "--environment" in result["afterReply"]
     else:
         assert "**Contoso Dev** and **Contoso Prod**" in text
-        assert "Paste the Copilot Studio link" in text
+        assert "Copilot Studio link" in card["header"]
         assert "--agent-link" in result["afterReply"]
     assert "internal detail" not in text
     assert "http" not in text
@@ -2211,7 +2218,8 @@ def test_identity_mismatch_reply_is_the_exact_spec_text(
     wrapped = snow._with_agent_rules(result, "realm-reply-notice")
     text = wrapped["chatMessage"]
     agent = snow._spec_agent_name()
-    assert wrapped["endTurn"] is True and result["recordsNothing"] is True
+    assert wrapped["endTurn"] is False and result["recordsNothing"] is True
+    assert wrapped["pendingCard"]["canonicalQuestion"]["allowFreeformInput"] is True
     assert text.startswith(
         "The supplied evidence shows that the sign-in claim value doesn't "
         "match the administrator-confirmed ServiceNow user field.\n\n"
@@ -2347,7 +2355,7 @@ def test_realm_setup_handoffs_use_the_destination_wording(
     incomplete = snow.realm_setup_handoff("incomplete")
     assert incomplete["renderBlock"]["text"] == (
         "Before we can continue, we need to finish basic ADK setup. We'll "
-        "hand over to the setup skill and return here afterward."
+        "hand over to the setup skill and continue afterward."
     )
     assert incomplete["recordsNothing"] is True
     complete = snow.realm_setup_handoff("complete")
