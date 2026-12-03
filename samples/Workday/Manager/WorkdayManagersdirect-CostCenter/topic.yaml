@@ -85,29 +85,71 @@ beginDialog:
       valueType:
         kind: Record
         properties:
-          CostCenterCode:
+          Workers:
             type:
               kind: Table
               properties:
-                Value: String
-
-          CostCenterName:
-            type:
-              kind: Table
-              properties:
-                Value: String
-
-          Name:
-            type:
-              kind: Table
-              properties:
-                Value: String
-
-          WorkerID:
-            type:
-              kind: Table
-              properties:
-                Value: String
+                Worker_Descriptor:
+                  type:
+                    kind: Table
+                    properties:
+                      Value: String
+                Worker_Data:
+                  type:
+                    kind: Table
+                    properties:
+                      Organization_Data:
+                        type:
+                          kind: Table
+                          properties:
+                            Worker_Organization_Data:
+                              type:
+                                kind: Table
+                                properties:
+                                  Organization_Reference:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        ID:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              "@type": String
+                                              "#text": String
+                                  Organization_Data:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Organization_Code:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
+                                        Organization_Name:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
+                                        Organization_Type_Reference:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              ID:
+                                                type:
+                                                  kind: Table
+                                                  properties:
+                                                    "@type": String
+                                                    "#text": String
+                                        Organization_Subtype_Reference:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              ID:
+                                                type:
+                                                  kind: Table
+                                                  properties:
+                                                    "@type": String
+                                                    "#text": String
 
       value: =Topic.workdayResponse
 
@@ -117,15 +159,41 @@ beginDialog:
       variable: Topic.workdayResponseTable
       value: |-
         =ForAll(
-            Sequence(CountRows(Topic.workdayResponseRecord.WorkerID)),
+            Topic.workdayResponseRecord.Workers As Worker,
             With(
-                {employeeName: Last(FirstN(Topic.workdayResponseRecord.Name, Value)).Value},
+                {
+                    employeeName: First(Worker.Worker_Descriptor).Value,
+                    costCenter: LookUp(
+                        First(First(Worker.Worker_Data).Organization_Data).Worker_Organization_Data As Candidate,
+                        CountIf(
+                            Candidate.Organization_Data As Organization,
+                            CountIf(
+                                Table(
+                                    Organization.Organization_Type_Reference,
+                                    Organization.Organization_Subtype_Reference
+                                ) As OrganizationType,
+                                CountIf(
+                                    OrganizationType.ID,
+                                    '@type' <> "WID" &&
+                                    TrimEnds(Substitute(Substitute(Substitute('#text', Char(9), " "), Char(10), " "), Char(13), " ")) = "Cost_Center"
+                                ) > 0
+                            ) > 0
+                        ) > 0 ||
+                        CountIf(
+                            Candidate.Organization_Reference As OrganizationReference,
+                            CountIf(
+                                OrganizationReference.ID,
+                                '@type' = "Cost_Center_Reference_ID" || '@type' = "Cost_Center"
+                            ) > 0
+                        ) > 0
+                    )
+                },
                 {
                     Name: employeeName,
                     FirstName: First(Split(employeeName, " ")).Value,
                     LastName: Last(Split(employeeName, " ")).Value,
-                    CostCenterCode: Last(FirstN(Topic.workdayResponseRecord.CostCenterCode, Value)).Value,
-                    CostCenterName: Last(FirstN(Topic.workdayResponseRecord.CostCenterName, Value)).Value
+                    CostCenterCode: First(First(costCenter.Organization_Data).Organization_Code).Value,
+                    CostCenterName: First(First(costCenter.Organization_Data).Organization_Name).Value
                 }
             )
         )

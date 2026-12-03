@@ -116,11 +116,17 @@ beginDialog:
               kind: Table
               properties:
                 Value: String
-          Organization:
+          OrganizationInformation:
             type:
               kind: Table
               properties:
-                Value: String
+                "@Descriptor": String
+                ID:
+                  type:
+                    kind: Table
+                    properties:
+                      "@type": String
+                      "#text": String
           Manager:
             type:
               kind: Table
@@ -262,16 +268,20 @@ beginDialog:
           {
             emailRecord: LookUp(
               Topic.parsedWorkdayResponse.EmailInformation As EmailRecord,
-              With(
-                {typeData: First(First(EmailRecord.Usage_Data).Type_Data)},
-                IfError(
-                  LookUp(
-                    First(typeData.Type_Reference).ID,
-                    '@type' = "Communication_Usage_Type_ID"
-                  ).'#text',
-                  ""
-                ) = "HOME"
-              )
+              CountIf(
+                EmailRecord.Usage_Data As Usage,
+                CountIf(
+                  Usage.Type_Data As UsageType,
+                  UsageType.'@Primary' = "1" &&
+                  CountIf(
+                    UsageType.Type_Reference As UsageReference,
+                    CountIf(
+                      UsageReference.ID,
+                      '@type' = "Communication_Usage_Type_ID" && '#text' = "HOME"
+                    ) > 0
+                  ) > 0
+                ) > 0
+              ) > 0
             )
           },
           IfError(First(emailRecord.Email_Address).Value, "")
@@ -308,16 +318,20 @@ beginDialog:
           {
             phoneRecord: LookUp(
               Topic.parsedWorkdayResponse.PhoneInformation As PhoneRecord,
-              With(
-                {typeData: First(First(PhoneRecord.Usage_Data).Type_Data)},
-                IfError(
-                  LookUp(
-                    First(typeData.Type_Reference).ID,
-                    '@type' = "Communication_Usage_Type_ID"
-                  ).'#text',
-                  ""
-                ) = "HOME"
-              )
+              CountIf(
+                PhoneRecord.Usage_Data As Usage,
+                CountIf(
+                  Usage.Type_Data As UsageType,
+                  UsageType.'@Primary' = "1" &&
+                  CountIf(
+                    UsageType.Type_Reference As UsageReference,
+                    CountIf(
+                      UsageReference.ID,
+                      '@type' = "Communication_Usage_Type_ID" && '#text' = "HOME"
+                    ) > 0
+                  ) > 0
+                ) > 0
+              ) > 0
             )
           },
           IfError(phoneRecord.'@Tenant_Formatted_Phone', "")
@@ -331,20 +345,37 @@ beginDialog:
           {
             phoneRecord: LookUp(
               Topic.parsedWorkdayResponse.PhoneInformation As PhoneRecord,
-              With(
-                {typeData: First(First(PhoneRecord.Usage_Data).Type_Data)},
-                IfError(
-                  LookUp(
-                    First(typeData.Type_Reference).ID,
-                    '@type' = "Communication_Usage_Type_ID"
-                  ).'#text',
-                  ""
-                ) = "WORK"
-              )
+              CountIf(
+                PhoneRecord.Usage_Data As Usage,
+                CountIf(
+                  Usage.Type_Data As UsageType,
+                  UsageType.'@Primary' = "1" &&
+                  CountIf(
+                    UsageType.Type_Reference As UsageReference,
+                    CountIf(
+                      UsageReference.ID,
+                      '@type' = "Communication_Usage_Type_ID" && '#text' = "WORK"
+                    ) > 0
+                  ) > 0
+                ) > 0
+              ) > 0
             )
           },
           IfError(phoneRecord.'@Tenant_Formatted_Phone', "")
         )
+
+    - kind: SetVariable
+      id: setOrganization
+      variable: Topic.organization
+      value: |-
+        =LookUp(
+          Topic.parsedWorkdayResponse.OrganizationInformation As Organization,
+          CountIf(
+            Organization.ID,
+            '@type' = "Organization_Reference_ID" &&
+            "SUPERVISORY_ORGANIZATION" exactin '#text'
+          ) > 0
+        ).'@Descriptor'
 
     - kind: SetVariable
       id: setVariable_ServiceDate
@@ -381,7 +412,7 @@ beginDialog:
             DOB: First(Topic.parsedWorkdayResponse.DOB).Value,
             Gender: First(Topic.parsedWorkdayResponse.Gender).Value,
             BusinessTitle: First(Topic.parsedWorkdayResponse.BusinessTitle).Value,
-            Organization: First(Topic.parsedWorkdayResponse.Organization).Value,
+            Organization: Topic.organization,
             Manager: First(Topic.parsedWorkdayResponse.Manager).Value,
             Location: First(Topic.parsedWorkdayResponse.Location).Value,
             HireDate: First(Topic.parsedWorkdayResponse.HireDate).Value,
