@@ -56,9 +56,9 @@ identity and lifecycle checks still apply; local preparation is not remote
 success evidence.
 
 After the last **No**, or when no agent is prepared, the controller returns
-`status: agent-link-required` with one focused freeform question (plain chat,
-no options). Show it exactly. After the maker pastes the full
-Copilot Studio link, run:
+`status: agent-link-required` with one focused freeform input card
+(`pendingCard`, no options). Ask it exactly. After the maker enters the full
+Copilot Studio link in the card, run:
 
 ```text
 python scripts/connect_servicenow_da.py agent-chooser \

@@ -27,7 +27,7 @@ runtime itself.
 
 **STOP — render before acting.** After every `resume-handoff` or `record-checkpoint-results`, your very next assistant message — before any other tool call — must contain `renderBlock.text` verbatim (the setup checklist, which opens with its lead line). `renderBlock.text` is the only renderable field: never render anything under `internal`, never write your own checklist, and never add a Check/Status table. Never summarize it or write "render the plan" instead. Every turn that shows a step update must include the latest `renderBlock.text` verbatim; it is returned every time and never deduplicated, so never skip it or reuse an older copy. At the start of a fresh run `renderBlock.text` begins with the connection opening ("We'll connect ... so employees can ...", or "We'll add ..." when another ESS agent in the same environment already has shared sign-in setup); emit it verbatim as part of the same message, and never write your own opening or repeat it later. The Test-pane ready message in the current-task lead-in is controller-built: show it verbatim and never reword it, and when `record-test --result untested` or `--result empty` returns `message`, show that `message` verbatim (for `empty`, nothing is recorded and the Test step stays open; ask the result question again) and never claim the integration works. The portal URL question is controller-built: the current-task message is shown verbatim in chat, and the question itself arrives as a typed input card in `pendingCard` (the card title is the question sentence); ask it and map the Maker's typed reply. The portal URL confirmation question and options returned by `portal-url-confirmation` are controller-built: show them verbatim, and save nothing before the Maker selects Yes. This overrides the Message-block silence rule above.
 
-**Controller output rules.** Every `connect_servicenow_da.py` output starts with `chatMessage`: send it verbatim as plain chat text before any other tool call. When a step's status changed or a phase completed, the checklist comes only from the `renderBlock.text` of `resume-handoff` and `record-checkpoint-results`: send that text verbatim in every turn that shows the maker a step update, every time it is returned, never skip it, never reuse an older copy, never write your own checklist, and never drop it because an earlier message already showed it; record commands (`record-*`, `set-*`, handoff and inspect commands) do not carry it, so after one of them finishes, the next `resume-handoff` result is the one that shows the latest checklist, and the latest `renderBlock.text` must be part of the turn's final message. Spec fixed-text replies (the realm, notice, chooser and not-found commands) are text-only by design and carry no checklist. If `endTurn` is `true`, end your turn right after sending it (the message asks the Maker to reply, return, paste, send or act outside chat); do not read the next document or run another command until the Maker replies, then follow `afterReply` when present. If `endTurn` is `false`, do not stop or wait: run `nextCommand` in the same turn. Wording such as "Return here", "tell us", "reply", "paste", "send" or "let us know" always means wait for the Maker. When `pendingCard` is present, ask it with one `ask_user` call using `pendingCard.askUserArguments` exactly as given: the card title is the question sentence itself, and the card has no other body, so add no examples, warnings or notes to it; all explanation belongs in `chatMessage`. Selection cards stay Yes/No (or very short labels); never rebuild them. Typed answers that the controller marks as input cards (the Application (client) ID, the claim name, the user field, the portal URL, and "What did the request return?" in the Test step) arrive as `pendingCard` with no options: ask them with `ask_user` exactly as given and the Maker types the answer in the card. A typed question the controller leaves in `chatMessage` with `endTurn: true` (a Copilot Studio link, a manual instance URL, the identity-requirement routing question) stays plain chat, so the Maker answers in the normal chat box. Outputs that only carry a reply to the Maker (for example `unsupported-agent` or an unclear Test pane answer) also arrive as `chatMessage` with `endTurn: true`. `setup-required` and `setup-incomplete` are automatic Setup handoffs, not stops. When an output sets `waitsForMaker`, it overrides the wording cues above.
+**Controller output rules.** Every `connect_servicenow_da.py` output starts with `chatMessage`: send it verbatim as plain chat text before any other tool call. When a step's status changed or a phase completed, the checklist comes only from the `renderBlock.text` of `resume-handoff` and `record-checkpoint-results`: send that text verbatim in every turn that shows the maker a step update, every time it is returned, never skip it, never reuse an older copy, never write your own checklist, and never drop it because an earlier message already showed it; record commands (`record-*`, `set-*`, handoff and inspect commands) do not carry it, so after one of them finishes, the next `resume-handoff` result is the one that shows the latest checklist, and the latest `renderBlock.text` must be part of the turn's final message. Spec fixed-text replies (the realm, notice, chooser and not-found commands) are text-only by design and carry no checklist. If `endTurn` is `true`, end your turn right after sending it (a terminal or informational reply with nothing to ask); do not read the next document or run another command until the Maker replies, then follow `afterReply` when present. If `endTurn` is `false`, do not stop or wait: run `nextCommand` in the same turn. A message that waits on the Maker always carries a card (`pendingCard`) instead of asking the Maker to reply in chat. When `pendingCard` is present, ask it with one `ask_user` call using `pendingCard.askUserArguments` exactly as given: the card title is the question sentence itself, and the card has no other body, so add no examples, warnings or notes to it; all explanation belongs in `chatMessage`. Selection cards stay Yes/No (or very short labels); never rebuild them. Typed answers that the controller marks as input cards (the Application (client) ID, the claim name, the user field, the portal URL, and "What did the request return?" in the Test step) arrive as `pendingCard` with no options: ask them with `ask_user` exactly as given and the Maker types the answer in the card. The Copilot Studio link, the manual instance URL, the administrator-confirmation questions ("Has your ServiceNow Administrator confirmed ..."), and the notice and existing-identity follow-ups are cards too: never turn one into a plain-chat question. Only outputs with nothing to ask (for example `unsupported-agent`, an unavailable-step status, or a terminal exit) arrive as `chatMessage` with `endTurn: true`. `setup-required` and `setup-incomplete` are automatic Setup handoffs, not stops. When an output sets `waitsForMaker`, it overrides the wording cues above.
 
 **Follow the controller, not the request wording.** After `resume-handoff`, run only the command that `nextCommand` names. Do not call `claim-confirmation-handoff` or any identity handoff on your own because the maker mentioned an identifier such as a payroll ID: the controller already knows what is recorded for this agent and never asks again for a Client ID, claim, instance, or User Field it has saved. Put the target options (`--provider`, `--agent-slug`) before the subcommand, as in every `nextCommand`; the controller also accepts them after it.
 
@@ -337,8 +337,8 @@ win for ServiceNow.
   `--decision decline`. Do not render or ask Entra availability in the same
   turn.
 - **Identity requirement.** When the Entra action returns
-  `handoffMode: identity-requirement`, ask that routing-only question as a
-  plain chat question with a typed answer, never a card, because the
+  `handoffMode: identity-requirement`, ask that routing-only question as an
+  input card (`allowFreeformInput`, no options), because the
   identifier types cannot be expressed as Yes/No; never render Email/UPN/Pay
   ID options. Use the separate `identityRequirementChoices` mapping to
   translate the typed answer to the recorder's CLI choice. An answer that
@@ -353,8 +353,8 @@ win for ServiceNow.
   rerun with the same group ID and context hash and the roles-available
   option set to no.
   The controller returns the waiting message in `chatMessage` with
-  `endTurn: true` and no card. Send it verbatim as plain chat and end the
-  turn; when the maker returns, rerun the same `resume-handoff` command
+  `endTurn: true` and no card because there is nothing to ask. Send it
+  verbatim as plain chat and end the turn; when the maker is ready, rerun the same `resume-handoff` command
   without the roles-available option to ask the Yes/No question again.
 
 ## Parse the handoff
@@ -528,8 +528,8 @@ install the plugin or describe this as a failed integration:
 HR setup is waiting for your ServiceNow administrator to confirm that the HR
 Service Delivery Core plugin is installed and active.
 
-Bring back that confirmation when it's ready, and we'll continue with the
-Entra handoff. You won't need to restart.
+When you have that confirmation, we'll continue with the Entra handoff. You
+won't need to restart.
 
 **End message.**
 
@@ -548,9 +548,8 @@ clarification Message:
 We're waiting for your ServiceNow administrator's saved-configuration
 confirmation, User Claim, and User Field.
 
-When you return, paste their non-sensitive reply or send those items
-individually. Don't include employee identifiers or secrets. You won't need to
-repeat the Entra values.
+When you return, we'll ask for those items. Don't include employee
+identifiers or secrets. You won't need to repeat the Entra values.
 
 **End message.**
 
@@ -566,9 +565,9 @@ Next, we'll need your ServiceNow administrator's reply.
 
 **Message:**
 
-Paste their non-sensitive saved-configuration confirmation, User Claim, and
-User Field—or send those items individually. Don't include employee
-identifiers or secrets.
+Answer the questions below with their non-sensitive saved-configuration
+confirmation, User Claim, and User Field. Don't include employee identifiers or
+secrets.
 
 **End message.**
 
@@ -636,7 +635,7 @@ We need the Entra administrator to confirm the custom claim before ServiceNow
 can use it to identify employees.
 
 Ask them to complete the custom-claim work in Part 4 of their instructions.
-Bring back the exact configured claim name and confirmation that the setup is
+Get the exact configured claim name and confirmation that the setup is
 complete, including the appropriate format and populated source attribute for
 every intended employee.
 
@@ -665,8 +664,8 @@ administrator confirms the setup is complete (then add
 We have the Client ID. Next, we need the **exact claim name** your Entra
 administrator configured for ServiceNow to use.
 
-Ask your Entra administrator for that name, or paste the rest of their
-non-sensitive reply. You don't need to resend the Client ID.
+Ask your Entra administrator for that name, then answer the question below.
+You don't need to resend the Client ID.
 
 **End message.**
 
@@ -686,8 +685,8 @@ We have the claim name `{CLAIM_NAME}`. Ask your Entra administrator to confirm
 that its setup is complete, including the appropriate format and populated
 source attribute for every intended employee, as requested in their message.
 
-Bring back their non-sensitive confirmation; you don't need to resend the name
-or the Client ID. Don't include employee identifiers or secrets.
+Get their non-sensitive confirmation; you don't need to resend the name or the
+Client ID. Don't include employee identifiers or secrets.
 
 **End message.**
 
@@ -722,7 +721,7 @@ Don't change an existing configuration serving SSO or the Microsoft Graph
 connector. If compatibility is unresolved, the administrators need to resolve it
 manually.
 
-Bring back their non-sensitive confirmation that the supported configuration is
+Get their non-sensitive confirmation that the supported configuration is
 saved and any changed setup values. We'll recheck the affected setup before you
 repeat the request in this agent's Test pane.
 
@@ -861,7 +860,7 @@ proof of the cause. For the IT agent the command returns `no-diagnosis`; this
 scenario does not apply. Do not ask a Yes/No question. When the maker returns,
 any message means they want to continue: record only the administrator's
 non-sensitive reply, rerun the recheck of the affected setup, then ask them to
-repeat the HR request in the Test pane and tell us whether the service areas
+repeat the HR request in the Test pane and check whether the service areas
 appear. The Dev Message is:
 
 **Message:**
@@ -874,9 +873,9 @@ this request through your organization's normal process. The administrator
 instructions identify the applicable roles: `sn_hr_core.basic`,
 `sn_hr_core.manager`, or `sn_hr_core.admin`.
 
-Return with their non-sensitive reply after any required access work is
-complete. We'll recheck the applicable setup. Then repeat the HR request in this
-agent's Test pane and tell us whether the service areas appear.
+When any required access work is complete, answer the question below with
+their non-sensitive reply. We'll recheck the applicable setup. Then repeat the
+HR request in this agent's Test pane and check whether the service areas appear.
 
 **End message.**
 
@@ -907,8 +906,8 @@ works), get the Message from the
 controller instead of writing it: run
 `python scripts/connect_servicenow_da.py --provider {PROVIDER} test-failure-handoff`,
 send `chatMessage` verbatim as the whole reply, and follow `endTurn` and
-`afterReply`. The command records nothing and is a plain chat question: no card,
-no Yes/No. Never assume a shared identity failure merely because this agent's
+`afterReply`. The command records nothing and its follow-up arrives as an input
+card (`pendingCard`, no Yes/No). Never assume a shared identity failure merely because this agent's
 request failed. Add `--reported-claim "<claim>" --reported-user-field "<field>"`
 only when the administrators' reply or the maker's evidence actually names the
 claim and User Field; the controller names the mismatch only when they differ
@@ -966,9 +965,9 @@ administrator and confirm a supported mapping that accounts for the shared
 setup's existing uses. Don't change an existing OIDC configuration serving SSO
 or the Microsoft Graph connector.
 
-Bring back their non-sensitive confirmation that the configuration is saved and
+Get their non-sensitive confirmation that the configuration is saved and
 supports IT, the exact User Claim and User Field, and any changed registration
-or claim values. If a custom claim changed, also bring back its completed-setup
+or claim values. If a custom claim changed, also get its completed-setup
 confirmation for the intended employees.
 
 We'll recheck the affected setup before you repeat the IT request in this
@@ -1056,8 +1055,9 @@ that waiting action rather than restarting the administrator instructions:
 We're waiting for your Entra administrator's confirmation of the configured
 claim.
 
-When they reply, paste their non-sensitive confirmation that the claim setup is
-complete, plus the exact configured claim name. Don't include employee
+When they reply, answer the question below with their non-sensitive
+confirmation that the claim setup is complete, plus the exact configured claim
+name. Don't include employee
 identifiers or secrets. The confirmed Client ID is already recorded for this
 run.
 
@@ -1068,7 +1068,7 @@ run.
 We're continuing the ServiceNow setup for **{AGENT_NAME} in
 {ENVIRONMENT_NAME}**.
 
-We're rechecking your permission before we continue. Then, bring back your
+We're rechecking your permission before we continue. Then, we'll ask for your
 Entra administrator's confirmation that the custom-claim setup is complete and
 its exact configured name.
 
@@ -1090,7 +1090,7 @@ the supported connection setup. If it is shared, select or create a separate
 supported ESS connection for this agent rather than changing the shared
 connection.
 
-Return here and tell us which connection you used. We'll check this agent's
+When you're done, answer the question below. We'll check this agent's
 connection and link before continuing. The administrator-confirmed mapping stays
 in place.
 
@@ -1148,8 +1148,8 @@ email":
 Ask your ServiceNow administrator to confirm that the configuration is saved
 and supports ESS, and name its **User Claim** and **User Field**.
 
-Paste their reply here without secrets, or send the missing items individually.
-You don't need to repeat the Entra values.
+Answer the questions below without secrets. You don't need to repeat the
+Entra values.
 
 **End message.**
 
@@ -1172,7 +1172,7 @@ continuing.
 
 Ask your ServiceNow administrator to confirm that the configuration for that
 registration is saved and supports ESS, and provide its **User Claim** and
-**User Field**. Bring back their non-sensitive reply and any other changed
+**User Field**. Get their non-sensitive reply and any other changed
 setup values. We won't carry forward confirmation tied to the earlier Client
 ID.
 
@@ -1182,8 +1182,8 @@ ID.
 same Entra app as another ServiceNow agent (for example IT sharing HR's app)
 but identifies employees by a different claim, this is the same path as a
 different registration, not shared-setup reuse: reuse only applies when the
-app and the claim both match. Never edit saved state by hand. Ask once, in
-plain chat, for the Entra administrator's confirmation that the shared app now
+app and the claim both match. Never edit saved state by hand. Ask once, with
+an input card, for the Entra administrator's confirmation that the shared app now
 sends the exact claim for this agent, together with that app's Client ID, then
 run `record-identity-direct --stage entra` with that Client ID and claim name
 (add `--claim-setup-confirmed` for a custom claim). The controller replaces the
@@ -1210,9 +1210,8 @@ In **{AGENT_NAME} > Settings > Connection Settings > ServiceNow**, create the
 connection using **Microsoft Entra ID User Login**, `{CLIENT_ID}` as **Resource
 URI**, and `{INSTANCE_NAME}` as **Instance name**.
 
-Leave the Knowledge connector unchanged. Return here and tell us which ESS
-connection you used. We'll check this agent's connection and link before
-continuing.
+Leave the Knowledge connector unchanged. When you're done, answer the question
+below. We'll check this agent's connection and link before continuing.
 
 **End message.**
 
@@ -1221,7 +1220,7 @@ continuing.
 You can select that existing ESS ServiceNow connection instead of creating a
 duplicate.
 
-Return here and tell us which one you selected. We'll check that
+When you're done, answer the question below. We'll check that
 **{AGENT_NAME}** can use it.
 
 **End message.**
@@ -1248,7 +1247,7 @@ Send the reported conflict to your Entra and ServiceNow administrators. Ask
 them to agree on a supported setup using the compatibility guidance in their
 messages.
 
-We won't change that configuration or troubleshoot the conflict. Bring back
+We won't change that configuration or troubleshoot the conflict. Get
 their non-sensitive compatibility confirmation, saved-configuration
 confirmation, User Field, and any changed registration or claim values.
 

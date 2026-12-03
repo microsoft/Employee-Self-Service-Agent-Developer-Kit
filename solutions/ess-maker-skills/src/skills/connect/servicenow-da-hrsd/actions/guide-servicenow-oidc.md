@@ -60,7 +60,8 @@ availability gate and never write your own "Are you available…" card: run the
 away, show its `chatMessage`, and follow its `endTurn` and `nextCommand`; the
 checklist comes from the next `resume-handoff` `renderBlock.text`, which you
 send verbatim. A mismatch comes
-back as plain chat; send it verbatim. Only `resume-handoff` ever asks an
+in `chatMessage`; send it verbatim and follow its `endTurn`, `pendingCard`
+and `nextCommand`. Only `resume-handoff` ever asks an
 availability question, only when the next step needs an administrator, and
 its question already names who must act.
 
@@ -101,7 +102,13 @@ administrator" messages in `servicenow/entry.md`, then record the reply below.
 
 Require `decision: instructions-required`. Render `ordinaryReply.text`
 verbatim; it already contains the plain-text lead-in before the
-Ready-to-send fenced block, so do not rewrap or edit either part. Then pass the returned User Field `askUserArguments` object verbatim. When the
+Ready-to-send fenced block, so do not rewrap or edit either part. It never
+tells the maker to paste or reply in chat. Then ask the returned questions in
+order, each by passing its `askUserArguments` object verbatim: first the Yes/No
+card "Has your ServiceNow Administrator confirmed that the configuration is
+saved?". On **No**, send the fixed waiting Message ("Maker pauses for an administrator" in `servicenow/entry.md`), change no state, and end the
+turn; the card is asked again when the maker returns. On **Yes**, ask the User
+Field input card (`allowFreeformInput`) and map the typed answer. When the
 handoff is regenerated after a User Field was already captured, the returned
 `ordinaryReply.text` is only a short acknowledgement of the recorded field;
 render it verbatim and do not ask for the field again.
@@ -130,8 +137,8 @@ tenant/environment/instance/provider/profile/agent binding.
 
 A successful `record-identity-direct` atomically persists the mapping receipt and owning
 Manual OIDC handoff. Return `ACTION_RESULT = "recorded"` immediately; do not
-ask a saved/configured, claim-mapped, Active-user, or preauthorization
-completion question. The receipt proves only the locked claim, actual internal
+ask a claim-mapped, Active-user, or preauthorization completion question (the
+saved-configuration Yes/No card already came before the User Field). The receipt proves only the locked claim, actual internal
 field, exact target binding, provenance, and hashes. It does not prove that the
 OIDC provider is saved or configured, or prove a real token, authentication,
 permission, employee match, or business result.

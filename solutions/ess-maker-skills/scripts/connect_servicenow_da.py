@@ -995,6 +995,20 @@ def adapt_question_to_ask_user(
     }
 
 
+def _admin_confirmation_question(*, topic: str, header: str) -> dict[str, Any]:
+    """Yes/No selection card for a step that waits on another person.
+
+    The explanation and any Ready-to-send message are already in chat, so the
+    card title is the question sentence and the card has no other body.
+    """
+    return _native_question(
+        topic=topic,
+        header=header,
+        question=header,
+        option_labels=["Yes", "No"],
+    )
+
+
 def _identity_direct_questions(
     stage: str,
     *,
@@ -1008,8 +1022,8 @@ def _identity_direct_questions(
                 topic="Entra reply",
                 header="What Application (client) ID did your Entra administrator provide?",
                 question=(
-                    "Paste your Entra administrator's non-sensitive reply, "
-                    "including the Application (client) ID. If it names the "
+                    "Enter the Application (client) ID from your Entra "
+                    "administrator's non-sensitive reply. If it names the "
                     "claim ServiceNow should use, or says the standard email "
                     "claim applies, we'll use that; otherwise we'll ask for "
                     "the claim name next."
@@ -1029,9 +1043,8 @@ def _identity_direct_questions(
                         "claim name your Entra administrator configured for "
                         "ServiceNow to use (`email`, `upn`, or a custom "
                         "claim name).\n\n"
-                        "Ask your Entra administrator for that name, or paste "
-                        "the rest of their non-sensitive reply. You don't "
-                        "need to resend the Client ID."
+                        "Ask your Entra administrator for that name. You "
+                        "don't need to resend the Client ID."
                     ),
                     allow_freeform_input=True,
                     as_card=True,
@@ -1045,16 +1058,23 @@ def _identity_direct_questions(
             )
         if captured_user_field is None:
             canonical = [
+                _admin_confirmation_question(
+                    topic="Saved configuration",
+                    header=(
+                        "Has your ServiceNow Administrator confirmed that "
+                        "the configuration is saved?"
+                    ),
+                ),
                 _native_question(
                     topic="User field",
                     header="Which User Field did your administrator select?",
                     question=(
-                        "Ask your administrator which **User Field** they "
-                        "selected. Send that value on its own."
+                        "Enter the **User Field** your administrator "
+                        "selected, on its own."
                     ),
                     allow_freeform_input=True,
                     as_card=True,
-                )
+                ),
             ]
         else:
             user_field = str(captured_user_field).strip()
@@ -1153,16 +1173,15 @@ def _identity_handoff_lead_in(stage: str) -> str:
         return (
             f"{prerequisite} this message to your Microsoft Entra "
             "administrator to prepare ServiceNow sign-in.\n\n"
-            "When they reply, paste their response here without secrets. "
-            "We'll use it to prepare the ServiceNow handoff; you don't need "
-            "to interpret the settings."
+            "When they reply, answer the questions below without secrets. "
+            "We'll use their reply to prepare the ServiceNow handoff; you "
+            "don't need to interpret the settings."
         )
     return (
         "We have the Entra values. Send this message to your ServiceNow "
         "administrator to set up employee matching.\n\n"
-        "It includes the values already supplied. When they reply, paste "
-        "their saved-configuration confirmation, **User Claim**, and "
-        "**User Field** here without secrets."
+        "It includes the values already supplied. When they reply, answer "
+        "the questions below without secrets."
     )
 
 
@@ -3350,11 +3369,12 @@ def _agent_link_question() -> dict[str, Any]:
         "topic": "Agent link",
         "header": "What is the Copilot Studio link for the agent?",
         "question": (
-            "Paste the full Copilot Studio link for the existing agent you "
+            "Enter the full Copilot Studio link for the existing agent you "
             "want to use."
         ),
         "options": [],
         "allowFreeformInput": True,
+        "card": True,
     }
 
 
@@ -3378,7 +3398,7 @@ def _resolve_link_target(
         parsed = parse_da_target_url(agent_link)
         if parsed.get("source") != "copilot-studio-url":
             raise ServiceNowConnectError(
-                "Paste the full Copilot Studio link for the existing agent."
+                "Enter the full Copilot Studio link for the existing agent."
             )
         return resolve_da_target(
             target_url=agent_link,
@@ -3401,7 +3421,7 @@ def _resolve_link_target(
                 "using the agent."
             ) from exc
         raise ServiceNowConnectError(
-            "Paste the full Copilot Studio link for the existing agent. The "
+            "Enter the full Copilot Studio link for the existing agent. The "
             "link must include both the environment and agent."
         ) from exc
 
@@ -3720,13 +3740,15 @@ def _product_not_prepared_result(product_word: str) -> dict[str, Any]:
         "requestedProduct": product_word.upper(),
         "question": {
             "topic": "Agent link",
-            "header": f"I can't find a prepared {label} agent in this workspace.",
+            "header": f"What is the Copilot Studio link for your {label} agent?",
             "question": (
-                f"Paste the link to your {label} agent and I'll set it up "
-                "first, or tell me if you want to prepare one first."
+                f"I can't find a prepared {label} agent in this workspace. "
+                f"Enter the link to your {label} agent and I'll set it up "
+                "first, or answer that you want to prepare one first."
             ),
             "options": [],
             "allowFreeformInput": True,
+            "card": True,
         },
         "afterReply": (
             "When the maker replies: if they paste a Copilot Studio link, run "
@@ -6458,6 +6480,7 @@ def _preflight_instance_question(
             f"administrator.{error_text}"
         ),
         "allowFreeformInput": True,
+        "card": True,
     }
     if candidates:
         question, choices = _instance_candidate_card(
@@ -10609,15 +10632,15 @@ _STAGE_WAITING_TEXT = {
     "entra-registration": (
         "We're waiting for your Entra administrator's Application (client) ID "
         "and, if they did Part 4, the claim name.\n\n"
-        "When you return, paste their reply without secrets. You won't need "
-        "to repeat anything you've already sent."
+        "When you return, we'll ask for their reply. You won't need to "
+        "repeat anything you've already sent."
     ),
     "servicenow-oidc": (
         "We're waiting for your ServiceNow administrator's "
         "saved-configuration confirmation, User Claim, and User Field.\n\n"
-        "When you return, paste their non-sensitive reply or send those "
-        "items individually. Don't include employee identifiers or secrets. "
-        "You won't need to repeat the Entra values."
+        "When you return, we'll ask for those items. Don't include "
+        "employee identifiers or secrets. You won't need to repeat the "
+        "Entra values."
     ),
 }
 
@@ -11063,31 +11086,29 @@ def _availability_unavailable_reply(
         return (
             "We're waiting for your ServiceNow administrator to confirm "
             f"the HR prerequisites for **{agent}**. When they're ready, "
-            "tell us and we'll continue from here. Don't include employee "
+            "come back and we'll continue from here. Don't include employee "
             "identifiers or secrets."
         )
     if group_id == "entra-identity":
         return (
             "We're waiting for your Microsoft Entra administrator to "
             f"confirm the Client ID and User Claim for **{agent}**. When "
-            "they reply, paste their non-sensitive message or send those "
-            "items individually. Don't include employee identifiers or "
-            "secrets."
+            "they reply, come back and we'll ask for those items. Don't "
+            "include employee identifiers or secrets."
         )
     if group_id == "servicenow-sso":
         return (
             f"The Entra values are confirmed for {audience}. Next, we're "
             "waiting for your ServiceNow administrator to confirm the "
             f"saved configuration, User Claim, and User Field for "
-            f"**{agent}**. When they reply, paste their non-sensitive "
-            "message or send those items individually. Don't include "
-            "employee identifiers or secrets. You won't need to repeat "
-            "the Entra values."
+            f"**{agent}**. When they reply, come back and we'll ask for "
+            "those items. Don't include employee identifiers or secrets. "
+            "You won't need to repeat the Entra values."
         )
     return (
         "The administrator steps are confirmed. Next, we're waiting for "
         "you to continue in Copilot Studio with the ESS Maker or Agent "
-        f"Developer role for **{agent}**. When you're ready, tell us and "
+        f"Developer role for **{agent}**. When you're ready, come back and "
         "we'll continue from here."
     )
 
@@ -11333,7 +11354,6 @@ def _dev_test_ready_message(
     custom_identifier: bool = False,
 ) -> str:
     copy_ = _DEV_TEST_COPY[ACTIVE_PROFILE.key]
-    first_agent = not (existing_kind or other_agent or custom_identifier)
     contents = f"{copy_['record']} contents"
     if custom_identifier:
         contents += " or your payroll ID"
@@ -11342,9 +11362,8 @@ def _dev_test_ready_message(
         f"In **{_spec_agent_name()}'s Test pane**, run a request that should "
         "return your real ServiceNow data—for example, "
         f"**\"{copy_['example']},\"** if you have open {copy_['records']}.\n\n"
-        f"{'Come back' if first_agent else 'Return here'} and tell us what "
-        "happened and whether it matched what you expected. You don't need "
-        f"to paste {contents}.\n\n"
+        "When you've run it, answer the question below. You don't need "
+        f"to share {contents}.\n\n"
         "You can also finish without testing; the "
         f"{'ESS ' if existing_kind else ''}"
         f"{copy_['audience'] + ' ' if other_agent and not existing_kind else ''}"
@@ -11385,8 +11404,8 @@ def _dev_empty_result_message(existing_kind: str | None = None) -> str:
     return (
         f"That matches what you expected, but {why}\n\n"
         "Try a supported request for ServiceNow data you know exists for "
-        "your account, then tell us whether the result matches. You can "
-        "also finish without testing."
+        "your account, then answer the question below. You can also finish "
+        "without testing."
     )
 
 
@@ -11456,8 +11475,8 @@ def _dev_test_failed_message(record: dict[str, Any]) -> str:
         "**The request didn't return what you expected, so this test "
         f"isn't passed.**\n\nWe recorded: {recorded}.\n\n"
         f"We haven't identified the cause yet. Next step: {step}\n\n"
-        "Then run the request again in the Test pane and tell us what "
-        "happened."
+        "Then run the request again in the Test pane and answer the "
+        "question below."
     )
 
 
@@ -11513,8 +11532,8 @@ def _dev_test_guidance(
         f"Next, test a request in **{_spec_agent_name()}'s Test pane"
         f"{in_env}**.\n\n"
         f"Run {_DEV_TEST_COPY[ACTIVE_PROFILE.key]['article']} {audience} "
-        "request that should return your real ServiceNow data, then tell us "
-        "whether it returned what you expected."
+        "request that should return your real ServiceNow data, then answer "
+        "the question below."
     )
 
 
@@ -11620,18 +11639,26 @@ def _new_connection_handoff_active(
     )
 
 
-def _credential_completion_question() -> dict[str, Any]:
-    """Native Yes/No completion question for the new-connection handoff.
+def _credential_completion_question(*, new_connection: bool = True) -> dict[str, Any]:
+    """Native Yes/No completion question for the credential step.
 
     Mirrors the visible-handoff-question in the prepare-credential action docs
-    so the maker confirms with an option instead of typing a reply.
+    so the maker confirms with an option instead of typing a reply. The
+    existing-identity, custom-identifier, and second-agent variants select an
+    existing connection instead of creating one.
     """
+    header = (
+        "Did you create the connection, and does Copilot Studio show it "
+        "as Connected for this agent?"
+        if new_connection
+        else (
+            "Did you select the connection, and does Copilot Studio show it "
+            "as Connected for this agent?"
+        )
+    )
     return {
         "topic": "Connection check",
-        "header": (
-            "Did you create the connection, and does Copilot Studio show it "
-            "as Connected for this agent?"
-        ),
+        "header": header,
         "question": (
             "Answering Yes triggers one fresh connection check and one check "
             "of the agent's saved settings. You can also name the connection "
@@ -11676,8 +11703,7 @@ def _current_task_guidance(
         return (
             "First, your ServiceNow administrator needs to confirm that this "
             "instance supports the HR scenarios.\n\n"
-            "Send them this message. When they reply, paste their "
-            "confirmation here.\n\n"
+            "Send them this message, then answer the question below.\n\n"
         ) + _ready_to_send_block(
             f"We're connecting **{_spec_agent_name()}** to ServiceNow HR "
             f"Service Delivery on [**{instance_url}**]({instance_url}).\n\n"
@@ -11731,8 +11757,8 @@ def _current_task_guidance(
             f"   - **Resource URI:** `{client_id or 'not yet confirmed'}`\n"
             f"   - **Instance name:** `{instance_name}`—not the full URL\n"
             "4. Complete the connection creation.\n\n"
-            "Return here and tell us which connection you used. You won't "
-            "need to resend the administrator replies.\n\n"
+            "When you're done, answer the question below. You won't need "
+            "to resend the administrator replies.\n\n"
             f"After that, we'll test an {audience} request with your account "
             "to check sign-in and employee matching."
         )
@@ -12611,10 +12637,18 @@ def resume_handoff(
             "decision": "read-action-doc",
             "actionDoc": action_doc,
         }
-        if phase.get("id") == "credential" and isinstance(state, dict) and (
-            _new_connection_handoff_active(context, state)
-        ):
-            result["question"] = _credential_completion_question()
+        if phase.get("id") == "credential" and isinstance(state, dict):
+            result["question"] = _credential_completion_question(
+                new_connection=_new_connection_handoff_active(context, state)
+            )
+        elif phase.get("id") == "plugin-prerequisites":
+            result["question"] = _admin_confirmation_question(
+                topic="HR prerequisites",
+                header=(
+                    "Has your ServiceNow Administrator confirmed that the "
+                    "instance supports the HR scenarios?"
+                ),
+            )
         elif phase.get("id") == "portal-url" and isinstance(state, dict):
             result["question"] = _portal_url_question(context, state)
     elif decision.get("decision") == "run-checkpoints":
@@ -14170,11 +14204,18 @@ def realm_target_not_unique_result(
     if exc.kind == "multiple" and exc.matched:
         text = (
             f"We found the promoted copy of **{agent}** in more than one "
-            f"{label} environment: {_realm_names_text(exc.matched)}. Reply "
-            "with the name of the one to use, and we'll continue with it."
+            f"{label} environment: {_realm_names_text(exc.matched)}. "
+            "Answer the question below, and we'll continue with it."
+        )
+        card = _native_question(
+            topic="Environment",
+            header="Which environment should this agent use?",
+            question="Which environment should this agent use?",
+            allow_freeform_input=True,
+            as_card=True,
         )
         after = (
-            "Send chatMessage verbatim and end your turn. When the maker "
+            "Send chatMessage verbatim, then ask the card. When the maker "
             "names one, rerun discover-realm-target with --environment "
             "\"{NAME_AS_TYPED}\"."
         )
@@ -14197,13 +14238,20 @@ def realm_target_not_unique_result(
             else "the link of the promoted agent"
         )
         text = (
-            f"{found}. Paste the Copilot Studio link of {pick} here, and "
+            f"{found}. Answer the question below with {pick}, and "
             "we'll continue with it. Your setup progress is saved."
         )
+        card = _native_question(
+            topic="Agent link",
+            header="What is the Copilot Studio link of the agent to use?",
+            question="What is the Copilot Studio link of the agent to use?",
+            allow_freeform_input=True,
+            as_card=True,
+        )
         after = (
-            "Send chatMessage verbatim and end your turn. When the maker "
-            "pastes the agent link, rerun discover-realm-target with "
-            "--agent-link \"{PASTED_AGENT_LINK}\"."
+            "Send chatMessage verbatim, then ask the card. When the maker "
+            "enters the agent link, rerun discover-realm-target with "
+            "--agent-link \"{ENTERED_AGENT_LINK}\"."
         )
     return {
         "status": "realm-target-not-found",
@@ -14212,6 +14260,7 @@ def realm_target_not_unique_result(
         "discovery": exc.kind,
         "recordsNothing": True,
         "renderBlock": {"kind": "waiting", "text": text},
+        "question": card,
         "afterReply": after,
     }
 
@@ -15404,8 +15453,14 @@ def _pending_cards(
                 if _is_typed_question(node) == typed:
                     found.append(node)
                 return
-            if not typed and _is_input_card(node.get("canonicalQuestion")):
-                found.append(node["canonicalQuestion"])
+            canonical = node.get("canonicalQuestion")
+            if (
+                not typed
+                and isinstance(canonical, dict)
+                and _is_raw_card(canonical)
+                and not _is_typed_question(canonical)
+            ):
+                found.append(canonical)
                 return
             for key, item in node.items():
                 if (
@@ -15516,7 +15571,7 @@ def claim_confirmation_handoff(
         "We need the Entra administrator to confirm the custom claim before "
         "ServiceNow can use it to identify employees.",
         "Ask them to complete the custom-claim work in Part 4 of their "
-        "instructions. Bring back the exact configured claim name and "
+        "instructions. Get the exact configured claim name and "
         "confirmation that the setup is complete, including the "
         "appropriate format and populated source attribute for every "
         "intended employee.",
@@ -15571,7 +15626,7 @@ _SERVICE_AREAS_AFTER_REPLY = (
     "ask a Yes/No question. Record only the administrator's non-sensitive "
     "reply with the existing commands, rerun the recheck of the affected "
     "setup, then ask the maker to repeat the HR request in the Test pane and "
-    "tell us whether the service areas appear. Never claim the employee's "
+    "check whether the service areas appear. Never claim the employee's "
     "roles were checked, never assign a role, and never treat the empty list "
     "alone as proof of the cause."
 )
@@ -15605,10 +15660,10 @@ def empty_service_areas_handoff(realm: str = "dev") -> dict[str, Any]:
             "account used in this request through your organization's normal "
             "process. The administrator instructions identify the applicable "
             f"roles: {_HR_ACCESS_ROLES}.\n\n"
-            "Return with their non-sensitive reply after any required access "
-            "work is complete. We'll recheck the applicable setup. Then "
-            "repeat the HR request in this agent's Test pane and tell us "
-            "whether the service areas appear."
+            "When any required access work is complete, answer the question "
+            "below with their non-sensitive reply. We'll recheck the "
+            "applicable setup. Then repeat the HR request in this agent's "
+            "Test pane and check whether the service areas appear."
         )
     else:
         text = (
@@ -15617,9 +15672,10 @@ def empty_service_areas_handoff(realm: str = "dev") -> dict[str, Any]:
             "Ask your ServiceNow administrator to review the access for the "
             "account used in this request. This skill doesn't check or "
             "assign those roles.\n\n"
-            "Bring back their non-sensitive reply after any required access "
-            "work is complete. We'll recheck the applicable setup before you "
-            "repeat the request in the destination agent's Test pane."
+            "When any required access work is complete, answer the question "
+            "below with their non-sensitive reply. We'll recheck the "
+            "applicable setup before you repeat the request in the "
+            "destination agent's Test pane."
         )
     return {
         "status": "service-access-review-required",
@@ -15639,14 +15695,18 @@ REALM_REPLY_SITUATIONS = (
     "no-result",
     "identity-mismatch",
 )
+_REALM_TEST_RESULT_SITUATIONS = frozenset(
+    {"pause", "wrong-realm", "empty-matches", "no-result"}
+)
 _REALM_REPLY_AFTER_PLAIN = (
-    "Send chatMessage verbatim with nothing before or after it and end your "
-    "turn. Nothing is recorded by this command; do not write a statement "
-    "about what was or was not recorded."
+    "Send chatMessage verbatim with nothing before or after it. When "
+    "pendingCard is present, ask it next; otherwise end your turn. Nothing "
+    "is recorded by this command; do not write a statement about what was "
+    "or was not recorded."
 )
 _REALM_REPLY_AFTER_IDENTITY = (
-    "Send chatMessage verbatim with nothing before or after it and end your "
-    "turn. Use this only when the maker's pasted error or a supported check "
+    "Send chatMessage verbatim with nothing before or after it, then ask "
+    "pendingCard. Use this only when the maker's reported error or a supported check "
     "shows the sign-in claim value does not match the confirmed ServiceNow "
     "user field; never infer it from a generic failure. When the maker "
     "returns, any message means they want to continue: record only the "
@@ -15717,8 +15777,8 @@ def realm_reply_notice(
         record = "case" if ACTIVE_PROFILE.key == "hrsd" else "ticket"
         text = (
             f"We're waiting for your real-data request in {agent_in}.\n\n"
-            "When you return, tell us what happened and whether it matched "
-            f"what you expected. Don't include {record} contents, employee "
+            "When you return, answer the question below about what "
+            f"happened. Don't include {record} contents, employee "
             "identifiers, tokens, or other secrets. The completed setup "
             "information stays in place."
         )
@@ -15731,7 +15791,7 @@ def realm_reply_notice(
             f"That's a {reported_realm.title()} result; we still need a "
             f"result from **{label}**.\n\n"
             f"Open {agent_in} and run the request in that agent's **Test "
-            "pane**. Then tell us whether it returns the expected data."
+            "pane**. Then answer the question below."
         )
     elif situation == "dev-connection":
         text = (
@@ -15770,7 +15830,7 @@ def realm_reply_notice(
             "Send the message below to your ServiceNow administrator. It "
             "asks them to review the mapping with your Entra "
             "administrator, including its existing uses.",
-            "Bring back their non-sensitive confirmation of the completed "
+            "Get their non-sensitive confirmation of the completed "
             "setup and exact mapping. We'll recheck the affected setup "
             "before you repeat the request in the destination agent's "
             "Test pane.",
@@ -15807,7 +15867,7 @@ def realm_reply_notice(
             + _quote_block(message)
         )
         after_reply = _REALM_REPLY_AFTER_IDENTITY
-    return {
+    result: dict[str, Any] = {
         "status": "realm-reply-notice",
         "decision": f"realm-{situation}",
         "realm": realm,
@@ -15815,6 +15875,15 @@ def realm_reply_notice(
         "renderBlock": {"kind": "waiting", "text": text},
         "afterReply": after_reply,
     }
+    if situation in _REALM_TEST_RESULT_SITUATIONS:
+        result["question"] = _native_question(
+            topic="Test result",
+            header="What did the request return?",
+            question="What did the request return?",
+            allow_freeform_input=True,
+            as_card=True,
+        )
+    return result
 
 
 _REALM_SETUP_AFTER_REPLY = {
@@ -15836,7 +15905,7 @@ def realm_setup_handoff(situation: str) -> dict[str, Any]:
     if situation == "incomplete":
         text = (
             "Before we can continue, we need to finish basic ADK setup. "
-            "We'll hand over to the setup skill and return here afterward."
+            "We'll hand over to the setup skill and continue afterward."
         )
         return {
             "status": "setup-required",
@@ -16167,7 +16236,7 @@ def _existing_identity_lead_in(
             "Send this message to your Microsoft Entra administrator. It "
             "asks them to confirm compatibility with your ServiceNow "
             "administrator before setup proceeds.\n\n"
-            "When they reply, paste their confirmation here without "
+            "When they reply, answer the questions below without "
             "secrets. They'll identify the registration and settings ESS "
             "should use; you don't need to interpret them."
         )
@@ -16194,8 +16263,8 @@ def _existing_identity_lead_in(
         f"{confirmed}\n\n"
         "Next, send this message to your ServiceNow administrator to "
         "confirm the saved sign-in setup and employee matching for ESS.\n\n"
-        "It includes the Entra values just confirmed. Paste their reply "
-        "here without secrets."
+        "It includes the Entra values just confirmed. When they reply, "
+        "answer the questions below without secrets."
     )
 
 
@@ -16490,8 +16559,8 @@ def _existing_connection_guidance(
         "   - **Authentication type:** Microsoft Entra ID User Login\n"
         f"   - **Resource URI:** `{client_id or 'not yet confirmed'}`\n"
         f"   - **Instance name:** `{instance_name}`\n\n"
-        "Return here and tell us which connection you used. You don't need "
-        "to resend the administrator replies."
+        "When you're done, answer the question below. You don't need to "
+        "resend the administrator replies."
     )
 
 
@@ -16603,7 +16672,7 @@ def _second_agent_entra_lead_in(reuse: dict[str, Any]) -> str:
         "changing anything.\n\n"
         "Send this message to your Microsoft Entra administrator. It "
         f"includes the earlier {other} values for review.\n\n"
-        "When they reply, paste their confirmation here without secrets. "
+        "When they reply, answer the questions below without secrets. "
         "They'll coordinate reuse with your ServiceNow administrator; you "
         "don't need to interpret the settings."
     )
@@ -16623,8 +16692,8 @@ def _second_agent_servicenow_lead_in(
         f"confirm the saved sign-in setup and employee matching for "
         f"{audience}.\n\n"
         "It includes the Entra values just confirmed and the earlier "
-        f"{other} mapping for review. Paste their reply here without "
-        "secrets."
+        f"{other} mapping for review. When they reply, answer the questions "
+        "below without secrets."
     )
 
 
@@ -16843,8 +16912,8 @@ def _second_agent_connection_guidance(
         f"The connection may still have \"{other}\" in its name; you don't "
         "need to rename it or create a duplicate solely to add "
         f"{audience}.\n\n"
-        "Return here and tell us which connection you selected. You won't "
-        "need to resend the administrator replies."
+        "When you're done, answer the question below. You won't need to "
+        "resend the administrator replies."
     )
 
 
@@ -16856,7 +16925,7 @@ def _existing_plugin_prerequisite_guidance(
         "Before the shared sign-in confirmation, your ServiceNow "
         "administrator needs to confirm that the HR Service Delivery Core "
         "plugin is installed and active.\n\n"
-        "Send the message below and bring back their reply.\n\n"
+        "Send them the message below, then answer the question below.\n\n"
     ) + _ready_to_send_block(
         f"We're connecting **{_spec_agent_name()}** to ServiceNow HR "
         f"Service Delivery on **{instance_url}**.\n\n"
@@ -16866,6 +16935,80 @@ def _existing_plugin_prerequisite_guidance(
         "**Human Resources Scoped App: Core**.\n\n"
         "**Please send back:** whether the plugin is installed and active."
     )
+
+
+_NOTICE_CARD_AFTER_REPLY = (
+    " Ask the Yes/No card after the message instead of waiting for a typed "
+    "reply: Yes means the maker finished, so continue as described above; "
+    "No means keep waiting and record nothing."
+)
+_NOTICE_INPUT_AFTER_REPLY = (
+    " Ask the input card after the message instead of waiting for a plain "
+    "chat reply: the maker's typed answer is the reply described above."
+)
+
+
+def _notice_card_and_after_reply(
+    after_reply: str,
+) -> tuple[dict[str, Any] | None, str]:
+    """Selection card for a notice that waits on the maker, plus its afterReply."""
+    admin_replies = (
+        _EXISTING_AFTER_REPLY_CONTINUE,
+        _EXISTING_AFTER_REPLY_VALUES,
+        _VALIDATION_AFTER_ADMINS,
+        _VALIDATION_AFTER_BLOCKED_FINISH,
+        _VALIDATION_AFTER_CONSENT,
+        _CLAIM_CONFIRMATION_AFTER_REPLY,
+        _METADATA_URL_AFTER_REPLY,
+        _SERVICE_AREAS_AFTER_REPLY,
+        _REALM_REPLY_AFTER_IDENTITY,
+    )
+    if after_reply in admin_replies:
+        card = _native_question(
+            topic="Administrator confirmation",
+            header="What did your administrator confirm?",
+            question="What did your administrator confirm?",
+            allow_freeform_input=True,
+            as_card=True,
+        )
+        return card, after_reply + _NOTICE_INPUT_AFTER_REPLY
+    if after_reply in (_EXISTING_AFTER_REPLY_TEST, _VALIDATION_AFTER_RETRY):
+        card = _native_question(
+            topic="Test result",
+            header="What did the request return?",
+            question="What did the request return?",
+            allow_freeform_input=True,
+            as_card=True,
+        )
+        return card, after_reply + _NOTICE_INPUT_AFTER_REPLY
+    if after_reply == _EXISTING_AFTER_REPLY_CONNECTION:
+        card = _credential_completion_question(new_connection=False)
+    elif after_reply == _EXISTING_AFTER_REPLY_PREREQUISITE:
+        card = _admin_confirmation_question(
+            topic="HR prerequisites",
+            header=(
+                "Has your ServiceNow Administrator confirmed that the "
+                "instance supports the HR scenarios?"
+            ),
+        )
+    else:
+        return None, after_reply
+    return card, after_reply + _NOTICE_CARD_AFTER_REPLY
+
+
+def _attach_notice_card(result: dict[str, Any]) -> dict[str, Any]:
+    """Give a fixed notice that waits on the maker its card, when it has none."""
+    after_reply = result.get("afterReply")
+    if (
+        not isinstance(after_reply, str)
+        or "question" in result
+        or "questions" in result
+    ):
+        return result
+    card, new_after = _notice_card_and_after_reply(after_reply)
+    if card is None:
+        return result
+    return {**result, "question": card, "afterReply": new_after}
 
 
 def _existing_identity_message(
@@ -16897,7 +17040,7 @@ def _existing_identity_message(
         return (
             "Before we can add ESS alongside the existing integration, we "
             "need to finish basic ADK setup. We'll complete that first, "
-            "then return here.",
+            "then continue.",
             waiting,
             _EXISTING_AFTER_REPLY_SETUP,
         )
@@ -16914,8 +17057,7 @@ def _existing_identity_message(
             "Ask your Entra administrator to confirm which registration "
             "supports ESS, including its **Client ID** and "
             "any **custom claim name**.\n\n"
-            "Paste their reply here without secrets, or send the confirmed "
-            "values individually.",
+            "When they reply, answer the questions below without secrets.",
             waiting,
             _EXISTING_AFTER_REPLY_VALUES,
         )
@@ -16923,7 +17065,7 @@ def _existing_identity_message(
         return (
             "Ask your Entra administrator which **Client ID** ESS should "
             "use.\n\n"
-            "Send that value here. We'll keep the other confirmed "
+            "Answer the question below with that value. We'll keep the other confirmed "
             "information already supplied.",
             waiting,
             _EXISTING_AFTER_REPLY_VALUES,
@@ -16933,15 +17075,15 @@ def _existing_identity_message(
             "Ask your ServiceNow administrator to confirm that the "
             "configuration is saved and supports ESS, and name its **User "
             "Claim** and **User Field**.\n\n"
-            "Paste their reply here without secrets, or send the missing "
-            "items individually. You don't need to repeat the Entra values.",
+            "When they reply, answer the questions below without secrets. "
+            "You don't need to repeat the Entra values.",
             waiting,
             _EXISTING_AFTER_REPLY_VALUES,
         )
     if situation == "servicenow-fields-unnamed":
         return (
             "Ask your ServiceNow administrator which **User Claim** and "
-            "**User Field** they confirmed for ESS. Send those values here.",
+            "**User Field** they confirmed for ESS. Answer the question below with those values.",
             waiting,
             _EXISTING_AFTER_REPLY_VALUES,
         )
@@ -16952,7 +17094,7 @@ def _existing_identity_message(
             "Ask them to use the compatibility guidance in their messages. "
             "We won't change the shared configuration or troubleshoot the "
             "conflict.\n\n"
-            "Bring back their non-sensitive compatibility confirmation, "
+            "Get their non-sensitive compatibility confirmation, "
             "saved-configuration confirmation for ESS, User Claim, User "
             "Field, and any changed registration or claim values. Don't "
             "include employee identifiers or secrets.\n\n"
@@ -16967,7 +17109,7 @@ def _existing_identity_message(
             "and ServiceNow administrators need to agree on a supported "
             "setup that accounts for its existing uses.\n\n"
             "Ask them to coordinate using the guidance in their messages, "
-            f"then bring back their {mapping_items}. We'll recheck the "
+            f"then get their {mapping_items}. We'll recheck the "
             "affected setup before continuing.",
             waiting,
             _EXISTING_AFTER_REPLY_CONTINUE,
@@ -16988,7 +17130,7 @@ def _existing_identity_message(
             "We have their resolution update. Ask your ServiceNow "
             "administrator to confirm that the configuration is saved and "
             "supports ESS, and name the **User Claim** and **User Field**.\n\n"
-            "Send the missing confirmation and values here without employee "
+            "Answer the questions below with the missing confirmation and values, without employee "
             "identifiers or secrets. We'll recheck the affected setup "
             "before continuing to the ESS connection.",
             waiting,
@@ -17000,7 +17142,7 @@ def _existing_identity_message(
             "Client ID before continuing.\n\n"
             "Ask your ServiceNow administrator to confirm that the "
             "configuration for that registration is saved and supports ESS, "
-            "and provide its **User Claim** and **User Field**. Bring back "
+            "and provide its **User Claim** and **User Field**. Get "
             "their non-sensitive reply and any other changed setup values. "
             "We won't carry forward confirmation tied to the earlier Client "
             "ID.",
@@ -17012,7 +17154,7 @@ def _existing_identity_message(
             "We need the Entra administrator to confirm the exact claim "
             "before ServiceNow can use it for this setup.\n\n"
             "Ask them to complete the custom-claim work in Part 4 of their "
-            "instructions. Bring back the exact configured claim name and "
+            "instructions. Get the exact configured claim name and "
             "confirmation that the setup is complete, including the "
             "appropriate format and populated source attribute for every "
             "intended employee.\n\n"
@@ -17032,8 +17174,8 @@ def _existing_identity_message(
             "create the connection using **Microsoft Entra ID User Login**, "
             "the confirmed Client ID as **Resource URI**, and "
             f"`{instance}` as **Instance name**.\n\n"
-            f"{words['leave']} Return here and tell us which ESS connection "
-            "you used. We'll check this agent's connection and link before "
+            f"{words['leave']} When you're done, answer the question below. "
+            "We'll check this agent's connection and link before "
             "continuing.",
             waiting,
             _EXISTING_AFTER_REPLY_CONNECTION,
@@ -17042,7 +17184,7 @@ def _existing_identity_message(
         return (
             "You can select that existing ESS ServiceNow connection "
             "instead of creating a duplicate.\n\n"
-            "Return here and tell us which one you selected. We'll check "
+            "When you've selected it, answer the question below. We'll check "
             f"that {agent} can use it.",
             waiting,
             _EXISTING_AFTER_REPLY_CONNECTION,
@@ -17067,7 +17209,7 @@ def _existing_identity_message(
             "including any shared uses. Otherwise, select another "
             "supported ESS connection or create a separate one using the "
             "connection instructions.\n\n"
-            "Return here and tell us which connection you used. We'll "
+            "When you're done, answer the question below. We'll "
             "check this agent's connection and link before you repeat the "
             f"{audience} request. The administrator replies and portal "
             "information already supplied stay in place.",
@@ -17081,7 +17223,7 @@ def _existing_identity_message(
             "Ask your Entra administrator to review Part 3 of their "
             "handoff with the ServiceNow administrator before any changes "
             "to the shared setup.\n\n"
-            "Bring back their non-sensitive confirmation that the "
+            "Get their non-sensitive confirmation that the "
             "supported setup is complete and any changed values. We'll "
             "recheck the affected setup before continuing; if a test is "
             "needed, repeat the request in this agent's Test pane.",
@@ -17117,8 +17259,8 @@ def _existing_identity_message(
         )
     if situation == "retry-after-fix":
         return (
-            f"Try the {audience} request again in the Test pane and tell "
-            "us whether it returns the expected data.",
+            f"Try the {audience} request again in the Test pane, then "
+            "answer the question below.",
             waiting,
             _EXISTING_AFTER_REPLY_TEST,
         )
@@ -17129,8 +17271,7 @@ def _existing_identity_message(
             )
         return (
             "Ask your ServiceNow administrator to confirm that the plugin "
-            "is installed and active. Paste their reply here or relay "
-            "their explicit confirmation.",
+            "is installed and active, then answer the question below.",
             waiting,
             _EXISTING_AFTER_REPLY_PREREQUISITE,
         )
@@ -17141,8 +17282,8 @@ def _existing_waiting_text() -> str:
     return (
         "We're waiting for your administrators to confirm a compatible "
         f"setup for **{_spec_agent_name()}**.\n\n"
-        "When they reply, paste their non-sensitive compatibility "
-        "confirmation and saved-configuration confirmation, including User "
+        "When they reply, come back and we'll ask for their non-sensitive "
+        "compatibility and saved-configuration confirmation, including User "
         "Claim, User Field, and any changed registration or claim values. "
         "Don't include employee identifiers or secrets. You don't need to "
         "repeat unchanged confirmed information."
@@ -17190,10 +17331,9 @@ def _custom_identifier_lead_in(
             "Send this message to your Entra administrator. It asks them to "
             "confirm the sign-in setup and coordinate employee matching with "
             "your ServiceNow administrator.\n\n"
-            "Bring back their setup confirmation, the **Client ID**, "
-            "and exact configured **custom claim name**, if "
-            "needed. Paste their non-sensitive reply or send those items "
-            "individually.\n\n"
+            "When they reply, answer the questions below with the "
+            "**Client ID** and the exact configured **custom claim name**, "
+            "if needed.\n\n"
             "You don't need to choose the identifier or send anyone's "
             "payroll ID. Don't include secrets."
         )
@@ -17204,9 +17344,9 @@ def _custom_identifier_lead_in(
         "Your administrators have confirmed that ServiceNow identifies "
         "employees by payroll ID. Next, your ServiceNow administrator will "
         f"confirm which user-record field matches the {claim} claim.\n\n"
-        "Send this to your ServiceNow administrator. Bring back confirmation "
-        f"that the saved configuration supports this {audience} setup, plus "
-        "the exact **User Claim** and **User Field**.\n\n"
+        "Send this to your ServiceNow administrator. When they reply, "
+        "answer the questions below: the saved configuration must support "
+        f"this {audience} setup, and they confirm the exact **User Field**.\n\n"
         "They choose the matching ServiceNow field; you don't need to work "
         "it out. Don't send anyone's payroll ID."
     )
@@ -17643,8 +17783,8 @@ def _custom_identifier_connection_guidance(
         "   - **Authentication type:** Microsoft Entra ID User Login\n"
         f"   - **Resource URI:** `{client_id or 'not yet confirmed'}`\n"
         f"   - **Instance name:** `{instance_name}`\n\n"
-        "Return here and tell us which connection you used. You don't need "
-        "to resend the administrator replies."
+        "When you're done, answer the question below. You don't need to "
+        "resend the administrator replies."
     )
 
 
@@ -17712,7 +17852,7 @@ def existing_identity_handoff(
             "Ask your ServiceNow administrator to review that URL against "
             "the instructions in their handoff, coordinating compatibility "
             "with the Entra administrator.\n\n"
-            "Bring back their non-sensitive confirmation that the "
+            "Get their non-sensitive confirmation that the "
             "supported configuration is saved and any changed values. "
             "We'll recheck the affected setup before you repeat the request "
             "in this agent's Test pane."
@@ -17734,6 +17874,9 @@ def existing_identity_handoff(
         "changesSharedConfiguration": False,
         "renderBlock": {"kind": render_kind, "text": text},
     }
+    card, after_reply = _notice_card_and_after_reply(after_reply)
+    if card is not None:
+        result["question"] = card
     if after_reply:
         result["afterReply"] = after_reply
     return result
@@ -17892,7 +18035,7 @@ def _test_failure_texts(
                 "doesn't match the confirmed ServiceNow user field.",
                 "Ask your ServiceNow administrator to review the matching "
                 "field with your Entra administrator, who owns the emitted "
-                "identifier. Bring back confirmation of the corrected saved "
+                "identifier. Get confirmation of the corrected saved "
                 "mapping or completed claim setup, depending on what they "
                 "changed.",
                 "Include the exact saved User Claim and User Field, any "
@@ -17916,10 +18059,10 @@ def _test_failure_texts(
                 "Ask your ServiceNow administrator to review the mismatch "
                 "with the Entra administrator and confirm a supported "
                 "mapping that accounts for the existing integration.",
-                "Bring back their non-sensitive confirmation that the "
+                "Get their non-sensitive confirmation that the "
                 "configuration is saved and supports ESS, its exact **User "
                 "Claim** and **User Field**, and any changed registration or "
-                "claim values. If a custom claim changed, also bring back "
+                "claim values. If a custom claim changed, also get "
                 "its completed-setup confirmation for the intended "
                 "employees.",
                 repeat,
@@ -17942,10 +18085,10 @@ def _test_failure_texts(
                 "mapping that accounts for the shared setup's existing "
                 "uses. Don't change an existing OIDC configuration serving "
                 "SSO or the Microsoft Graph connector.",
-                "Bring back their non-sensitive confirmation that the "
+                "Get their non-sensitive confirmation that the "
                 f"configuration is saved and supports {audience}, the exact "
                 "User Claim and User Field, and any changed registration or "
-                "claim values. If a custom claim changed, also bring back "
+                "claim values. If a custom claim changed, also get "
                 "its completed-setup confirmation for the intended "
                 "employees.",
                 repeat,
@@ -17966,10 +18109,10 @@ def _test_failure_texts(
             "your Entra administrator and confirm a supported mapping that "
             "accounts for any existing uses. Don't change an existing OIDC "
             "configuration serving SSO or the Microsoft Graph connector.",
-            "Bring back their non-sensitive confirmation that the supported "
+            "Get their non-sensitive confirmation that the supported "
             "configuration is saved, its exact User Claim and User Field, "
             "and any changed registration or claim values. If the custom "
-            "claim changed, bring back confirmation that its setup is "
+            "claim changed, get confirmation that its setup is "
             "complete for the intended employees.",
             "We'll recheck the affected setup before you repeat the request "
             "in this agent's Test pane.",
@@ -18073,7 +18216,7 @@ def metadata_url_handoff(metadata_url: str) -> dict[str, Any]:
                 "Don't change an existing configuration serving SSO or the "
                 "Microsoft Graph connector. If compatibility is unresolved, "
                 "the administrators need to resolve it manually.\n\n"
-                "Bring back their non-sensitive confirmation that the "
+                "Get their non-sensitive confirmation that the "
                 "supported configuration is saved and any changed setup "
                 "values. We'll recheck the affected setup before you repeat "
                 "the request in this agent's Test pane."
@@ -18102,7 +18245,7 @@ def claim_setup_confirmation_required(claim_name: str) -> dict[str, Any]:
                 "including the appropriate format and populated source "
                 "attribute for every intended employee, as requested in "
                 "their message.\n\n"
-                "Bring back their non-sensitive confirmation; you don't "
+                "Get their non-sensitive confirmation; you don't "
                 "need to resend the name or the Client ID. Don't include "
                 "employee identifiers or secrets."
             ),
@@ -18139,29 +18282,28 @@ _VALIDATION_CONTEXT_FREE = frozenset(
 _VALIDATION_WAITING_FOR = ("servicenow", "entra-claim")
 
 _VALIDATION_AFTER_PLAIN_QUESTION = (
-    "End your turn after sending the message; this is a plain chat "
-    "question, not a card."
+    "Ask the card after sending the message; the card carries the "
+    "question."
 )
 _VALIDATION_AFTER_CHOOSER = (
     f"{_VALIDATION_AFTER_PLAIN_QUESTION} Match the maker's reply to exactly "
     "one prepared agent and run agent-chooser --selection-key "
     '"prepared:{AGENT_ID}" (or --selection-key "another-agent" --agent-link '
-    '"{LINK}" when they paste a Copilot Studio link). When the reply names '
-    "no agent or several, ask this question again. Do not show the Choose "
+    '"{LINK}" when they enter a Copilot Studio link). When the reply names '
+    "no agent or several, ask this card again. Do not show the Choose "
     "agent card."
 )
 _VALIDATION_AFTER_MULTI_AGENT = (
-    "End your turn after sending the message. This is a plain chat "
-    "question with no preselected choice; start no run, run no other "
+    "Ask the selection card after sending the message. It has no "
+    "preselected choice; start no run, run no other "
     "ServiceNow Connect command, record nothing, and add no checklist, "
-    "preamble, or trailer. When the maker names one agent, run "
+    "preamble, or trailer. When the maker picks one agent, run "
     '`agent-chooser --agent-name "{NAME_AS_TYPED}"` and continue that '
     "agent's run for the destination they originally named (the other "
-    "agent is a separate run later). When the reply names both again or "
-    "neither, ask this question again."
+    "agent is a separate run later)."
 )
 _VALIDATION_AFTER_INSTANCE = (
-    f"{_VALIDATION_AFTER_PLAIN_QUESTION} When the maker replies with the "
+    f"{_VALIDATION_AFTER_PLAIN_QUESTION} When the maker enters the "
     "public HTTPS URL, continue the lifecycle's instance confirmation with "
     "resume-handoff. Never ask for or accept credentials; if the reply "
     "contains any, do not repeat or record them and ask for the URL only."
@@ -18203,8 +18345,7 @@ _VALIDATION_AFTER_LINK = (
     "instead of running nextCommand."
 )
 _VALIDATION_AFTER_RETRY = (
-    f"{_VALIDATION_AFTER_PLAIN_QUESTION} When the maker reports the "
-    "result, record it with record-test."
+    "When the maker reports the result, record it with record-test."
 )
 _VALIDATION_AFTER_CONSENT = (
     "Use this message only when a supported check identified the missing "
@@ -18276,6 +18417,7 @@ def validation_notice(
     waiting, info = "waiting", "info"
     kind = waiting
     after_reply = _VALIDATION_AFTER_ADMINS
+    card: dict[str, Any] | None = None
 
     def unsupported() -> ServiceNowConnectError:
         return ServiceNowConnectError(
@@ -18294,6 +18436,13 @@ def validation_notice(
             "to ServiceNow?",
         )
         text, after_reply = question, _VALIDATION_AFTER_CHOOSER
+        card = _native_question(
+            topic="Agent",
+            header=question,
+            question=question,
+            allow_freeform_input=True,
+            as_card=True,
+        )
     elif situation == "multi-agent":
         text = (
             "This skill validates one ESS agent per run. Which should we "
@@ -18301,14 +18450,30 @@ def validation_notice(
             "Self-Service IT**?"
         )
         after_reply = _VALIDATION_AFTER_MULTI_AGENT
+        card = _native_question(
+            topic="Agent",
+            header="Which agent should we check first?",
+            question="Which agent should we check first?",
+            option_labels=[
+                "Employee Self-Service HR",
+                "Employee Self-Service IT",
+            ],
+        )
     elif situation == "instance-question":
         if scenario != "first-agent":
             raise unsupported()
         text = (
-            f"Which ServiceNow instance should {agent} use? Send its public "
-            "HTTPS URL, not credentials."
+            f"Which ServiceNow instance should {agent} use? Enter its "
+            "public HTTPS URL, not credentials."
         )
         after_reply = _VALIDATION_AFTER_INSTANCE
+        card = _native_question(
+            topic="ServiceNow instance",
+            header=f"Which ServiceNow instance should {agent} use?",
+            question="Enter its public HTTPS URL, not credentials.",
+            allow_freeform_input=True,
+            as_card=True,
+        )
     elif situation == "knowledge-only-exit":
         text = (
             "We can connect Employee Self-Service HR or IT to ServiceNow, "
@@ -18326,7 +18491,7 @@ def validation_notice(
                     "manually using the coexistence guidance in their "
                     "messages.",
                     "We won't change the existing configuration or "
-                    "diagnose that conflict. Bring back their "
+                    "diagnose that conflict. Get their "
                     "non-sensitive confirmation of a supported setup, "
                     "completed claim setup, exact saved User Claim and "
                     "User Field, and any changed registration or claim "
@@ -18348,7 +18513,7 @@ def validation_notice(
                     "supported setup using the compatibility guidance in "
                     "their messages.",
                     "We won't change that configuration or troubleshoot "
-                    "the conflict. Bring back their non-sensitive "
+                    "the conflict. Get their non-sensitive "
                     f"compatibility confirmation, {saved}, User Claim, "
                     "User Field, and any changed registration or claim "
                     "values.",
@@ -18370,7 +18535,7 @@ def validation_notice(
                 f"`{servicenow}`.",
                 "Send both replies to the administrators and ask them to "
                 "agree on a supported claim and matching ServiceNow field "
-                "that accounts for any existing uses. Bring back their "
+                "that accounts for any existing uses. Get their "
                 "non-sensitive confirmation of the completed claim setup, "
                 "saved mapping, and any changed registration or claim "
                 "values.",
@@ -18393,7 +18558,7 @@ def validation_notice(
                 "integration remains untested; setup isn't complete."
             )
             bring_back = (
-                "Bring back their non-sensitive confirmation when it's "
+                "Get their non-sensitive confirmation when it's "
                 "ready, including the appropriate format and populated "
                 "source attribute for every intended employee."
             )
@@ -18405,7 +18570,7 @@ def validation_notice(
                 " The integration remains untested; setup isn't complete."
             )
             bring_back = (
-                "Bring back their non-sensitive reply when it's ready."
+                "Get their non-sensitive reply when it's ready."
             )
         elif stage == "servicenow" and scenario == "second-agent":
             headline = (
@@ -18415,7 +18580,7 @@ def validation_notice(
                 f" {audience} remains untested; setup isn't complete."
             )
             bring_back = (
-                "Bring back their non-sensitive reply when it's ready."
+                "Get their non-sensitive reply when it's ready."
             )
         else:
             raise unsupported()
@@ -18447,7 +18612,7 @@ def validation_notice(
                     "connection, including any shared uses. Otherwise, "
                     "select another supported ESS connection or create a "
                     "separate one using step 7's connection instructions.",
-                    "Return here and tell us which connection you used. "
+                    "When you're done, answer the question below. "
                     "We'll check this agent's connection and link before "
                     "you repeat the request. The administrator information "
                     "and portal URL will stay in place.",
@@ -18464,8 +18629,7 @@ def validation_notice(
                     "shared connection, or create a separate supported "
                     f"connection for {audience} if you don't want to "
                     "change the shared connection.",
-                    "Return here and tell us which connection you "
-                    "selected.",
+                    "When you're done, answer the question below.",
                 ]
             )
         else:
@@ -18491,7 +18655,7 @@ def validation_notice(
             "- **Authentication type:** Microsoft Entra ID User Login\n"
             f"- **Resource URI:** `{client_id}`\n"
             f"- **Instance name:** `{instance}`\n"
-            "3. Return here and tell us which connection you created.\n\n"
+            "3. When you're done, answer the question below.\n\n"
             "You don't need to repeat the administrator setup solely to "
             "create this connection."
         )
@@ -18516,7 +18680,7 @@ def validation_notice(
                 "it is shared, select or create a separate supported ESS "
                 "connection for HR rather than changing the shared "
                 "connection.",
-                "Return here and tell us which connection you used. We'll "
+                "When you're done, answer the question below. We'll "
                 "check this agent's connection and link before continuing. "
                 "The administrator-confirmed payroll mapping stays in place.",
             ]
@@ -18554,8 +18718,8 @@ def validation_notice(
         kind, after_reply = info, _VALIDATION_AFTER_LINK
     elif situation == "retry-request":
         text = (
-            f"Try the {audience} request again in the Test pane and tell us "
-            "whether it returns the expected data."
+            f"Try the {audience} request again in the Test pane, then "
+            "answer the question below."
         )
         after_reply = _VALIDATION_AFTER_RETRY
     else:
@@ -18569,21 +18733,26 @@ def validation_notice(
                 "consent requirements in their instructions with your "
                 "ServiceNow administrator, accounting for any shared setup "
                 "before a repair.",
-                "Bring back their non-sensitive confirmation of the "
+                "Get their non-sensitive confirmation of the "
                 "completed supported setup and any changed values. We'll "
                 "recheck the affected setup before continuing; if a test is "
                 "needed, repeat the request in this agent's Test pane.",
             ]
         )
         after_reply = _VALIDATION_AFTER_CONSENT
-    return {
+    result: dict[str, Any] = {
         "status": "validation-notice",
         "decision": f"validation-{situation}",
         "scenario": scenario,
         "recordsNothing": True,
         "renderBlock": {"kind": kind, "text": text},
-        "afterReply": after_reply,
     }
+    notice_card, after_reply = _notice_card_and_after_reply(after_reply)
+    card = card or notice_card
+    if card is not None:
+        result["question"] = card
+    result["afterReply"] = after_reply
+    return result
 
 
 def _chat_message(result: dict[str, Any]) -> str:
@@ -18770,6 +18939,7 @@ def _with_agent_rules(
     """Prepend rules to every command output; `adapt-question` output stays unchanged."""
     if not isinstance(result, dict) or command == "adapt-question":
         return result
+    result = _attach_notice_card(result)
     ordered: dict[str, Any] = {}
     chat_message = _chat_message(result)
     cards = _pending_cards(

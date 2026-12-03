@@ -217,7 +217,7 @@ def test_lifecycle_ordinary_plan_renders_complete_contract_in_order(
                 "`com.sn_hr_core`",
                 "listed as Installed",
                 "installed and ready for you to use",
-                "Has your ServiceNow administrator confirmed",
+                "Has your ServiceNow Administrator confirmed",
             ),
         ),
         (
@@ -372,11 +372,12 @@ def test_hr_plugin_completion_header_and_question_are_distinct() -> None:
         _payloads(_ACTIONS / "verify-plugin-prerequisites.md")[0],
         required_phrases=(
             "Human Resources Scoped App: Core",
-            "Has your ServiceNow administrator confirmed",
+            "Has your ServiceNow Administrator confirmed",
         ),
     )
     assert payload["header"] == (
-        "Has your ServiceNow administrator confirmed all of this is present?"
+        "Has your ServiceNow Administrator confirmed that the instance supports "
+        "the HR scenarios?"
     )
     assert payload["header"] != payload["question"]
     assert [option["label"] for option in payload["options"]] == [
@@ -414,7 +415,7 @@ def test_identity_admin_guides_use_only_required_value_questions(
     assert "collect only the actual\ninternal User Field" in oidc
     assert "record-identity-direct --stage servicenow" in oidc
     assert "atomically persists the mapping receipt and owning Manual" in oidc
-    assert "do not\nask a saved/configured" in oidc
+    assert "do not\nask a claim-mapped" in oidc
     assert (
         "does not prove that the OIDC provider is saved or configured"
         in " ".join(oidc.split())

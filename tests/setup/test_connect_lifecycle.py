@@ -250,9 +250,7 @@ def test_lifecycle_runner_requires_reverification_and_rollback() -> None:
     entry_normalized = " ".join(
         (_CONNECT / "servicenow" / "entry.md").read_text(encoding="utf-8").split()
     )
-    assert "plain chat question with a typed answer, never a card" in (
-        entry_normalized
-    )
+    assert "routing-only question as an input card" in entry_normalized
     assert "never render Email/UPN/Pay ID options" in entry_normalized
     assert "`identityRequirementChoices`" in runner
     assert "never add `value`" in runner_normalized

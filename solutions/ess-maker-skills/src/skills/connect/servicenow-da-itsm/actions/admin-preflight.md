@@ -89,11 +89,11 @@ runner's `adapt-question` shape):
   `followUpQuestions` entry the same way (pass its `question` through
   `adapt-question`; its `choiceValues` hold the **Yes** URL and the **No**
   target). **No** on the last candidate, or the only candidate, opens the exact
-  returned `manualInstanceQuestion`, which is typed in plain chat.
+  returned `manualInstanceQuestion`, an input card (`allowFreeformInput`, no
+  options).
 - With no candidates, the returned question is already the free-form URL
-  question. The controller puts it in `chatMessage` with `endTurn: true`, so
-  the Maker types the URL in the normal chat box; there is no card and no
-  body, example, or note to add.
+  question. The controller returns it as an input card in `pendingCard`, so the
+  Maker types the URL in the card; add no body, example, or note to it.
 - Discovery errors stay visible in `chatMessage`. Manual target confirmation
   does not prove connection health, select/reuse a credential, create an
   instance, or bind the agent.
@@ -108,7 +108,7 @@ explanation in `question` is sent as the chat message; the card shows only
   {
     "topic": "ServiceNow instance",
     "header": "Which ServiceNow instance should {AGENT_DISPLAY_NAME} use?",
-    "question": "Send its public HTTPS URL, not credentials.\n\nExample: `https://<your-instance>.service-now.com`\n\nUse only the instance address, without a portal path such as `/sp` or `/esc`. If you don't know it, ask your ServiceNow administrator.\n\n{DISCOVERY_ERROR_IF_ANY}",
+    "question": "Enter its public HTTPS URL, not credentials.\n\nExample: `https://<your-instance>.service-now.com`\n\nUse only the instance address, without a portal path such as `/sp` or `/esc`. If you don't know it, ask your ServiceNow administrator.\n\n{DISCOVERY_ERROR_IF_ANY}",
     "allowFreeformInput": true
   }
 ]
