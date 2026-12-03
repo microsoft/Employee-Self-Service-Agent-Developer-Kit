@@ -11,7 +11,7 @@ When an employee triggers this topic, the agent:
 1. Fetches current leave balances from Workday
 2. Shows an Adaptive Card form with leave type, dates, hours, and reason
 3. Submits the request to the Workday `Enter_Time_Off` API
-4. Displays a confirmation card or a friendly error with retry options
+4. Displays a confirmation card or a clear error, then ends without restarting the form
 
 **Example trigger phrases:** "Request time off" · "Request vacation from January 5th to January 10th" · "Submit sick leave for next week"
 
@@ -135,10 +135,13 @@ Find the `set_workday_icon_url` node and replace the 1×1 pixel placeholder with
 |-------------|---------------|
 | Say "I want to request time off" | Balance header appears, then the Adaptive Card form |
 | Say "Request vacation from September 15 to September 19" and submit | Success card with date range, type, hours, and reason |
-| Submit with end date before start date | Error: "The end date can't be earlier than the start date" with retry |
+| Submit with invalid or reversed dates | Clear date error; nothing submitted and the topic ends |
 | Select "I don't see my leave type listed" and submit | Redirect message with a link to Workday |
 | Click **Cancel** | "Leave request was cancelled - nothing was submitted" |
-| Submit dates that overlap an existing request | Friendly AI-rewritten error with retry |
+| Submit dates that overlap an existing request | Clear overlap message; the topic ends without retrying |
+| Exceed a leave limit or available balance | Clear limit or balance message; ask again after correcting the request |
+| A later date fails after earlier dates succeed | The error lists previously submitted dates so you don't resubmit them |
+| Connector timeout or unknown failure | Check Workday before retrying; the topic does not claim that nothing was submitted |
 
 If balances show as empty but the form appears, your `PlanConfig` Plan IDs likely don't match your Workday tenant.
 

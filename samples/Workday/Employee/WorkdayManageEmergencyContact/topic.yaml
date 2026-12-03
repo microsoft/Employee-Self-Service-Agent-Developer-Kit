@@ -65,135 +65,6 @@ beginDialog:
 
               dialog: gptagent_copilotforemployeeselfservicehr.topic.GetReferenceData
 
-    - kind: ConditionGroup
-      id: check_state_province_choices
-      conditions:
-        - id: state_choices_uninitialized
-          condition: =IsBlank(Global.StateProvinceChoices) || IsEmpty(Global.StateProvinceChoices) || Global.StateProvinceChoicesCacheVersion <> "workday-country-region-v1"
-          displayName: If state/province choices are uninitialized
-          actions:
-            - kind: BeginDialog
-              id: fetch_state_province_choices
-              displayName: Read Workday country-region reference data through the SOAP adapter
-              input:
-                binding:
-                  scenarioName: msdyn_WorkdayHCMEmployeeGetReferenceData
-                  requestParametersJson: |-
-                    =JSON({
-                      Reference_ID_Type: "Country_Region_ID",
-                      As_Of_Effective_Date: Text(Now(), "yyyy-MM-dd"),
-                      As_Of_Entry_DateTime: Text(Now(), "yyyy-MM-ddTHH:mm:ss")
-                    }, JSONFormat.Compact)
-
-              dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemReadSOAPExecution
-              output:
-                binding:
-                  connectorStatus: Topic.stateProvinceConnectorStatus
-                  errorMessage: Topic.stateProvinceErrorResponse
-                  failureReason: Topic.stateProvinceFailureReason
-                  isSuccess: Topic.stateProvinceIsSuccess
-                  responseJson: Topic.stateProvinceResponse
-
-            - kind: ConditionGroup
-              id: check_state_province_fetch_success
-              conditions:
-                - id: state_province_fetch_failed
-                  condition: =Topic.stateProvinceIsSuccess = false
-                  actions:
-                    - kind: EndDialog
-                      id: end_on_state_province_fetch_failure
-
-            - kind: ParseValue
-              id: parse_state_province_reference_data
-              displayName: Parse Workday country-region reference data
-              variable: Topic.parsedStateProvinceReferenceData
-              valueType:
-                kind: Record
-                properties:
-                  ReferenceData:
-                    type:
-                      kind: Table
-                      properties:
-                        Value: String
-
-                  ReferenceType:
-                    type:
-                      kind: Table
-                      properties:
-                        Value: String
-
-                  ReferenceDescriptor:
-                    type:
-                      kind: Table
-                      properties:
-                        Value: String
-
-              value: =Topic.stateProvinceResponse
-              errorPolicy: DefaultBlank
-
-            - kind: SetVariable
-              id: build_state_province_choices
-              displayName: Build state/province choices from Workday reference data
-              variable: Global.StateProvinceChoices
-              value: |-
-                =With(
-                  {
-                    referenceIds: Topic.parsedStateProvinceReferenceData.ReferenceData,
-                    referenceTypes: Topic.parsedStateProvinceReferenceData.ReferenceType,
-                    referenceDescriptors: Topic.parsedStateProvinceReferenceData.ReferenceDescriptor
-                  },
-                  SortByColumns(
-                    Filter(
-                      ForAll(
-                        Sequence(CountRows(referenceIds)) As ReferenceIndex,
-                        With(
-                          {
-                            referenceId: IfError(Index(referenceIds, ReferenceIndex.Value).Value, ""),
-                            referenceType: IfError(Index(referenceTypes, ReferenceIndex.Value).Value, ""),
-                            referenceDescriptor: IfError(
-                              Index(
-                                referenceDescriptors,
-                                If(
-                                  CountRows(referenceIds) = CountRows(referenceDescriptors) * 2,
-                                  RoundUp(ReferenceIndex.Value / 2, 0),
-                                  ReferenceIndex.Value
-                                )
-                              ).Value,
-                              ""
-                            )
-                          },
-                          {
-                            title: If(IsBlank(referenceDescriptor), referenceId, referenceDescriptor),
-                            value: If(referenceType = "Country_Region_ID", referenceId, ""),
-                            country: If(referenceType = "Country_Region_ID", First(Split(referenceId, "-")).Value, "")
-                          }
-                        )
-                      ),
-                      !IsBlank(value) && !IsBlank(country)
-                    ),
-                    "title",
-                    SortOrder.Ascending
-                  )
-                )
-
-            - kind: ConditionGroup
-              id: validate_state_province_choices
-              conditions:
-                - id: state_province_choices_empty
-                  condition: =IsEmpty(Global.StateProvinceChoices)
-                  actions:
-                    - kind: SendActivity
-                      id: state_province_choices_empty_message
-                      activity: Workday did not return any state or province options. Please try again or contact support.
-
-                    - kind: EndDialog
-                      id: end_on_empty_state_province_choices
-
-            - kind: SetVariable
-              id: set_state_province_cache_version
-              variable: Global.StateProvinceChoicesCacheVersion
-              value: workday-country-region-v1
-
     # Detect if user wants to view contacts only (get/view/show/list)
     - kind: SetVariable
       id: set_is_view_only
@@ -692,6 +563,12 @@ beginDialog:
                       variable: Topic.selectedContactData
                       value: =LookUp(Topic.contactSelectionList, WID = Topic.selectedContactWID)
 
+              elseActions:
+                - kind: SetVariable
+                  id: set_add_mode
+                  variable: Topic.isUpdateMode
+                  value: =false
+
             - kind: ConditionGroup
               id: handle_selection_delete
               conditions:
@@ -707,12 +584,6 @@ beginDialog:
                     - kind: GotoAction
                       id: goto_delete_confirmation
                       actionId: handle_delete_action
-
-              elseActions:
-                - kind: SetVariable
-                  id: set_add_mode
-                  variable: Topic.isUpdateMode
-                  value: =false
 
       elseActions:
         - kind: SetVariable
@@ -810,12 +681,130 @@ beginDialog:
             - kind: CancelAllDialogs
               id: country_cancel_all
 
-    # Step 2: Build filtered state/province choices based on selected country
+    - kind: SetVariable
+      id: init_state_province_choices
+      variable: Topic.stateProvinceChoices
+      value: |
+        =[
+          { title: "Alabama", value: "USA-AL", country: "USA" },
+          { title: "Alaska", value: "USA-AK", country: "USA" },
+          { title: "Arizona", value: "USA-AZ", country: "USA" },
+          { title: "Arkansas", value: "USA-AR", country: "USA" },
+          { title: "California", value: "USA-CA", country: "USA" },
+          { title: "Colorado", value: "USA-CO", country: "USA" },
+          { title: "Connecticut", value: "USA-CT", country: "USA" },
+          { title: "Delaware", value: "USA-DE", country: "USA" },
+          { title: "Florida", value: "USA-FL", country: "USA" },
+          { title: "Georgia", value: "USA-GA", country: "USA" },
+          { title: "Hawaii", value: "USA-HI", country: "USA" },
+          { title: "Idaho", value: "USA-ID", country: "USA" },
+          { title: "Illinois", value: "USA-IL", country: "USA" },
+          { title: "Indiana", value: "USA-IN", country: "USA" },
+          { title: "Iowa", value: "USA-IA", country: "USA" },
+          { title: "Kansas", value: "USA-KS", country: "USA" },
+          { title: "Kentucky", value: "USA-KY", country: "USA" },
+          { title: "Louisiana", value: "USA-LA", country: "USA" },
+          { title: "Maine", value: "USA-ME", country: "USA" },
+          { title: "Maryland", value: "USA-MD", country: "USA" },
+          { title: "Massachusetts", value: "USA-MA", country: "USA" },
+          { title: "Michigan", value: "USA-MI", country: "USA" },
+          { title: "Minnesota", value: "USA-MN", country: "USA" },
+          { title: "Mississippi", value: "USA-MS", country: "USA" },
+          { title: "Missouri", value: "USA-MO", country: "USA" },
+          { title: "Montana", value: "USA-MT", country: "USA" },
+          { title: "Nebraska", value: "USA-NE", country: "USA" },
+          { title: "Nevada", value: "USA-NV", country: "USA" },
+          { title: "New Hampshire", value: "USA-NH", country: "USA" },
+          { title: "New Jersey", value: "USA-NJ", country: "USA" },
+          { title: "New Mexico", value: "USA-NM", country: "USA" },
+          { title: "New York", value: "USA-NY", country: "USA" },
+          { title: "North Carolina", value: "USA-NC", country: "USA" },
+          { title: "North Dakota", value: "USA-ND", country: "USA" },
+          { title: "Ohio", value: "USA-OH", country: "USA" },
+          { title: "Oklahoma", value: "USA-OK", country: "USA" },
+          { title: "Oregon", value: "USA-OR", country: "USA" },
+          { title: "Pennsylvania", value: "USA-PA", country: "USA" },
+          { title: "Rhode Island", value: "USA-RI", country: "USA" },
+          { title: "South Carolina", value: "USA-SC", country: "USA" },
+          { title: "South Dakota", value: "USA-SD", country: "USA" },
+          { title: "Tennessee", value: "USA-TN", country: "USA" },
+          { title: "Texas", value: "USA-TX", country: "USA" },
+          { title: "Utah", value: "USA-UT", country: "USA" },
+          { title: "Vermont", value: "USA-VT", country: "USA" },
+          { title: "Virginia", value: "USA-VA", country: "USA" },
+          { title: "Washington", value: "USA-WA", country: "USA" },
+          { title: "West Virginia", value: "USA-WV", country: "USA" },
+          { title: "Wisconsin", value: "USA-WI", country: "USA" },
+          { title: "Wyoming", value: "USA-WY", country: "USA" },
+          { title: "District of Columbia", value: "USA-DC", country: "USA" },
+          { title: "Alberta", value: "CAN-AB", country: "CAN" },
+          { title: "British Columbia", value: "CAN-BC", country: "CAN" },
+          { title: "Manitoba", value: "CAN-MB", country: "CAN" },
+          { title: "New Brunswick", value: "CAN-NB", country: "CAN" },
+          { title: "Newfoundland and Labrador", value: "CAN-NL", country: "CAN" },
+          { title: "Northwest Territories", value: "CAN-NT", country: "CAN" },
+          { title: "Nova Scotia", value: "CAN-NS", country: "CAN" },
+          { title: "Nunavut", value: "CAN-NU", country: "CAN" },
+          { title: "Ontario", value: "CAN-ON", country: "CAN" },
+          { title: "Prince Edward Island", value: "CAN-PE", country: "CAN" },
+          { title: "Quebec", value: "CAN-QC", country: "CAN" },
+          { title: "Saskatchewan", value: "CAN-SK", country: "CAN" },
+          { title: "Yukon", value: "CAN-YT", country: "CAN" },
+          { title: "England", value: "GBR-ENG", country: "GBR" },
+          { title: "Scotland", value: "GBR-SCT", country: "GBR" },
+          { title: "Wales", value: "GBR-WLS", country: "GBR" },
+          { title: "Northern Ireland", value: "GBR-NIR", country: "GBR" },
+          { title: "Andaman and Nicobar Islands", value: "IND-AN", country: "IND" },
+          { title: "Andhra Pradesh", value: "IND-AP", country: "IND" },
+          { title: "Arunachal Pradesh", value: "IND-AR", country: "IND" },
+          { title: "Assam", value: "IND-AS", country: "IND" },
+          { title: "Bihar", value: "IND-BR", country: "IND" },
+          { title: "Chandigarh", value: "IND-CH", country: "IND" },
+          { title: "Chhattisgarh", value: "IND-CT", country: "IND" },
+          { title: "Dadra and Nagar Haveli", value: "IND-DN", country: "IND" },
+          { title: "Daman and Diu", value: "IND-DD", country: "IND" },
+          { title: "Delhi", value: "IND-DL", country: "IND" },
+          { title: "Goa", value: "IND-GA", country: "IND" },
+          { title: "Gujarat", value: "IND-GJ", country: "IND" },
+          { title: "Haryana", value: "IND-HR", country: "IND" },
+          { title: "Himachal Pradesh", value: "IND-HP", country: "IND" },
+          { title: "Jammu and Kashmir", value: "IND-JK", country: "IND" },
+          { title: "Jharkhand", value: "IND-JH", country: "IND" },
+          { title: "Karnataka", value: "IND-KA", country: "IND" },
+          { title: "Kerala", value: "IND-KL", country: "IND" },
+          { title: "Ladakh", value: "IN-LA", country: "IND" },
+          { title: "Lakshadweep", value: "IND-LD", country: "IND" },
+          { title: "Madhya Pradesh", value: "IND-MP", country: "IND" },
+          { title: "Maharashtra", value: "IND-MH", country: "IND" },
+          { title: "Manipur", value: "IND-MN", country: "IND" },
+          { title: "Meghalaya", value: "IND-ML", country: "IND" },
+          { title: "Mizoram", value: "IND-MZ", country: "IND" },
+          { title: "Nagaland", value: "IND-NL", country: "IND" },
+          { title: "Odisha", value: "IND-OR", country: "IND" },
+          { title: "Puducherry", value: "IND-PY", country: "IND" },
+          { title: "Punjab", value: "IND-PB", country: "IND" },
+          { title: "Rajasthan", value: "IND-RJ", country: "IND" },
+          { title: "Sikkim", value: "IND-SK", country: "IND" },
+          { title: "Tamil Nadu", value: "IND-TN", country: "IND" },
+          { title: "Tripura", value: "IND-TR", country: "IND" },
+          { title: "Uttar Pradesh", value: "IND-UP", country: "IND" },
+          { title: "Uttarakhand", value: "IND-UT", country: "IND" },
+          { title: "West Bengal", value: "IND-WB", country: "IND" },
+          { title: "Australian Capital Territory", value: "AU-ACT", country: "AUS" },
+          { title: "New South Wales", value: "AU-NSW", country: "AUS" },
+          { title: "Northern Territory", value: "AU-NT", country: "AUS" },
+          { title: "Queensland", value: "AU-QLD", country: "AUS" },
+          { title: "South Australia", value: "AU-SA", country: "AUS" },
+          { title: "Tasmania", value: "AU-TAS", country: "AUS" },
+          { title: "Victoria", value: "AU-VIC", country: "AUS" },
+          { title: "Western Australia", value: "AU-WA", country: "AUS" }
+        ]
+
     - kind: SetVariable
       id: set_filtered_state_choices
       displayName: Filter states by selected country
       variable: Topic.filteredStateProvinceChoices
-      value: =Filter(Global.StateProvinceChoices, country = Topic.countryCode)
+      value: =Filter(Topic.stateProvinceChoices, country = Topic.countryCode)
 
     # Map address country to default phone dial code
     - kind: SetVariable
@@ -1046,7 +1035,7 @@ beginDialog:
                       isRequired: true,
                       errorMessage: "Please select a state/province.",
                       choices: If(CountRows(Topic.filteredStateProvinceChoices) > 0, ForAll(Topic.filteredStateProvinceChoices, { title: ThisRecord.title, value: ThisRecord.value }), [{ title: "N/A — enter details in Address field", value: "N_A" }]),
-                      value: If(Topic.isUpdateMode && !IsBlank(Topic.selectedContactData.StateProvince), Topic.selectedContactData.StateProvince, If(CountRows(Topic.filteredStateProvinceChoices) > 0, First(Topic.filteredStateProvinceChoices).value, "N_A"))
+                      value: If(Topic.isUpdateMode && !IsBlank(Topic.selectedContactData.StateProvince), If(!IsBlank(LookUp(Topic.filteredStateProvinceChoices, value = Topic.selectedContactData.StateProvince)), Topic.selectedContactData.StateProvince, ""), If(CountRows(Topic.filteredStateProvinceChoices) > 0, First(Topic.filteredStateProvinceChoices).value, "N_A"))
                     }
                   ]
                 }
@@ -1353,6 +1342,24 @@ beginDialog:
           condition: =Topic.formActionId = "Submit"
           displayName: User submitted the form
           actions:
+            - kind: SetVariable
+              id: set_state_province_validity
+              variable: Topic.isStateProvinceValid
+              value: =!IsBlank(Topic.stateProvince) && CountIf(Topic.filteredStateProvinceChoices As Region, Region.value = Topic.stateProvince) > 0
+
+            - kind: ConditionGroup
+              id: validate_submitted_state_province
+              conditions:
+                - id: invalid_submitted_state_province
+                  condition: =Topic.isStateProvinceValid = false
+                  actions:
+                    - kind: SendActivity
+                      id: invalid_submitted_state_province_message
+                      activity: The selected state/province is not available for this address country. No changes were made. Please start the request again and select a state/province from the available options.
+
+                    - kind: EndDialog
+                      id: end_on_invalid_submitted_state_province
+
             - kind: ConditionGroup
               id: submit_to_workday
               conditions:
