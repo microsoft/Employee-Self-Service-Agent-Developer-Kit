@@ -4007,6 +4007,7 @@ def _agent_candidate_result(
         "candidateCount": len(prepared_choices),
         "question": {
             "topic": "Agent choice",
+            "card": True,
             "header": f"Connect {labels[index]} to ServiceNow?",
             "question": (
                 "This agent is prepared in this workspace. This is not a "
