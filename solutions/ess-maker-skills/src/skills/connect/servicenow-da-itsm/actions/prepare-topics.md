@@ -35,8 +35,8 @@ Inactive {PRODUCT_NAME} topics:
 ```
 
 The command-generated question conforms to the same supported
-`visible-handoff-question:v1` shape: the card title is the question "Should we
-enable the inactive ServiceNow topics?" with exactly these short labels:
+`visible-handoff-question:v1` shape: the card question is "Should we
+enable the inactive ServiceNow topics?" under the topic title "Topic activation" with exactly these short labels:
 **Yes** and **No**. The explanation ("Only
 topics in the inventory listed above are in scope; unrelated topics remain
 unchanged.") is sent as chat text, not in the card.
