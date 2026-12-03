@@ -905,9 +905,10 @@ administrator's reply (including when another ESS agent or Knowledge still
 works), get the Message from the
 controller instead of writing it: run
 `python scripts/connect_servicenow_da.py --provider {PROVIDER} test-failure-handoff`,
-send `chatMessage` verbatim as the whole reply, and follow `endTurn` and
-`afterReply`. The command records nothing and its follow-up arrives as an input
-card (`pendingCard`, no Yes/No). Never assume a shared identity failure merely because this agent's
+send `chatMessage` verbatim as the whole reply, then ask its `pendingCard` and follow
+`afterReply`. The command records nothing; its follow-up arrives as a card:
+a free-text input card for the Test-pane question, or a Yes/No card when it
+asks whether the administrators confirmed a mapping review. Never assume a shared identity failure merely because this agent's
 request failed. Add `--reported-claim "<claim>" --reported-user-field "<field>"`
 only when the administrators' reply or the maker's evidence actually names the
 claim and User Field; the controller names the mismatch only when they differ
@@ -1034,9 +1035,10 @@ The administrator replies name different claims: Entra confirmed
 `{ENTRA_CLAIM}`, while ServiceNow reported `{SERVICENOW_CLAIM}`.
 
 Send both replies to the administrators and ask them to agree on a supported
-claim and matching ServiceNow field that accounts for any existing uses. Bring
-back their non-sensitive confirmation of the completed claim setup, saved
-mapping, and any changed registration or claim values.
+claim and matching ServiceNow field that accounts for any existing uses. When
+you have their non-sensitive confirmation of the completed claim setup, saved
+mapping, and any changed registration or claim values, answer the question
+below.
 
 We'll recheck the affected setup before continuing. Don't include employee
 identifiers or secrets.

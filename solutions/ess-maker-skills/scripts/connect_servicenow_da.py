@@ -1083,7 +1083,15 @@ def _identity_direct_questions(
                     "servicenow_user_field must be an explicit safe "
                     "ServiceNow internal field name."
                 )
-            canonical = []
+            canonical = [
+                _admin_confirmation_question(
+                    topic="Saved configuration",
+                    header=(
+                        "Has your ServiceNow Administrator confirmed that "
+                        "the configuration is saved?"
+                    ),
+                )
+            ]
     else:
         raise ServiceNowConnectError(
             "Identity direct handoff stage must be entra or servicenow."
@@ -6684,7 +6692,7 @@ def _credential_candidate_questions(
     """One Yes/No question per healthy connection, asked in order.
 
     **No** on a candidate moves to the next one; after the last **No** the
-    maker is asked in plain chat which connection to use.
+    maker is asked, in a free-text input card, which connection to use.
     """
     return [
         {
@@ -8162,8 +8170,9 @@ def resolve_credential_completion(
                 "Multiple exact healthy ServiceNow connections are available. "
                 "Ask the Yes/No question for the first connection. On Yes run "
                 "resolve-credential with its selection key; on No ask the "
-                "next follow-up question. After the last No, ask in chat "
-                "which connection to use or whether to create a new one."
+                "next follow-up question. After the last No, ask the input "
+                "card for which connection to use or whether to create a new "
+                "one."
             ),
         }
     unhealthy_exact = int(resolution.get("unhealthyExactCount") or 0)
@@ -11086,14 +11095,14 @@ def _availability_unavailable_reply(
         return (
             "We're waiting for your ServiceNow administrator to confirm "
             f"the HR prerequisites for **{agent}**. When they're ready, "
-            "come back and we'll continue from here. Don't include employee "
+            "answer the question below. Don't include employee "
             "identifiers or secrets."
         )
     if group_id == "entra-identity":
         return (
             "We're waiting for your Microsoft Entra administrator to "
             f"confirm the Client ID and User Claim for **{agent}**. When "
-            "they reply, come back and we'll ask for those items. Don't "
+            "they're ready, answer the questions below. Don't "
             "include employee identifiers or secrets."
         )
     if group_id == "servicenow-sso":
@@ -11101,15 +11110,15 @@ def _availability_unavailable_reply(
             f"The Entra values are confirmed for {audience}. Next, we're "
             "waiting for your ServiceNow administrator to confirm the "
             f"saved configuration, User Claim, and User Field for "
-            f"**{agent}**. When they reply, come back and we'll ask for "
-            "those items. Don't include employee identifiers or secrets. "
+            f"**{agent}**. When they're ready, answer the questions "
+            "below. Don't include employee identifiers or secrets. "
             "You won't need to repeat the Entra values."
         )
     return (
         "The administrator steps are confirmed. Next, we're waiting for "
         "you to continue in Copilot Studio with the ESS Maker or Agent "
-        f"Developer role for **{agent}**. When you're ready, come back and "
-        "we'll continue from here."
+        f"Developer role for **{agent}**. When you're ready, answer the "
+        "question below."
     )
 
 
@@ -15558,7 +15567,8 @@ def claim_confirmation_handoff(
                 "text": (
                     "We need your Entra administrator to confirm which claim "
                     "the app sends for ServiceNow before we continue.\n\n"
-                    "Ask them to reply with the exact claim name. Don't send "
+                    "Ask them for the exact claim name, then answer the "
+                    "question below. Don't send "
                     "employee identifiers or secrets.\n\n"
                     "We'll keep the Client ID already supplied."
                 ),
@@ -17235,9 +17245,9 @@ def _existing_identity_message(
             "**Setup is paused:** your administrators haven't yet "
             f"confirmed a compatible setup for {agent_in_env}. ESS remains "
             "untested; setup isn't complete.\n\n"
-            "Your progress is saved at their compatibility handoff. Bring "
-            f"back their {mapping_items}. Don't include employee "
-            "identifiers or secrets.",
+            "Your progress is saved at their compatibility handoff. When "
+            f"you have their {mapping_items}, answer the question below. "
+            "Don't include employee identifiers or secrets.",
             waiting,
             _EXISTING_AFTER_REPLY_CONTINUE,
         )
@@ -17282,11 +17292,11 @@ def _existing_waiting_text() -> str:
     return (
         "We're waiting for your administrators to confirm a compatible "
         f"setup for **{_spec_agent_name()}**.\n\n"
-        "When they reply, come back and we'll ask for their non-sensitive "
-        "compatibility and saved-configuration confirmation, including User "
-        "Claim, User Field, and any changed registration or claim values. "
-        "Don't include employee identifiers or secrets. You don't need to "
-        "repeat unchanged confirmed information."
+        "When they're ready, answer the questions below with their "
+        "non-sensitive compatibility and saved-configuration confirmation, "
+        "including User Claim, User Field, and any changed registration or "
+        "claim values. Don't include employee identifiers or secrets. You "
+        "don't need to repeat unchanged confirmed information."
     )
 
 
@@ -17937,8 +17947,9 @@ def _prepend_existing_disclosure(
 
 
 _TEST_FAILURE_AFTER_REPLY_UNKNOWN = (
-    "End your turn after sending the message; this is a plain chat "
-    "question, not a card. Map the maker's typed reply: an error, record "
+    "Send the message, then ask pendingCard next; it is a free-text input "
+    "card whose title is the question. Map the maker's typed answer: an "
+    "error, record "
     "record-test --result fail without a failure category; an empty result, "
     "record-test --result empty (for an empty HR service-area list, run "
     "empty-service-areas-handoff instead); a reported saved metadata URL "
@@ -17949,10 +17960,12 @@ _TEST_FAILURE_AFTER_REPLY_UNKNOWN = (
     "failure, and never ask for more than what is still missing."
 )
 _TEST_FAILURE_AFTER_REPLY_MISMATCH = (
-    "When the maker returns, any message means they want to continue. Do "
-    "not ask a Yes/No question. Record only the administrators' "
+    "Send the message, then ask pendingCard next; it is a Yes/No card. On "
+    "Yes, the administrators confirmed: ask for the missing values with the "
+    "existing input cards and record only the administrators' "
     "non-sensitive reply with the existing record-identity-direct "
-    "commands. If a custom claim changed, run claim-confirmation-handoff "
+    "commands. On No, they haven't yet; end the turn without recording. "
+    "If a custom claim changed, run claim-confirmation-handoff "
     "--custom-claim (add --claim-name-given when the name was supplied) and "
     "ask only for the missing confirmations. Do not change an existing "
     "OIDC configuration serving SSO or the Microsoft Graph connector. Then "
@@ -18168,13 +18181,36 @@ def test_failure_handoff(
         )
         decision = "test-failure-information-required"
         after_reply = _TEST_FAILURE_AFTER_REPLY_UNKNOWN
-    return {
+    result: dict[str, Any] = {
         "status": "test-failure-reply",
         "decision": decision,
         "recordsNothing": True,
         "renderBlock": {"kind": "waiting", "text": text},
         "afterReply": after_reply,
     }
+    if not mismatch:
+        question_match = re.match(r"[^?]*\?", unknown_paragraphs[-1])
+        header = (
+            question_match.group(0)
+            if question_match
+            else "What did the Test pane show?"
+        )
+        result["question"] = _native_question(
+            topic="Test result",
+            header=header,
+            question=header,
+            allow_freeform_input=True,
+            as_card=True,
+        )
+    else:
+        result["question"] = _admin_confirmation_question(
+            topic="Saved configuration",
+            header=(
+                "Have your administrators confirmed a supported mapping and "
+                "that the configuration is saved?"
+            ),
+        )
+    return result
 
 
 def metadata_url_handoff(metadata_url: str) -> dict[str, Any]:

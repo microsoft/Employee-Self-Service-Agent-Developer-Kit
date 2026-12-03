@@ -7885,7 +7885,17 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         ),
     }
     assert "```" not in service_now_completion["ordinaryReply"]["text"]
-    assert service_now_completion["questions"] == []
+    completion_cards = service_now_completion["questions"]
+    assert len(completion_cards) == 1
+    completion_card = completion_cards[0]["canonicalQuestion"]
+    assert completion_card["header"] == (
+        "Has your ServiceNow Administrator confirmed that the "
+        "configuration is saved?"
+    )
+    assert [option["label"] for option in completion_card["options"]] == [
+        "Yes",
+        "No",
+    ]
     assert recorded_mapping["tokenClaimName"] == "employee_id"
     assert recorded_mapping["serviceNowUserField"] == "u_employee_id"
     assert "savedMappingConfirmed" not in recorded_mapping
@@ -14851,7 +14861,7 @@ def test_unavailable_reply_is_plain_waiting_text_for_every_group(
         f"The Entra values are confirmed for {audience}. Next, we're "
         "waiting for your ServiceNow administrator to confirm the saved "
         f"configuration, User Claim, and User Field for **{agent}**. When "
-        "they reply, come back and we'll ask for those items. Don't "
+        "they're ready, answer the questions below. Don't "
         "include employee identifiers or secrets. You won't need to repeat "
         "the Entra values."
     )
@@ -19610,8 +19620,13 @@ def test_test_failure_without_evidence_asks_for_the_specific_error(
         wrapped = snow._with_agent_rules(result, "test-failure-handoff")
     assert result["recordsNothing"] is True
     assert result["decision"] == "test-failure-information-required"
-    assert wrapped["endTurn"] is True
-    assert "pendingCard" not in wrapped and "nextCommand" not in wrapped
+    assert wrapped["endTurn"] is False
+    assert wrapped["nextCommand"]
+    card = wrapped["pendingCard"]["canonicalQuestion"]
+    assert card["header"] == (
+        "Did the Test pane show an error, an empty result, or something else?"
+    )
+    assert card["allowFreeformInput"] is True and not card.get("options")
     assert wrapped["chatMessage"] == (
         f"The request didn't return the expected {records}. We'll check the "
         "setup information already supplied to narrow down the problem.\n\n"
@@ -19748,7 +19763,15 @@ def test_test_failure_mismatch_text_for_the_first_agent() -> None:
         "We'll recheck the affected setup before you repeat the request in "
         "this agent's Test pane."
     )
-    assert "any message means they want to continue" in mismatch["afterReply"]
+    assert "ask pendingCard next" in mismatch["afterReply"]
+    assert mismatch["question"]["header"] == (
+        "Have your administrators confirmed a supported mapping and that "
+        "the configuration is saved?"
+    )
+    assert [o["label"] for o in mismatch["question"]["options"]] == [
+        "Yes",
+        "No",
+    ]
     assert mismatch["recordsNothing"] is True
     for fallback in (same, no_mapping):
         assert fallback["decision"] == "test-failure-information-required"
@@ -20943,3 +20966,99 @@ def test_maker_waiting_handoffs_carry_cards_and_no_paste_here_wording(
         assert [item["label"] for item in card["options"]] == ["Yes", "No"]
         assert "Ready-to-send message" in final["chatMessage"]
         assert final["endTurn"] is False
+
+_NO_CARD_EXISTING_SITUATIONS = frozenset(
+    {"setup-incomplete", "setup-complete", "disclosure"}
+)
+
+
+def _maker_chat(out: dict[str, Any]) -> str:
+    return re.sub(
+        r"\*\*Ready-to-send message\*\*\n(`{3,})text\n.*?\n\1",
+        "",
+        out["chatMessage"],
+        flags=re.DOTALL,
+    )
+
+
+def _assert_maker_waiting_card(out: dict[str, Any]) -> None:
+    chat = _maker_chat(out)
+    assert not _BANNED_PLAIN_CHAT_WAIT.search(chat), chat
+    assert not re.search(r"come back|reply with", chat, re.I), chat
+    assert out["endTurn"] is False, chat
+    assert "pendingCard" in out and out["nextCommand"], chat
+
+
+@pytest.mark.parametrize("profile_key", ("hrsd", "itsm"))
+def test_other_maker_waiting_handoffs_carry_cards_and_no_plain_chat_wording(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile_key: str
+) -> None:
+    context, selected = _existing_identity_context(
+        monkeypatch, tmp_path, profile_key
+    )
+    with snow.product_profile_context(selected):
+        outputs = [
+            snow._with_agent_rules(
+                snow.test_failure_handoff(_SAVED_MAPPING_STATE),
+                "test-failure-handoff",
+            ),
+            snow._with_agent_rules(
+                snow.test_failure_handoff(
+                    _SAVED_MAPPING_STATE,
+                    reported_claim="upn",
+                    reported_user_field="user_name",
+                ),
+                "test-failure-handoff",
+            ),
+            snow._with_agent_rules(
+                snow.identity_direct_handoff(
+                    context,
+                    stage="servicenow",
+                    captured_user_field="email",
+                ),
+                "identity-direct-handoff",
+            ),
+            snow._with_agent_rules(
+                snow.claim_confirmation_handoff(custom_claim=True),
+                "claim-confirmation-handoff",
+            ),
+            snow._with_agent_rules(
+                snow.claim_confirmation_handoff(
+                    custom_claim=True, claim_name_given=True
+                ),
+                "claim-confirmation-handoff",
+            ),
+        ]
+        for situation in snow._EXISTING_IDENTITY_SITUATIONS:
+            if situation in _NO_CARD_EXISTING_SITUATIONS or (
+                situation == "hr-prerequisite-self-confirmed"
+                and profile_key != "hrsd"
+            ):
+                continue
+            outputs.append(
+                snow._with_agent_rules(
+                    snow.existing_identity_handoff(
+                        context,
+                        "knowledge",
+                        situation,
+                        connection_name="Example connection",
+                        metadata_url=(
+                            "https://login.microsoftonline.com/"
+                            "00000000-0000-4000-8000-000000000000/v2.0/"
+                            ".well-known/openid-configuration"
+                        ),
+                    ),
+                    "existing-identity-handoff",
+                )
+            )
+    for out in outputs:
+        if "chatMessage" not in out:
+            continue
+        if out.get("status") == "existing-identity-notice" and (
+            "pendingCard" not in out
+        ):
+            # Notices that auto-continue never wait on the maker.
+            chat = _maker_chat(out)
+            assert not _BANNED_PLAIN_CHAT_WAIT.search(chat), chat
+            continue
+        _assert_maker_waiting_card(out)
