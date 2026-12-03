@@ -858,6 +858,7 @@ def _native_question(
     question: str,
     option_labels: list[str] | None = None,
     allow_freeform_input: bool = False,
+    as_card: bool = False,
 ) -> dict[str, Any]:
     if not topic.strip() or not header.strip() or not question.strip():
         raise ServiceNowConnectError(
@@ -869,6 +870,8 @@ def _native_question(
         "question": question,
         "allowFreeformInput": allow_freeform_input,
     }
+    if as_card:
+        payload["card"] = True
     if option_labels is not None:
         if allow_freeform_input or len(option_labels) < 2 or any(
             not isinstance(label, str) or not label.strip()
@@ -953,12 +956,16 @@ def adapt_question_to_ask_user(
             "A canonical question without options must allow freeform input."
         )
 
-    # Same layout as the /setup cards: the field title is a short topic and
-    # `message` is the question. The longer explanation (`question`) is sent
-    # as the agent's chat response, never repeated inside the card.
+    # A card question (`card: true`) carries the question sentence as its
+    # title, and its explanation was already sent in chat. Other questions
+    # keep a short topic title with the question in the message line.
     field: dict[str, Any] = {
         "type": "string",
-        "title": topic.strip(),
+        "title": (
+            header.strip()
+            if canonical.get("card") is True
+            else topic.strip()
+        ),
     }
     if normalized_options:
         field["oneOf"] = normalized_options
@@ -987,6 +994,21 @@ def adapt_question_to_ask_user(
     }
 
 
+def _admin_confirmation_question(*, topic: str, header: str) -> dict[str, Any]:
+    """Yes/No selection card for a step that waits on another person.
+
+    The explanation and any Ready-to-send message are already in chat, so the
+    card title is the question sentence and the card has no other body.
+    """
+    return _native_question(
+        topic=topic,
+        header=header,
+        question=header,
+        option_labels=["Yes", "No"],
+        as_card=True,
+    )
+
+
 def _identity_direct_questions(
     stage: str,
     *,
@@ -997,16 +1019,17 @@ def _identity_direct_questions(
     if stage == "entra":
         canonical = [
             _native_question(
-                topic="Entra reply",
-                header="What did your Entra administrator reply?",
+                topic="Application (client) ID",
+                header="What's the Application (client) ID provided?",
                 question=(
-                    "Paste your Entra administrator's non-sensitive reply, "
-                    "including the Application (client) ID. If it names the "
+                    "Enter the Application (client) ID from your Entra "
+                    "administrator's non-sensitive reply. If it names the "
                     "claim ServiceNow should use, or says the standard email "
                     "claim applies, we'll use that; otherwise we'll ask for "
                     "the claim name next."
                 ),
                 allow_freeform_input=True,
+                as_card=True,
             ),
         ]
         if captured_client_id is not None:
@@ -1014,17 +1037,17 @@ def _identity_direct_questions(
             canonical = [
                 _native_question(
                     topic="Claim name",
-                    header="Which claim name did your Entra administrator confirm?",
+                    header="What's the Claim name provided?",
                     question=(
                         "We have the Client ID. Next, we need the exact "
                         "claim name your Entra administrator configured for "
                         "ServiceNow to use (`email`, `upn`, or a custom "
                         "claim name).\n\n"
-                        "Ask your Entra administrator for that name, or paste "
-                        "the rest of their non-sensitive reply. You don't "
-                        "need to resend the Client ID."
+                        "Ask your Entra administrator for that name. You "
+                        "don't need to resend the Client ID."
                     ),
                     allow_freeform_input=True,
+                    as_card=True,
                 )
             ]
     elif stage == "servicenow":
@@ -1033,17 +1056,26 @@ def _identity_direct_questions(
                 "ServiceNow direct questions require the locked "
                 "Entra-confirmed User Claim name."
             )
+        saved_configuration = _admin_confirmation_question(
+            topic="Saved configuration",
+            header=(
+                "Has your ServiceNow Administrator confirmed that the "
+                "configuration is saved?"
+            ),
+        )
         if captured_user_field is None:
             canonical = [
+                saved_configuration,
                 _native_question(
                     topic="User field",
-                    header="Which User Field did your administrator select?",
+                    header="What's the User Field your ServiceNow admin provided?",
                     question=(
-                        "Ask your administrator which **User Field** they "
-                        "selected. Send that value on its own."
+                        "Enter the **User Field** your administrator "
+                        "selected, on its own."
                     ),
                     allow_freeform_input=True,
-                )
+                    as_card=True,
+                ),
             ]
         else:
             user_field = str(captured_user_field).strip()
@@ -1052,7 +1084,7 @@ def _identity_direct_questions(
                     "servicenow_user_field must be an explicit safe "
                     "ServiceNow internal field name."
                 )
-            canonical = []
+            canonical = [saved_configuration]
     else:
         raise ServiceNowConnectError(
             "Identity direct handoff stage must be entra or servicenow."
@@ -1142,16 +1174,15 @@ def _identity_handoff_lead_in(stage: str) -> str:
         return (
             f"{prerequisite} this message to your Microsoft Entra "
             "administrator to prepare ServiceNow sign-in.\n\n"
-            "When they reply, paste their response here without secrets. "
-            "We'll use it to prepare the ServiceNow handoff; you don't need "
-            "to interpret the settings."
+            "When they reply, answer the questions below without secrets. "
+            "We'll use their answers to prepare the ServiceNow handoff; you "
+            "don't need to interpret the settings."
         )
     return (
         "We have the Entra values. Send this message to your ServiceNow "
         "administrator to set up employee matching.\n\n"
-        "It includes the values already supplied. When they reply, paste "
-        "their saved-configuration confirmation, **User Claim**, and "
-        "**User Field** here without secrets."
+        "It includes the values already supplied. When they reply, answer "
+        "the questions below without secrets."
     )
 
 
@@ -10722,6 +10753,8 @@ def _build_phase_progress(
             if current_status is not None and current_id is not None
             else None
         )
+        if override is None:
+            override = _test_failure_override(state, current_id)
         return _render_setup_checklist(
             contract,
             items,
@@ -11326,9 +11359,9 @@ def _dev_test_ready_message(
         f"In **{_spec_agent_name()}'s Test pane**, run a request that should "
         "return your real ServiceNow data—for example, "
         f"**\"{copy_['example']},\"** if you have open {copy_['records']}.\n\n"
-        f"{'Come back' if first_agent else 'Return here'} and tell us what "
-        "happened and whether it matched what you expected. You don't need "
-        f"to paste {contents}.\n\n"
+        f"{'Come back' if first_agent else 'Return here'} and answer the "
+        "question below about what happened and whether it matched what "
+        f"you expected. You don't need to paste {contents}.\n\n"
         "You can also finish without testing; the "
         f"{'ESS ' if existing_kind else ''}"
         f"{copy_['audience'] + ' ' if other_agent and not existing_kind else ''}"
@@ -11461,6 +11494,20 @@ def _current_test_failure(state: dict[str, Any]) -> dict[str, Any] | None:
     return record
 
 
+def _test_failure_override(
+    state: dict[str, Any] | None,
+    current_id: str | None,
+) -> tuple[str, str, str] | None:
+    """Failed marker for the Test step while a current failure is recorded."""
+    if (
+        current_id == "test"
+        and isinstance(state, dict)
+        and _current_test_failure(state) is not None
+    ):
+        return (current_id, "❌", "Needs attention")
+    return None
+
+
 def _dev_test_guidance(
     context: dict[str, Any],
     state: dict[str, Any],
@@ -11483,8 +11530,8 @@ def _dev_test_guidance(
         f"Next, test a request in **{_spec_agent_name()}'s Test pane"
         f"{in_env}**.\n\n"
         f"Run {_DEV_TEST_COPY[ACTIVE_PROFILE.key]['article']} {audience} "
-        "request that should return your real ServiceNow data, then tell us "
-        "whether it returned what you expected."
+        "request that should return your real ServiceNow data, then answer "
+        "the question below."
     )
 
 
@@ -11515,7 +11562,9 @@ def _portal_url_ask_guidance(
     context: dict[str, Any],
     state: dict[str, Any],
 ) -> str:
-    """Plain-text lead-in and URL question for the portal URL step.
+    """Plain-text lead-in for the portal URL step.
+
+    The URL itself is asked by the portal URL input card.
 
     Wording follows the spec variant for the setup mode: existing sign-in
     (S3), a second agent (S2), a custom identity claim (S4), or the first
@@ -11529,8 +11578,8 @@ def _portal_url_ask_guidance(
         return (
             f"Next, we'll make sure the agent's {singular} links open in the "
             "employee portal.\n\n"
-            "What is the full HTTPS base URL employees should use for "
-            f"{audience} {plural}? It may differ from the ServiceNow "
+            "We need the base URL employees should use for "
+            f"{audience} {plural}. It may differ from the ServiceNow "
             "instance URL."
         )
     if _other_agent_already_connected(context, state):
@@ -11538,23 +11587,47 @@ def _portal_url_ask_guidance(
         return (
             f"Next, we'll make sure the {audience} agent's {singular} links "
             "open in the right employee portal.\n\n"
-            "What is the full HTTPS base URL of the portal employees should "
-            f"use for {audience} {plural}? It may differ from the {other} "
-            "portal."
+            "We need the base URL of the portal employees should use for "
+            f"{audience} {plural}. It may differ from the {other} portal."
         )
     if _custom_claim_identity(state):
         return (
             f"Next, we'll make sure {audience} {singular} links open in the "
             "employee portal.\n\n"
-            "What is the full HTTPS base URL employees should use for "
-            f"{audience} {plural}?"
+            "We need the base URL employees should use for "
+            f"{audience} {plural}."
         )
     return (
         f"Next, we'll make sure the agent's {audience} {singular} links open "
         "in the right employee portal.\n\n"
-        "What is the full HTTPS base URL of your ServiceNow employee portal? "
-        "It may differ from the instance URL, so we won't assume `/sp` or "
-        "`/esc`."
+        "We need the base URL of your ServiceNow employee portal. It may "
+        "differ from the instance URL, so we won't assume `/sp` or `/esc`."
+    )
+
+
+def _portal_url_question() -> dict[str, Any]:
+    """Typed input card for the portal URL step.
+
+    The explanation and the URL question are already in chat, so the card
+    carries only its title.
+    """
+    return _native_question(
+        topic="Portal URL",
+        header="Provide the URL of your ServiceNow employee portal",
+        question="Provide the URL of your ServiceNow employee portal",
+        allow_freeform_input=True,
+        as_card=True,
+    )
+
+
+def _test_result_question() -> dict[str, Any]:
+    """Typed input card for the Test request step."""
+    return _native_question(
+        topic="Test result",
+        header="What did the request return?",
+        question="What did the request return?",
+        allow_freeform_input=True,
+        as_card=True,
     )
 
 
@@ -11626,8 +11699,7 @@ def _current_task_guidance(
         return (
             "First, your ServiceNow administrator needs to confirm that this "
             "instance supports the HR scenarios.\n\n"
-            "Send them this message. When they reply, paste their "
-            "confirmation here.\n\n"
+            "Send them this message, then answer the question below.\n\n"
         ) + _ready_to_send_block(
             f"We're connecting **{_spec_agent_name()}** to ServiceNow HR "
             f"Service Delivery on [**{instance_url}**]({instance_url}).\n\n"
@@ -11810,6 +11882,29 @@ def _render_setup_checklist(
     lines = [
         f"**{title}**",
         "",
+    ]
+    current_id = (
+        current_override[0]
+        if current_override is not None
+        else next(
+            (
+                str(item["id"])
+                for item in items
+                if item["status"]
+                in {"current", "checking", "rechecking"}
+            ),
+            None,
+        )
+    )
+    current_item = items_by_id.get(current_id) if current_id else None
+    if (
+        current_item is not None
+        and current_id != "preflight"
+        and (current_override is None or current_override[1] != "❌")
+        and current_item["status"] != "needs-attention"
+    ):
+        lines += [f"Moving on to {current_item['customerLabel']}", ""]
+    lines += [
         "Complete these tasks to finish setup.",
         "",
     ]
@@ -11834,8 +11929,30 @@ def _business_group_transport(
     availability_context_sha256: str | None,
 ) -> dict[str, Any]:
     groups = _business_groups(contract)
+    current_phase = next(
+        (
+            item
+            for item in phase_items
+            if item.get("status")
+            in {
+                "current",
+                "checking",
+                "rechecking",
+                "needs-attention",
+            }
+        ),
+        None,
+    )
     ordinary_text = _render_setup_checklist(
-        contract, phase_items, title=title
+        contract,
+        phase_items,
+        title=title,
+        current_override=_test_failure_override(
+            state,
+            str(current_phase["id"])
+            if isinstance(current_phase, dict) and current_phase.get("id")
+            else None,
+        ),
     )
     group_context = (
         _business_group_context(context, contract, current_group)
@@ -11857,20 +11974,6 @@ def _business_group_transport(
         )
     )
     gate_required = current_group is not None and not acknowledged
-    current_phase = next(
-        (
-            item
-            for item in phase_items
-            if item.get("status")
-            in {
-                "current",
-                "checking",
-                "rechecking",
-                "needs-attention",
-            }
-        ),
-        None,
-    )
     if (
         acknowledged
         and current_group is not None
@@ -12491,6 +12594,22 @@ def resume_handoff(
             _new_connection_handoff_active(context, state)
         ):
             result["question"] = _credential_completion_question()
+        elif phase.get("id") == "plugin-prerequisites" and isinstance(
+            state, dict
+        ) and not _existing_identity_kind(state):
+            result["question"] = _admin_confirmation_question(
+                topic="HR prerequisites",
+                header=(
+                    "Has your ServiceNow Administrator confirmed that the "
+                    "instance supports the HR scenarios?"
+                ),
+            )
+        elif phase.get("id") == "portal-url":
+            result["question"] = _portal_url_question()
+        elif phase.get("id") == "test" and isinstance(state, dict) and (
+            _current_test_failure(state) is None
+        ):
+            result["question"] = _test_result_question()
     elif decision.get("decision") == "run-checkpoints":
         phase = decision.get("phase")
         checkpoints = (
@@ -15181,9 +15300,11 @@ AGENT_RULES = (
     "chatMessage, do exactly what nextCommand says in the same turn.",
     "When pendingCard is present, ask it with one ask_user call using "
     "pendingCard.askUserArguments exactly as given: the card title is a "
-    "short topic and its message line is the question, so add no body text, "
+    "short topic and its message line is the question (a card question's "
+    "title is the question itself), so add no body text, "
     "examples, or notes to the card; all explanation was already sent in "
-    "chatMessage. Option labels stay as given (Yes/No or very short).",
+    "chatMessage. Option labels stay as given (Yes/No or very short); a "
+    "typed input card has no options, so the maker types the answer in it.",
     "Run every command with the launcher resolved by /setup (py -3, "
     "python3, then python), never assuming bare `python`.",
     "Never edit lifecycle.json by hand; record results with "
@@ -15238,11 +15359,12 @@ def _is_raw_card(value: dict[str, Any]) -> bool:
 
 
 def _is_typed_question(value: dict[str, Any]) -> bool:
-    """A free-text question: no options, the maker types the answer in chat."""
+    """A free-text question asked in plain chat (not a typed input card)."""
     return (
         _is_raw_card(value)
         and value["allowFreeformInput"] is True
         and not value.get("options")
+        and value.get("card") is not True
     )
 
 
@@ -15253,8 +15375,9 @@ def _pending_cards(
 ) -> list[dict[str, Any]]:
     """Canonical card questions this output asks, in order, without duplicates.
 
-    Free-text questions are never cards; ``typed=True`` returns only those so
-    they can be sent as plain chat text.
+    Selection cards and typed input cards (``card: true``) are returned by
+    default. Other free-text questions are sent as plain chat text;
+    ``typed=True`` returns only those.
     """
     found: list[dict[str, Any]] = []
 
@@ -15263,6 +15386,15 @@ def _pending_cards(
             if _is_raw_card(node):
                 if _is_typed_question(node) == typed:
                     found.append(node)
+                return
+            canonical = node.get("canonicalQuestion")
+            if (
+                not typed
+                and isinstance(canonical, dict)
+                and _is_raw_card(canonical)
+                and not _is_typed_question(canonical)
+            ):
+                found.append(canonical)
                 return
             for key, item in node.items():
                 if (
