@@ -1349,13 +1349,13 @@ def test_strict_billing_collection_never_hides_invalid_or_unsafe_continuation(su
 
 
 @pytest.mark.parametrize("selection", ["checkpoint", "profile"])
-@pytest.mark.parametrize("key", ["WD-DA-PKG-001", "WD-DA-FLOW-001", "WD-DA-AUTH-001", "DV-CONN-001"])
 def test_native_workday_does_not_execute_retained_legacy_checkpoints(
-    setup_workspace, monkeypatch, selection, key,
+    setup_workspace, monkeypatch, selection,
 ):
     from flightcheck.checks import _connection_dependencies
 
     ws = setup_workspace
+    key = "DV-CONN-001"
     (ws.root / ".local" / "config.json").write_text(json.dumps(ws.config), encoding="utf-8")
     monkeypatch.setattr(_connection_dependencies, "discover_tenant", lambda _: TENANT_ID)
     monkeypatch.setitem(registry.PROFILES, "da:test-retired-runtime", registry.ProfileSpec(

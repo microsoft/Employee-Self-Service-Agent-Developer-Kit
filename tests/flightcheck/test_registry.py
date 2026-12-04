@@ -541,17 +541,11 @@ class TestTopicCheckpoints:
 
 
 class TestDaProfilesExcludeCeaSolutionGate:
-    """Keep package gates on legacy boundaries, not native DA readiness."""
+    """Keep package gates outside native DA readiness."""
 
     _DA_PROFILES = (
         "workday-da:setup-readiness",
-        "workday-da:package-ready",
-        "workday-da:dataverse-ready",
         "workday-da:final",
-    )
-    _PACKAGE_GATED_PROFILES = (
-        "workday-da:package-ready",
-        "workday-da:dataverse-ready",
     )
 
     def test_da_profiles_do_not_carry_ess_soln_001(self):
@@ -559,12 +553,6 @@ class TestDaProfilesExcludeCeaSolutionGate:
             profile = registry.resolve_profile(name)
             assert profile is not None, name
             assert "ESS-SOLN-001" not in profile.checkpoint_ids, name
-
-    def test_da_profiles_carry_the_da_package_gate(self):
-        for name in self._PACKAGE_GATED_PROFILES:
-            profile = registry.resolve_profile(name)
-            assert profile is not None, name
-            assert "WD-DA-PKG-001" in profile.checkpoint_ids, name
 
     def test_native_final_does_not_carry_package_gates(self):
         profile = registry.resolve_profile("workday-da:final")

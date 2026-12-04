@@ -39,8 +39,6 @@ FIXTURE_PATH = (
 EXPECTED_PROFILES = {
     "workday-da:setup-readiness",
     "workday-da:external-prerequisites",
-    "workday-da:package-ready",
-    "workday-da:dataverse-ready",
     "workday-da:post-runtime",
     "workday-da:post-connection",
     "workday-da:post-agent-wiring",
@@ -258,11 +256,7 @@ def test_final_profile_exactly_matches_boundary_profile_union() -> None:
         checkpoint_id
         for profile in registry.list_profiles()
         if profile.name.startswith("workday-da:")
-        and profile.name not in {
-            "workday-da:final",
-            "workday-da:package-ready",
-            "workday-da:dataverse-ready",
-        }
+        and profile.name != "workday-da:final"
         for checkpoint_id in profile.checkpoint_ids
     }
     assert expected == set(final.checkpoint_ids)
@@ -325,19 +319,30 @@ def test_post_connection_profile_runs_real_workday_category() -> None:
     "WD-DA-PKG-001",
     "WD-DA-FLOW-001",
     "WD-DA-AUTH-001",
-    "DV-CONN-001",
 ])
-def test_legacy_runtime_checkpoint_remains_outside_native_profiles(target: str) -> None:
-    plan = registry.transitive_requirements(target)
+def test_retired_runtime_checkpoint_cannot_be_executed(target: str) -> None:
+    assert registry.resolve(target) is None
+    with pytest.raises(registry.RegistryError):
+        registry.transitive_requirements(target)
 
+
+@pytest.mark.parametrize("profile", [
+    "workday-da:package-ready",
+    "workday-da:dataverse-ready",
+])
+def test_retired_runtime_profile_cannot_be_executed(profile: str) -> None:
+    assert registry.resolve_profile(profile) is None
+    with pytest.raises(registry.RegistryError):
+        registry.profile_requirements(profile)
+
+
+def test_shared_dataverse_check_remains_outside_native_profiles() -> None:
+    plan = registry.transitive_requirements("DV-CONN-001")
     assert plan.requires_dataverse_endpoint is True
     assert plan.spec.da.disposition == "legacy"
     for profile in registry.list_profiles():
-        if profile.name.startswith("workday-da:") and profile.name not in {
-            "workday-da:package-ready",
-            "workday-da:dataverse-ready",
-        }:
-            assert target not in profile.checkpoint_ids
+        if profile.name.startswith("workday-da:"):
+            assert "DV-CONN-001" not in profile.checkpoint_ids
 
 
 def test_retired_runtime_evidence_checkpoint_is_not_registered() -> None:

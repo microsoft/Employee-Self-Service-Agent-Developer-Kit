@@ -24,8 +24,7 @@ _FILTERS = (
 _TITLES = {
     resolve_setup_checkpoint("agent-access"): "Access to this agent", resolve_setup_checkpoint("agent-content"): "Agent content",
     "ESS-SOLN-001": "Employee Self-Service identity", "ENV-004": "Connections used by this agent",
-    "WD-DA-PKG-001": "Workday components", "WD-DA-FLOW-001": "Workday automated tasks",
-    "WD-DA-AUTH-001": "Permission to run Workday tasks", "WD-DA-TOPIC-001": "Workday conversations",
+    "WD-DA-TOPIC-001": "Workday conversations",
     "WD-DA-WIRING-001": "Workday conversation setup",
 }
 _PURPOSES = {
@@ -45,9 +44,6 @@ _PURPOSES = {
     "WD-CONN-001": "Checks the exact connection bindings used by this agent's enabled Workday integration, not unrelated connections.",
     "SN-CONN-001": "Checks the exact connection bindings used by this agent's enabled ServiceNow integration, not unrelated connections.",
     "SN-FLOW-001": "Checks the state of ServiceNow flows this agent actually invokes; direct connector actions do not require flows.",
-    "WD-DA-PKG-001": "Checks that the Microsoft-provided components required by this agent's enabled Workday integration are installed.",
-    "WD-DA-FLOW-001": "Checks that the required Workday automation flows are present once and active.",
-    "WD-DA-AUTH-001": "Checks that the selected agent has the required access to its Workday automation flows.",
     "WD-DA-TOPIC-001": "Checks that the required Workday system conversations are active and unique; intentionally unused employee scenarios are optional.",
     "WD-DA-WIRING-001": "Checks that conversation startup initializes the Workday configuration before loading user context.",
     "DV-CONN-001": "Checks that Workday's runtime Dataverse connection reference is active and bound.",

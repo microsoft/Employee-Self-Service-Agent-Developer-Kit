@@ -461,44 +461,6 @@ _SPECS: list[CheckpointSpec] = [
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
-    # ---- Workday DA: WD-DA-PKG-001 (connect/workday lifecycle) ----
-    # WD-DA-PKG-001: the Workday extension package for the Declarative Agent
-    # (DA) flavor of ESS is installed in the target env. Queries the
-    # Dataverse `solutions` table for the DA parent (HR/IT) plus its Workday
-    # child package. Fully independent of ESS-SOLN-001 / WD-PKG-001, which
-    # only recognize the CEA solution family.
-    CheckpointSpec(
-        key="WD-DA-PKG-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        priority=Priority.CRITICAL.value,
-        roles=(Role.ESS_MAKER.value,),
-    ),
-    CheckpointSpec(
-        key="WD-DA-FLOW-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        prereqs=("WD-DA-PKG-001",),
-        priority=Priority.CRITICAL.value,
-        roles=(Role.ESS_MAKER.value,),
-    ),
-    CheckpointSpec(
-        key="WD-DA-AUTH-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        prereqs=("WD-DA-PKG-001", "WD-DA-FLOW-001"),
-        priority=Priority.CRITICAL.value,
-        roles=(Role.POWER_PLATFORM_ADMIN.value,),
-    ),
     CheckpointSpec(
         key="WD-DA-TOPIC-001",
         category_fn=run_workday_da_checks,
@@ -961,22 +923,6 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         checkpoint_ids=(
             resolve_setup_checkpoint("agent-access"),
             resolve_setup_checkpoint("agent-content"),
-        ),
-    ),
-    ProfileSpec(
-        name="workday-da:package-ready",
-        description="Installed Workday package readiness before Connections.",
-        checkpoint_ids=(
-            "WD-DA-PKG-001",
-        ),
-    ),
-    ProfileSpec(
-        name="workday-da:dataverse-ready",
-        description="Runtime package, flow, and connection readiness.",
-        checkpoint_ids=(
-            "WD-DA-PKG-001",
-            "WD-DA-FLOW-001",
-            "DV-CONN-001",
         ),
     ),
     ProfileSpec(
@@ -1472,11 +1418,7 @@ def validate_registry() -> None:
             checkpoint_id
             for profile in PROFILES.values()
             if profile.name.startswith("workday-da:")
-            and profile.name not in {
-                "workday-da:final",
-                "workday-da:package-ready",
-                "workday-da:dataverse-ready",
-            }
+            and profile.name != "workday-da:final"
             for checkpoint_id in profile.checkpoint_ids
         }
         final_members = set(final.checkpoint_ids)

@@ -47,14 +47,14 @@ Do not preselect a choice.
 - For **Create a Power Platform environment**, ask what the environment should
   be called. Retain the answer as `{REQUESTED_ENVIRONMENT_NAME}`, then say:
 
-  > Open the [Power Platform admin center]({POWER_PLATFORM_ADMIN_ORIGIN}/), choose **Environments → New**, and create an environment for Copilot Studio. This DA setup does not require a Dataverse database. When the environment is ready, return here to list environments again or provide its environment URL.
+  > Open the [Power Platform admin center]({POWER_PLATFORM_ADMIN_ORIGIN}/), choose **Environments → New**, and create an environment for Copilot Studio. When the environment is ready, return here to list environments again or provide its environment URL.
 
   Environment creation is a **Power Platform administrator** action. Render
   the shared **Forwardable administrator request** from
   `permission-guidance.md` with:
   - `{ADMIN_ACTION_TITLE}` — **Create a Power Platform environment**
   - `{ADMINISTRATOR_ROLE}` — **Power Platform administrator**
-  - `{EXACT_ADMINISTRATOR_ACTION}` — **Create a Power Platform environment named {REQUESTED_ENVIRONMENT_NAME} for a Copilot Studio ESS agent. This setup does not require a Dataverse database.**
+  - `{EXACT_ADMINISTRATOR_ACTION}` — **Create a Power Platform environment named {REQUESTED_ENVIRONMENT_NAME} for a Copilot Studio ESS agent.**
   - `{EVIDENCE_SUPPORTED_REASON}` — **The requester does not currently have a Power Platform environment available for the agent.**
   - `{ADMIN_DESTINATION_NAME}` — **Power Platform admin center**
   - `{ADMIN_DESTINATION_URL}` — the retained `{POWER_PLATFORM_ADMIN_ORIGIN}/`

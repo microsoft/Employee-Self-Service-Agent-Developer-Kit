@@ -287,7 +287,7 @@ def test_administrator_handoffs_are_forwardable_and_evidence_gated() -> None:
     )
     assert "shared **Forwardable administrator request**" in environment
     assert "**Create a Power Platform environment**" in environment
-    assert "This setup does not require a Dataverse database." in environment
+    assert "Dataverse" not in environment
     assert "the retained `{POWER_PLATFORM_ADMIN_ORIGIN}/`" in environment
     assert (
         "Send the requester the new environment URL" in normalized_environment
@@ -1230,7 +1230,7 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
         "Go back",
     ):
         assert f"**{empty_environment_choice}**" in environment_target
-    assert "does not require a Dataverse database" in environment_target
+    assert "Dataverse" not in environment_target
     assert "then resume this setup path" in (
         normalized_environment_target
     )

@@ -50,7 +50,7 @@ including the certificate handoff, before group 5 starts.
 
 ### 3. Preflight
 
-- **Confirm Workday readiness** — Start `/connect-workday` to confirm the ESS HR agent, environment, and maker account, verify Dataverse access, and choose the supported Workday package. Nothing changes yet.
+- **Confirm Workday readiness** — Start `/connect-workday` to confirm the supported ESS HR agent, environment, and maker account, and run the native readiness checks. Nothing changes yet.
   <!-- id: S3.1 | role: Environment Maker | phase: preflight | gate: prog -->
 
 ### 4. Microsoft Entra
@@ -75,10 +75,10 @@ including the certificate handoff, before group 5 starts.
 
 ### 6. Connections, runtime, and maker validation
 
-- **Install the package and create the connections** — Install or verify the supported Workday package, then create or find the Workday and Microsoft Dataverse connections and confirm both are live.
-  <!-- id: S6.1 | role: Environment Maker (+ package installation access) | phase: connections | gate: manual -->
-- **Configure the Workday runtime** — Preview and approve the runtime changes, then bind the connections, activate the required flows, configure permissions and employee context, connect the agent's Workday entries with parameter sharing allowed, and enable the Workday topics.
-  <!-- id: S6.2 | role: Environment Maker (+ Dataverse System Administrator access for runtime authorization) | phase: runtime | gate: prog -->
+- **Create or select the Workday connection** — Create or find the native Workday connection, confirm it is live, and verify end-user authentication.
+  <!-- id: S6.1 | role: Environment Maker | phase: connections | gate: manual -->
+- **Configure the Workday runtime** — Preview and approve the runtime changes, then configure the runtime-template and employee-context wiring, confirm the selected agent's Workday connector binding, and enable the Workday topics.
+  <!-- id: S6.2 | role: Environment Maker | phase: runtime | gate: prog -->
 - **Validate as the maker** — Test an enabled read-only Workday scenario in the Copilot Studio Test pane without publishing the agent.
   <!-- id: S6.3 | role: Environment Maker | phase: maker-validation | gate: attest -->
 

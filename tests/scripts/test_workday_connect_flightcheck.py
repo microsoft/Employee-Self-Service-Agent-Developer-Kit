@@ -607,13 +607,13 @@ def test_workday_profiles_do_not_require_generic_connection_families():
     assert PROFILE_POLICIES["workday-da:final"].families == {}
 
 
-def test_native_profiles_exclude_retained_legacy_readiness():
+def test_native_profiles_remove_legacy_readiness():
     from flightcheck.registry import PROFILES
     from workday_connect_flightcheck import PROFILE_POLICIES
 
     retired = {"workday-da:package-ready", "workday-da:dataverse-ready"}
     assert retired.isdisjoint(PROFILE_POLICIES)
-    assert retired <= PROFILES.keys()
+    assert retired.isdisjoint(PROFILES)
     for policy in PROFILE_POLICIES.values():
         assert set(policy.clients) <= {"agentbuilder", "connectivity"}
     assert set(PROFILE_POLICIES["workday-da:final"].checkpoints) == {

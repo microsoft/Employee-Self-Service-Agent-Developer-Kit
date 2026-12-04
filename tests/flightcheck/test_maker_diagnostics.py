@@ -607,20 +607,18 @@ def test_workday_manual_portal_check_is_optional_without_changing_connect(monkey
     assert calls == list(names)
 
 
-def test_legacy_workday_dispatch_preserves_runtime_checks(monkeypatch):
+@pytest.mark.parametrize("native", [False, True])
+def test_workday_dispatch_uses_only_native_checks(monkeypatch, native):
     calls = []
     names = (
-        "_check_workday_da_package_installed",
-        "_check_runtime_flow_catalog",
-        "_check_delegated_flow_authorization",
         "_check_reviewed_workday_topics",
         "_check_runtime_template_wiring",
-        "_check_agent_flow_attachment",
+        "_check_agent_connector_binding",
     )
     for name in names:
         monkeypatch.setattr(workday_da, name, lambda _runner, name=name: calls.append(name) or [])
 
-    assert workday_da.run_workday_da_checks(SimpleNamespace()) == []
+    assert workday_da.run_workday_da_checks(SimpleNamespace(maker_diagnostics=native)) == []
     assert calls == list(names)
 
 

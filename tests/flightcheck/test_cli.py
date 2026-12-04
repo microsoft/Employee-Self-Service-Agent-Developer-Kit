@@ -140,15 +140,11 @@ def test_create_alm_import_target_rejects_source_environment(monkeypatch) -> Non
         )
 
 
-def test_workday_da_check_is_explicit_scope_only() -> None:
-    """An optional DA HR package must not fail unrelated full runs."""
-    assert cli.SCOPE_MAP["workdayda"] == [
-        ("Workday DA", cli.run_workday_da_package_check)
-    ]
-    assert (
-        "Workday DA",
-        cli.run_workday_da_package_check,
-    ) not in cli.FULL_SCOPE
+def test_retired_workday_package_scope_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["flightcheck", "--scope", "workdayda"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
 
 
 class TestOpenReportInBrowser:

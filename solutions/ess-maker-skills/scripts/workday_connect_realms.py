@@ -43,8 +43,8 @@ class WorkdayConnectRealmError(RuntimeError):
 
     customer_remediation = (
         "Your existing Workday setup progress is preserved. Confirm that promotion "
-        "finished, then retry with the target environment's name or Dataverse "
-        "URL using the recorded maker account. If access is denied, ask the "
+        "finished, then retry with the target environment's name or native "
+        "environment URL using the recorded maker account. If access is denied, ask the "
         "Power Platform environment administrator to grant that maker access "
         "before checking again."
     )
