@@ -65,133 +65,6 @@ beginDialog:
 
               dialog: gptagent_copilotforemployeeselfservicehr.topic.GetReferenceData
 
-    - kind: ConditionGroup
-      id: check_state_province_choices
-      conditions:
-        - id: state_choices_uninitialized
-          condition: =IsBlank(Global.StateProvinceChoices)
-          displayName: If state/province choices are uninitialized
-          actions:
-            - kind: SetVariable
-              id: init_state_province_choices
-              variable: Global.StateProvinceChoices
-              value: |
-                =[
-                  { title: "Alabama", value: "USA-AL", country: "USA" },
-                  { title: "Alaska", value: "USA-AK", country: "USA" },
-                  { title: "Arizona", value: "USA-AZ", country: "USA" },
-                  { title: "Arkansas", value: "USA-AR", country: "USA" },
-                  { title: "California", value: "USA-CA", country: "USA" },
-                  { title: "Colorado", value: "USA-CO", country: "USA" },
-                  { title: "Connecticut", value: "USA-CT", country: "USA" },
-                  { title: "Delaware", value: "USA-DE", country: "USA" },
-                  { title: "Florida", value: "USA-FL", country: "USA" },
-                  { title: "Georgia", value: "USA-GA", country: "USA" },
-                  { title: "Hawaii", value: "USA-HI", country: "USA" },
-                  { title: "Idaho", value: "USA-ID", country: "USA" },
-                  { title: "Illinois", value: "USA-IL", country: "USA" },
-                  { title: "Indiana", value: "USA-IN", country: "USA" },
-                  { title: "Iowa", value: "USA-IA", country: "USA" },
-                  { title: "Kansas", value: "USA-KS", country: "USA" },
-                  { title: "Kentucky", value: "USA-KY", country: "USA" },
-                  { title: "Louisiana", value: "USA-LA", country: "USA" },
-                  { title: "Maine", value: "USA-ME", country: "USA" },
-                  { title: "Maryland", value: "USA-MD", country: "USA" },
-                  { title: "Massachusetts", value: "USA-MA", country: "USA" },
-                  { title: "Michigan", value: "USA-MI", country: "USA" },
-                  { title: "Minnesota", value: "USA-MN", country: "USA" },
-                  { title: "Mississippi", value: "USA-MS", country: "USA" },
-                  { title: "Missouri", value: "USA-MO", country: "USA" },
-                  { title: "Montana", value: "USA-MT", country: "USA" },
-                  { title: "Nebraska", value: "USA-NE", country: "USA" },
-                  { title: "Nevada", value: "USA-NV", country: "USA" },
-                  { title: "New Hampshire", value: "USA-NH", country: "USA" },
-                  { title: "New Jersey", value: "USA-NJ", country: "USA" },
-                  { title: "New Mexico", value: "USA-NM", country: "USA" },
-                  { title: "New York", value: "USA-NY", country: "USA" },
-                  { title: "North Carolina", value: "USA-NC", country: "USA" },
-                  { title: "North Dakota", value: "USA-ND", country: "USA" },
-                  { title: "Ohio", value: "USA-OH", country: "USA" },
-                  { title: "Oklahoma", value: "USA-OK", country: "USA" },
-                  { title: "Oregon", value: "USA-OR", country: "USA" },
-                  { title: "Pennsylvania", value: "USA-PA", country: "USA" },
-                  { title: "Rhode Island", value: "USA-RI", country: "USA" },
-                  { title: "South Carolina", value: "USA-SC", country: "USA" },
-                  { title: "South Dakota", value: "USA-SD", country: "USA" },
-                  { title: "Tennessee", value: "USA-TN", country: "USA" },
-                  { title: "Texas", value: "USA-TX", country: "USA" },
-                  { title: "Utah", value: "USA-UT", country: "USA" },
-                  { title: "Vermont", value: "USA-VT", country: "USA" },
-                  { title: "Virginia", value: "USA-VA", country: "USA" },
-                  { title: "Washington", value: "USA-WA", country: "USA" },
-                  { title: "West Virginia", value: "USA-WV", country: "USA" },
-                  { title: "Wisconsin", value: "USA-WI", country: "USA" },
-                  { title: "Wyoming", value: "USA-WY", country: "USA" },
-                  { title: "District of Columbia", value: "USA-DC", country: "USA" },
-                  { title: "Alberta", value: "CA-AB", country: "CAN" },
-                  { title: "British Columbia", value: "CA-BC", country: "CAN" },
-                  { title: "Manitoba", value: "CA-MB", country: "CAN" },
-                  { title: "New Brunswick", value: "CA-NB", country: "CAN" },
-                  { title: "Newfoundland and Labrador", value: "CA-NL", country: "CAN" },
-                  { title: "Northwest Territories", value: "CA-NT", country: "CAN" },
-                  { title: "Nova Scotia", value: "CA-NS", country: "CAN" },
-                  { title: "Nunavut", value: "CA-NU", country: "CAN" },
-                  { title: "Ontario", value: "CA-ON", country: "CAN" },
-                  { title: "Prince Edward Island", value: "CA-PE", country: "CAN" },
-                  { title: "Quebec", value: "CA-QC", country: "CAN" },
-                  { title: "Saskatchewan", value: "CA-SK", country: "CAN" },
-                  { title: "Yukon", value: "CA-YT", country: "CAN" },
-                  { title: "England", value: "GBR-ENG", country: "GBR" },
-                  { title: "Scotland", value: "GBR-SCT", country: "GBR" },
-                  { title: "Wales", value: "GBR-WLS", country: "GBR" },
-                  { title: "Northern Ireland", value: "GBR-NIR", country: "GBR" },
-                  { title: "Andaman and Nicobar Islands", value: "IN-AN", country: "IND" },
-                  { title: "Andhra Pradesh", value: "IN-AP", country: "IND" },
-                  { title: "Arunachal Pradesh", value: "IN-AR", country: "IND" },
-                  { title: "Assam", value: "IN-AS", country: "IND" },
-                  { title: "Bihar", value: "IN-BR", country: "IND" },
-                  { title: "Chandigarh", value: "IN-CH", country: "IND" },
-                  { title: "Chhattisgarh", value: "IN-CG", country: "IND" },
-                  { title: "Dadra and Nagar Haveli", value: "IN-DN", country: "IND" },
-                  { title: "Daman and Diu", value: "IN-DD", country: "IND" },
-                  { title: "Delhi", value: "IN-DL", country: "IND" },
-                  { title: "Goa", value: "IN-GA", country: "IND" },
-                  { title: "Gujarat", value: "IN-GJ", country: "IND" },
-                  { title: "Haryana", value: "IN-HR", country: "IND" },
-                  { title: "Himachal Pradesh", value: "IN-HP", country: "IND" },
-                  { title: "Jammu and Kashmir", value: "IN-JK", country: "IND" },
-                  { title: "Jharkhand", value: "IN-JH", country: "IND" },
-                  { title: "Karnataka", value: "IN-KA", country: "IND" },
-                  { title: "Kerala", value: "IN-KL", country: "IND" },
-                  { title: "Ladakh", value: "IN-LA", country: "IND" },
-                  { title: "Lakshadweep", value: "IN-LD", country: "IND" },
-                  { title: "Madhya Pradesh", value: "IN-MP", country: "IND" },
-                  { title: "Maharashtra", value: "IN-MH", country: "IND" },
-                  { title: "Manipur", value: "IN-MN", country: "IND" },
-                  { title: "Meghalaya", value: "IN-ML", country: "IND" },
-                  { title: "Mizoram", value: "IN-MZ", country: "IND" },
-                  { title: "Nagaland", value: "IN-NL", country: "IND" },
-                  { title: "Odisha", value: "IN-OD", country: "IND" },
-                  { title: "Puducherry", value: "IN-PY", country: "IND" },
-                  { title: "Punjab", value: "IN-PB", country: "IND" },
-                  { title: "Rajasthan", value: "IN-RJ", country: "IND" },
-                  { title: "Sikkim", value: "IN-SK", country: "IND" },
-                  { title: "Tamil Nadu", value: "IN-TN", country: "IND" },
-                  { title: "Telangana", value: "IN-TS", country: "IND" },
-                  { title: "Tripura", value: "IN-TR", country: "IND" },
-                  { title: "Uttar Pradesh", value: "IN-UP", country: "IND" },
-                  { title: "Uttarakhand", value: "IN-UK", country: "IND" },
-                  { title: "West Bengal", value: "IN-WB", country: "IND" },
-                  { title: "Australian Capital Territory", value: "AU-ACT", country: "AUS" },
-                  { title: "New South Wales", value: "AU-NSW", country: "AUS" },
-                  { title: "Northern Territory", value: "AU-NT", country: "AUS" },
-                  { title: "Queensland", value: "AU-QLD", country: "AUS" },
-                  { title: "South Australia", value: "AU-SA", country: "AUS" },
-                  { title: "Tasmania", value: "AU-TAS", country: "AUS" },
-                  { title: "Victoria", value: "AU-VIC", country: "AUS" },
-                  { title: "Western Australia", value: "AU-WA", country: "AUS" }
-                ]
-
     # Detect if user wants to view contacts only (get/view/show/list)
     - kind: SetVariable
       id: set_is_view_only
@@ -225,18 +98,33 @@ beginDialog:
 
     - kind: BeginDialog
       id: fetch_emergency_contacts
-      displayName: Fetch existing emergency contacts
+      displayName: Read existing emergency contacts through the SOAP adapter
       input:
         binding:
-          parameters: ="{""params"":[{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """},{""key"":""{As_Of_Effective_Date}"",""value"":"""& Text(Today(), "yyyy-MM-dd") &"""}]}"
           scenarioName: msdyn_WorkdayHCMRuntimeEmployeeGetEmergencyContactInfo
+          requestParametersJson: |-
+            =JSON({
+              Employee_ID: Global.ESS_UserContext_Employee_Id,
+              As_Of_Effective_Date: Text(Today(), "yyyy-MM-dd")
+            }, JSONFormat.Compact)
 
-      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
+      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemReadSOAPExecution
       output:
         binding:
-          errorResponse: Topic.fetchErrorResponse
+          connectorStatus: Topic.fetchConnectorStatus
+          errorMessage: Topic.fetchErrorResponse
+          failureReason: Topic.fetchFailureReason
           isSuccess: Topic.fetchIsSuccess
-          workdayResponse: Topic.existingContactsResponse
+          responseJson: Topic.existingContactsResponse
+
+    - kind: ConditionGroup
+      id: check_fetch_success
+      conditions:
+        - id: fetch_failed
+          condition: =Topic.fetchIsSuccess = false
+          actions:
+            - kind: EndDialog
+              id: end_on_fetch_failure
 
     - kind: ParseValue
       id: parse_contacts
@@ -251,19 +139,18 @@ beginDialog:
               properties:
                 Emergency_Contact:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       Emergency_Contact_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             "@Primary": String
                             "@Priority": String
-                            Emergency_Contact_ID: String
 
                       Emergency_Contact_Reference:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             "@Descriptor": String
                             ID:
@@ -275,17 +162,17 @@ beginDialog:
 
                 Person_Reference:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       "@Descriptor": String
 
                 Personal_Data:
                   type:
-                    kind: Record
+                    kind: Table
                     properties:
                       Contact_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             Address_Data:
                               type:
@@ -294,13 +181,14 @@ beginDialog:
                                   "@Formatted_Address": String
                                   Address_Line_Data:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
+                                        "@Type": String
                                         "#text": String
 
                                   Country_Reference:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         ID:
                                           type:
@@ -311,7 +199,7 @@ beginDialog:
 
                                   Country_Region_Reference:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         ID:
                                           type:
@@ -320,32 +208,89 @@ beginDialog:
                                               "@type": String
                                               "#text": String
 
-                                  Municipality: String
-                                  Postal_Code: String
+                                  Municipality:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Postal_Code:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
 
                             Phone_Data:
                               type:
-                                kind: Record
+                                kind: Table
                                 properties:
                                   "@Tenant_Formatted_Phone": String
-                                  International_Phone_Code: String
-                                  Phone_Number: String
+                                  International_Phone_Code:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Phone_Device_Type_Reference:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        ID:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              "@type": String
+                                              "#text": String
+
+                                  Phone_Number:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Value: String
+
+                                  Usage_Data:
+                                    type:
+                                      kind: Table
+                                      properties:
+                                        Type_Data:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Type_Reference:
+                                                type:
+                                                  kind: Table
+                                                  properties:
+                                                    ID:
+                                                      type:
+                                                        kind: Table
+                                                        properties:
+                                                          "@type": String
+                                                          "#text": String
 
                       Name_Data:
                         type:
-                          kind: Record
+                          kind: Table
                           properties:
                             Legal_Name_Data:
                               type:
-                                kind: Record
+                                kind: Table
                                 properties:
                                   Name_Detail_Data:
                                     type:
-                                      kind: Record
+                                      kind: Table
                                       properties:
                                         "@Formatted_Name": String
-                                        First_Name: String
-                                        Last_Name: String
+                                        First_Name:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
+
+                                        Last_Name:
+                                          type:
+                                            kind: Table
+                                            properties:
+                                              Value: String
 
                 Related_Person_Relationship_Reference:
                   type:
@@ -367,29 +312,49 @@ beginDialog:
       variable: Topic.contactSelectionList
       value: |
         =ForAll(
-            Filter(
-                Topic.parsedContacts.EmergencyContacts,
-                !IsBlank(LookUp(ThisRecord.Emergency_Contact.Emergency_Contact_Reference.ID, '@type' = "WID").'#text')
-            ),
+          Topic.parsedContacts.EmergencyContacts As ParsedContact,
+          With(
             {
-                DisplayName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.'@Formatted_Name',
-                FirstName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.First_Name,
-                LastName: ThisRecord.Personal_Data.Name_Data.Legal_Name_Data.Name_Detail_Data.Last_Name,
-                Phone: ThisRecord.Personal_Data.Contact_Data.Phone_Data.'@Tenant_Formatted_Phone',
-                PhoneNumber: ThisRecord.Personal_Data.Contact_Data.Phone_Data.Phone_Number,
-                PhoneCountryCode: ThisRecord.Personal_Data.Contact_Data.Phone_Data.International_Phone_Code,
-                Address: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).'@Formatted_Address',
-                AddressLine1: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Address_Line_Data.'#text',
-                City: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Municipality,
-                PostalCode: First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Postal_Code,
-                StateProvince: LookUp(First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Country_Region_Reference.ID, '@type' = "Country_Region_ID").'#text',
-                CountryCode: LookUp(First(ThisRecord.Personal_Data.Contact_Data.Address_Data).Country_Reference.ID, '@type' = "ISO_3166-1_Alpha-3_Code").'#text',
-                RelationshipType: First(ThisRecord.Related_Person_Relationship_Reference).'@Descriptor',
-                RelationshipTypeID: LookUp(First(ThisRecord.Related_Person_Relationship_Reference).ID, '@type' = "Related_Person_Relationship_ID").'#text',
-                IsPrimary: ThisRecord.Emergency_Contact.Emergency_Contact_Data.'@Primary',
-                Priority: ThisRecord.Emergency_Contact.Emergency_Contact_Data.'@Priority',
-                WID: LookUp(ThisRecord.Emergency_Contact.Emergency_Contact_Reference.ID, '@type' = "WID").'#text'
-            }
+              emergencyContact: First(ParsedContact.Emergency_Contact),
+              personalData: First(ParsedContact.Personal_Data),
+              relationshipReference: First(ParsedContact.Related_Person_Relationship_Reference)
+            },
+            With(
+              {
+                emergencyContactData: First(emergencyContact.Emergency_Contact_Data),
+                emergencyContactReference: First(emergencyContact.Emergency_Contact_Reference),
+                nameDetail: First(First(First(personalData.Name_Data).Legal_Name_Data).Name_Detail_Data),
+                contactData: First(personalData.Contact_Data)
+              },
+              With(
+                {
+                  addressData: First(contactData.Address_Data),
+                  phoneData: First(contactData.Phone_Data)
+                },
+                {
+                  DisplayName: IfError(nameDetail.'@Formatted_Name', ""),
+                  FirstName: IfError(First(nameDetail.First_Name).Value, ""),
+                  LastName: IfError(First(nameDetail.Last_Name).Value, ""),
+                  Phone: IfError(phoneData.'@Tenant_Formatted_Phone', ""),
+                  PhoneNumber: IfError(First(phoneData.Phone_Number).Value, ""),
+                  PhoneCountryCode: IfError(First(phoneData.International_Phone_Code).Value, ""),
+                  PhoneDeviceType: IfError(LookUp(First(phoneData.Phone_Device_Type_Reference).ID, '@type' = "Phone_Device_Type_ID").'#text', ""),
+                  PhoneUsageType: IfError(LookUp(First(First(First(phoneData.Usage_Data).Type_Data).Type_Reference).ID, '@type' = "Communication_Usage_Type_ID").'#text', ""),
+                  Address: IfError(addressData.'@Formatted_Address', ""),
+                  AddressLine1: IfError(LookUp(addressData.Address_Line_Data, '@Type' = "ADDRESS_LINE_1").'#text', ""),
+                  City: IfError(First(addressData.Municipality).Value, ""),
+                  PostalCode: IfError(First(addressData.Postal_Code).Value, ""),
+                  StateProvince: IfError(LookUp(First(addressData.Country_Region_Reference).ID, '@type' = "Country_Region_ID").'#text', ""),
+                  CountryCode: IfError(LookUp(First(addressData.Country_Reference).ID, '@type' = "ISO_3166-1_Alpha-3_Code").'#text', ""),
+                  RelationshipType: IfError(relationshipReference.'@Descriptor', ""),
+                  RelationshipTypeID: IfError(LookUp(relationshipReference.ID, '@type' = "Related_Person_Relationship_ID").'#text', ""),
+                  IsPrimary: IfError(emergencyContactData.'@Primary', ""),
+                  Priority: IfError(emergencyContactData.'@Priority', ""),
+                  WID: IfError(LookUp(emergencyContactReference.ID, '@type' = "WID").'#text', "")
+                }
+              )
+            )
+          )
         )
 
     - kind: ConditionGroup
@@ -598,6 +563,12 @@ beginDialog:
                       variable: Topic.selectedContactData
                       value: =LookUp(Topic.contactSelectionList, WID = Topic.selectedContactWID)
 
+              elseActions:
+                - kind: SetVariable
+                  id: set_add_mode
+                  variable: Topic.isUpdateMode
+                  value: =false
+
             - kind: ConditionGroup
               id: handle_selection_delete
               conditions:
@@ -613,12 +584,6 @@ beginDialog:
                     - kind: GotoAction
                       id: goto_delete_confirmation
                       actionId: handle_delete_action
-
-              elseActions:
-                - kind: SetVariable
-                  id: set_add_mode
-                  variable: Topic.isUpdateMode
-                  value: =false
 
       elseActions:
         - kind: SetVariable
@@ -716,12 +681,130 @@ beginDialog:
             - kind: CancelAllDialogs
               id: country_cancel_all
 
-    # Step 2: Build filtered state/province choices based on selected country
+    - kind: SetVariable
+      id: init_state_province_choices
+      variable: Topic.stateProvinceChoices
+      value: |
+        =[
+          { title: "Alabama", value: "USA-AL", country: "USA" },
+          { title: "Alaska", value: "USA-AK", country: "USA" },
+          { title: "Arizona", value: "USA-AZ", country: "USA" },
+          { title: "Arkansas", value: "USA-AR", country: "USA" },
+          { title: "California", value: "USA-CA", country: "USA" },
+          { title: "Colorado", value: "USA-CO", country: "USA" },
+          { title: "Connecticut", value: "USA-CT", country: "USA" },
+          { title: "Delaware", value: "USA-DE", country: "USA" },
+          { title: "Florida", value: "USA-FL", country: "USA" },
+          { title: "Georgia", value: "USA-GA", country: "USA" },
+          { title: "Hawaii", value: "USA-HI", country: "USA" },
+          { title: "Idaho", value: "USA-ID", country: "USA" },
+          { title: "Illinois", value: "USA-IL", country: "USA" },
+          { title: "Indiana", value: "USA-IN", country: "USA" },
+          { title: "Iowa", value: "USA-IA", country: "USA" },
+          { title: "Kansas", value: "USA-KS", country: "USA" },
+          { title: "Kentucky", value: "USA-KY", country: "USA" },
+          { title: "Louisiana", value: "USA-LA", country: "USA" },
+          { title: "Maine", value: "USA-ME", country: "USA" },
+          { title: "Maryland", value: "USA-MD", country: "USA" },
+          { title: "Massachusetts", value: "USA-MA", country: "USA" },
+          { title: "Michigan", value: "USA-MI", country: "USA" },
+          { title: "Minnesota", value: "USA-MN", country: "USA" },
+          { title: "Mississippi", value: "USA-MS", country: "USA" },
+          { title: "Missouri", value: "USA-MO", country: "USA" },
+          { title: "Montana", value: "USA-MT", country: "USA" },
+          { title: "Nebraska", value: "USA-NE", country: "USA" },
+          { title: "Nevada", value: "USA-NV", country: "USA" },
+          { title: "New Hampshire", value: "USA-NH", country: "USA" },
+          { title: "New Jersey", value: "USA-NJ", country: "USA" },
+          { title: "New Mexico", value: "USA-NM", country: "USA" },
+          { title: "New York", value: "USA-NY", country: "USA" },
+          { title: "North Carolina", value: "USA-NC", country: "USA" },
+          { title: "North Dakota", value: "USA-ND", country: "USA" },
+          { title: "Ohio", value: "USA-OH", country: "USA" },
+          { title: "Oklahoma", value: "USA-OK", country: "USA" },
+          { title: "Oregon", value: "USA-OR", country: "USA" },
+          { title: "Pennsylvania", value: "USA-PA", country: "USA" },
+          { title: "Rhode Island", value: "USA-RI", country: "USA" },
+          { title: "South Carolina", value: "USA-SC", country: "USA" },
+          { title: "South Dakota", value: "USA-SD", country: "USA" },
+          { title: "Tennessee", value: "USA-TN", country: "USA" },
+          { title: "Texas", value: "USA-TX", country: "USA" },
+          { title: "Utah", value: "USA-UT", country: "USA" },
+          { title: "Vermont", value: "USA-VT", country: "USA" },
+          { title: "Virginia", value: "USA-VA", country: "USA" },
+          { title: "Washington", value: "USA-WA", country: "USA" },
+          { title: "West Virginia", value: "USA-WV", country: "USA" },
+          { title: "Wisconsin", value: "USA-WI", country: "USA" },
+          { title: "Wyoming", value: "USA-WY", country: "USA" },
+          { title: "District of Columbia", value: "USA-DC", country: "USA" },
+          { title: "Alberta", value: "CAN-AB", country: "CAN" },
+          { title: "British Columbia", value: "CAN-BC", country: "CAN" },
+          { title: "Manitoba", value: "CAN-MB", country: "CAN" },
+          { title: "New Brunswick", value: "CAN-NB", country: "CAN" },
+          { title: "Newfoundland and Labrador", value: "CAN-NL", country: "CAN" },
+          { title: "Northwest Territories", value: "CAN-NT", country: "CAN" },
+          { title: "Nova Scotia", value: "CAN-NS", country: "CAN" },
+          { title: "Nunavut", value: "CAN-NU", country: "CAN" },
+          { title: "Ontario", value: "CAN-ON", country: "CAN" },
+          { title: "Prince Edward Island", value: "CAN-PE", country: "CAN" },
+          { title: "Quebec", value: "CAN-QC", country: "CAN" },
+          { title: "Saskatchewan", value: "CAN-SK", country: "CAN" },
+          { title: "Yukon", value: "CAN-YT", country: "CAN" },
+          { title: "England", value: "GBR-ENG", country: "GBR" },
+          { title: "Scotland", value: "GBR-SCT", country: "GBR" },
+          { title: "Wales", value: "GBR-WLS", country: "GBR" },
+          { title: "Northern Ireland", value: "GBR-NIR", country: "GBR" },
+          { title: "Andaman and Nicobar Islands", value: "IND-AN", country: "IND" },
+          { title: "Andhra Pradesh", value: "IND-AP", country: "IND" },
+          { title: "Arunachal Pradesh", value: "IND-AR", country: "IND" },
+          { title: "Assam", value: "IND-AS", country: "IND" },
+          { title: "Bihar", value: "IND-BR", country: "IND" },
+          { title: "Chandigarh", value: "IND-CH", country: "IND" },
+          { title: "Chhattisgarh", value: "IND-CT", country: "IND" },
+          { title: "Dadra and Nagar Haveli", value: "IND-DN", country: "IND" },
+          { title: "Daman and Diu", value: "IND-DD", country: "IND" },
+          { title: "Delhi", value: "IND-DL", country: "IND" },
+          { title: "Goa", value: "IND-GA", country: "IND" },
+          { title: "Gujarat", value: "IND-GJ", country: "IND" },
+          { title: "Haryana", value: "IND-HR", country: "IND" },
+          { title: "Himachal Pradesh", value: "IND-HP", country: "IND" },
+          { title: "Jammu and Kashmir", value: "IND-JK", country: "IND" },
+          { title: "Jharkhand", value: "IND-JH", country: "IND" },
+          { title: "Karnataka", value: "IND-KA", country: "IND" },
+          { title: "Kerala", value: "IND-KL", country: "IND" },
+          { title: "Ladakh", value: "IN-LA", country: "IND" },
+          { title: "Lakshadweep", value: "IND-LD", country: "IND" },
+          { title: "Madhya Pradesh", value: "IND-MP", country: "IND" },
+          { title: "Maharashtra", value: "IND-MH", country: "IND" },
+          { title: "Manipur", value: "IND-MN", country: "IND" },
+          { title: "Meghalaya", value: "IND-ML", country: "IND" },
+          { title: "Mizoram", value: "IND-MZ", country: "IND" },
+          { title: "Nagaland", value: "IND-NL", country: "IND" },
+          { title: "Odisha", value: "IND-OR", country: "IND" },
+          { title: "Puducherry", value: "IND-PY", country: "IND" },
+          { title: "Punjab", value: "IND-PB", country: "IND" },
+          { title: "Rajasthan", value: "IND-RJ", country: "IND" },
+          { title: "Sikkim", value: "IND-SK", country: "IND" },
+          { title: "Tamil Nadu", value: "IND-TN", country: "IND" },
+          { title: "Tripura", value: "IND-TR", country: "IND" },
+          { title: "Uttar Pradesh", value: "IND-UP", country: "IND" },
+          { title: "Uttarakhand", value: "IND-UT", country: "IND" },
+          { title: "West Bengal", value: "IND-WB", country: "IND" },
+          { title: "Australian Capital Territory", value: "AU-ACT", country: "AUS" },
+          { title: "New South Wales", value: "AU-NSW", country: "AUS" },
+          { title: "Northern Territory", value: "AU-NT", country: "AUS" },
+          { title: "Queensland", value: "AU-QLD", country: "AUS" },
+          { title: "South Australia", value: "AU-SA", country: "AUS" },
+          { title: "Tasmania", value: "AU-TAS", country: "AUS" },
+          { title: "Victoria", value: "AU-VIC", country: "AUS" },
+          { title: "Western Australia", value: "AU-WA", country: "AUS" }
+        ]
+
     - kind: SetVariable
       id: set_filtered_state_choices
       displayName: Filter states by selected country
       variable: Topic.filteredStateProvinceChoices
-      value: =Filter(Global.StateProvinceChoices, country = Topic.countryCode)
+      value: =Filter(Topic.stateProvinceChoices, country = Topic.countryCode)
 
     # Map address country to default phone dial code
     - kind: SetVariable
@@ -860,7 +943,16 @@ beginDialog:
                 { title: "Home", value: "Home" },
                 { title: "Work", value: "Work" }
               ],
-              value: "Mobile",
+              value: If(
+                Topic.isUpdateMode,
+                Switch(
+                  Topic.selectedContactData.PhoneUsageType,
+                  "WORK", "Work",
+                  "HOME", If(Topic.selectedContactData.PhoneDeviceType = "Mobile", "Mobile", "Home"),
+                  If(Topic.selectedContactData.PhoneDeviceType = "Mobile", "Mobile", "Home")
+                ),
+                "Mobile"
+              ),
               spacing: "Medium"
             },
             {
@@ -943,7 +1035,7 @@ beginDialog:
                       isRequired: true,
                       errorMessage: "Please select a state/province.",
                       choices: If(CountRows(Topic.filteredStateProvinceChoices) > 0, ForAll(Topic.filteredStateProvinceChoices, { title: ThisRecord.title, value: ThisRecord.value }), [{ title: "N/A — enter details in Address field", value: "N_A" }]),
-                      value: If(Topic.isUpdateMode && !IsBlank(Topic.selectedContactData.StateProvince), Topic.selectedContactData.StateProvince, If(CountRows(Topic.filteredStateProvinceChoices) > 0, First(Topic.filteredStateProvinceChoices).value, "N_A"))
+                      value: If(Topic.isUpdateMode && !IsBlank(Topic.selectedContactData.StateProvince), If(!IsBlank(LookUp(Topic.filteredStateProvinceChoices, value = Topic.selectedContactData.StateProvince)), Topic.selectedContactData.StateProvince, ""), If(CountRows(Topic.filteredStateProvinceChoices) > 0, First(Topic.filteredStateProvinceChoices).value, "N_A"))
                     }
                   ]
                 }
@@ -1131,18 +1223,27 @@ beginDialog:
                       actions:
                         - kind: BeginDialog
                           id: execute_delete
-                          displayName: Execute Workday Delete
+                          displayName: Delete emergency contact through the SOAP adapter
                           input:
                             binding:
-                              parameters: ="{""params"":[{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """},{""key"":""{Emergency_Contact_WID}"",""value"":""" & Topic.selectedContactWID & """},{""key"":""{Priority}"",""value"":""" & Topic.selectedContactData.Priority & """},{""key"":""{Relationship_Type}"",""value"":""" & Topic.selectedContactData.RelationshipTypeID & """},{""key"":""{Comment}"",""value"":""Removing emergency contact via Copilot""}]}"
                               scenarioName: msdyn_WorkdayHCMRuntimeEmployeeDeleteEmergencyContact
+                              requestParametersJson: |-
+                                =JSON({
+                                  Employee_ID: Global.ESS_UserContext_Employee_Id,
+                                  Emergency_Contact_WID: Topic.selectedContactWID,
+                                  Priority: Topic.selectedContactData.Priority,
+                                  Relationship_Type: Topic.selectedContactData.RelationshipTypeID,
+                                  Comment: "Removing emergency contact via Copilot"
+                                }, JSONFormat.Compact)
 
-                          dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
+                          dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemWriteSOAPExecution
                           output:
                             binding:
-                              errorResponse: Topic.errorResponse
+                              connectorStatus: Topic.connectorStatus
+                              errorMessage: Topic.errorResponse
+                              failureReason: Topic.failureReason
                               isSuccess: Topic.isSuccess
-                              workdayResponse: Topic.workdayResponse
+                              responseJson: Topic.workdayResponse
 
                         - kind: ConditionGroup
                           id: report_delete_result
@@ -1154,7 +1255,7 @@ beginDialog:
                                 - kind: SetVariable
                                   id: set_delete_error_raw
                                   variable: Topic.deleteErrorRaw
-                                  value: =Topic.errorResponse
+                                  value: =Coalesce(Topic.errorResponse, Topic.failureReason, If(Topic.connectorStatus <> 0, "HTTP status " & Text(Topic.connectorStatus), ""), "The SOAP adapter returned an unsuccessful result without error details.")
 
                                 - kind: SetVariable
                                   id: parse_delete_error
@@ -1164,7 +1265,17 @@ beginDialog:
                                 - kind: SetVariable
                                   id: set_delete_error_display
                                   variable: Topic.deleteErrorDisplay
-                                  value: =If(IsBlank(Topic.deleteErrorParsed), "An unknown error occurred.", Topic.deleteErrorParsed)
+                                  value: |-
+                                    =If(
+                                      IsBlank(Topic.deleteErrorParsed),
+                                      JSON({
+                                        IsSuccess: Text(Topic.isSuccess),
+                                        FailureReason: If(IsBlank(Topic.failureReason), "not returned", Topic.failureReason),
+                                        ConnectorStatus: Text(Topic.connectorStatus),
+                                        ErrorMessage: If(IsBlank(Topic.errorResponse), "not returned", Topic.errorResponse)
+                                      }, JSONFormat.Compact),
+                                      Topic.deleteErrorParsed
+                                    )
 
                                 - kind: SendActivity
                                   id: delete_failure_msg
@@ -1231,6 +1342,24 @@ beginDialog:
           condition: =Topic.formActionId = "Submit"
           displayName: User submitted the form
           actions:
+            - kind: SetVariable
+              id: set_state_province_validity
+              variable: Topic.isStateProvinceValid
+              value: =!IsBlank(Topic.stateProvince) && CountIf(Topic.filteredStateProvinceChoices As Region, Region.value = Topic.stateProvince) > 0
+
+            - kind: ConditionGroup
+              id: validate_submitted_state_province
+              conditions:
+                - id: invalid_submitted_state_province
+                  condition: =Topic.isStateProvinceValid = false
+                  actions:
+                    - kind: SendActivity
+                      id: invalid_submitted_state_province_message
+                      activity: The selected state/province is not available for this address country. No changes were made. Please start the request again and select a state/province from the available options.
+
+                    - kind: EndDialog
+                      id: end_on_invalid_submitted_state_province
+
             - kind: ConditionGroup
               id: submit_to_workday
               conditions:
@@ -1240,34 +1369,79 @@ beginDialog:
                   actions:
                     - kind: BeginDialog
                       id: execute_update
-                      displayName: Execute Workday Update
+                      displayName: Update emergency contact through the SOAP adapter
                       input:
                         binding:
-                          parameters: ="{""params"":[{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """},{""key"":""{Emergency_Contact_WID}"",""value"":""" & Topic.selectedContactWID & """},{""key"":""{Effective_Date}"",""value"":"""& Text(Today(), "yyyy-MM-dd") &"""},{""key"":""{First_Name}"",""value"":""" & Topic.firstName & """},{""key"":""{Last_Name}"",""value"":""" & Topic.lastName & """},{""key"":""{Primary}"",""value"":""" & Topic.isPrimaryContact & """},{""key"":""{Priority}"",""value"":""" & If(Topic.isPrimaryContact = "true", "1", Topic.priority) & """},{""key"":""{Relationship_Type}"",""value"":""" & Topic.relationshipType & """},{""key"":""{Phone_Number}"",""value"":""" & Topic.phoneNumber & """},{""key"":""{Phone_Device_Type}"",""value"":""" & Topic.phoneDeviceType & """},{""key"":""{Phone_Country_Code}"",""value"":""" & Last(Split(Topic.phoneCountryCode, "_")).Value & """},{""key"":""{Address_Line_1}"",""value"":""" & Topic.addressLine1 & """},{""key"":""{City}"",""value"":""" & Topic.city & """},{""key"":""{State_Province}"",""value"":""" & Topic.stateProvince & """},{""key"":""{Postal_Code}"",""value"":""" & Topic.postalCode & """},{""key"":""{Country_Code}"",""value"":""" & Topic.countryCode & """},{""key"":""{Address_Country_Code}"",""value"":""" & Topic.countryCode & """},{""key"":""{Comment}"",""value"":""Updating emergency contact""}]}"
                           scenarioName: msdyn_WorkdayHCMRuntimeEmployeeUpdateEmergencyContact
+                          requestParametersJson: |-
+                            =JSON({
+                              Employee_ID: Global.ESS_UserContext_Employee_Id,
+                              Emergency_Contact_WID: Topic.selectedContactWID,
+                              Effective_Date: Text(Today(), "yyyy-MM-dd"),
+                              First_Name: Topic.firstName,
+                              Last_Name: Topic.lastName,
+                              Primary: Topic.isPrimaryContact,
+                              Priority: If(Topic.isPrimaryContact = "true", "1", Topic.priority),
+                              Relationship_Type: Topic.relationshipType,
+                              Phone_Number: Topic.phoneNumber,
+                              Phone_Device_Type: If(Topic.phoneDeviceType = "Mobile", "Mobile", Coalesce(Topic.selectedContactData.PhoneDeviceType, "Mobile")),
+                              Phone_Usage_Type: Switch(Topic.phoneDeviceType, "Home", "HOME", "Work", "WORK", Coalesce(Topic.selectedContactData.PhoneUsageType, "HOME")),
+                              Phone_Country_Code: Last(Split(Topic.phoneCountryCode, "_")).Value,
+                              Address_Line_1: Topic.addressLine1,
+                              City: Topic.city,
+                              State_Province: Topic.stateProvince,
+                              Postal_Code: Topic.postalCode,
+                              Country_Code: Topic.countryCode,
+                              Address_Country_Code: Topic.countryCode,
+                              Comment: "Updating emergency contact"
+                            }, JSONFormat.Compact)
 
-                      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
+                      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemWriteSOAPExecution
                       output:
                         binding:
-                          errorResponse: Topic.errorResponse
+                          connectorStatus: Topic.connectorStatus
+                          errorMessage: Topic.errorResponse
+                          failureReason: Topic.failureReason
                           isSuccess: Topic.isSuccess
-                          workdayResponse: Topic.workdayResponse
+                          responseJson: Topic.workdayResponse
 
               elseActions:
                 - kind: BeginDialog
                   id: execute_add
-                  displayName: Execute Workday Add
+                  displayName: Add emergency contact through the SOAP adapter
                   input:
                     binding:
-                      parameters: ="{""params"":[{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """},{""key"":""{Effective_Date}"",""value"":"""& Text(Today(), "yyyy-MM-dd") &"""},{""key"":""{First_Name}"",""value"":""" & Topic.firstName & """},{""key"":""{Last_Name}"",""value"":""" & Topic.lastName & """},{""key"":""{Primary}"",""value"":""" & Topic.isPrimaryContact & """},{""key"":""{Priority}"",""value"":""" & If(Topic.isPrimaryContact = "true", "1", Topic.priority) & """},{""key"":""{Relationship_Type}"",""value"":""" & Topic.relationshipType & """},{""key"":""{Phone_Number}"",""value"":""" & Topic.phoneNumber & """},{""key"":""{Phone_Device_Type}"",""value"":""" & Topic.phoneDeviceType & """},{""key"":""{Phone_Country_Code}"",""value"":""" & Last(Split(Topic.phoneCountryCode, "_")).Value & """},{""key"":""{Address_Line_1}"",""value"":""" & Topic.addressLine1 & """},{""key"":""{City}"",""value"":""" & Topic.city & """},{""key"":""{State_Province}"",""value"":""" & Topic.stateProvince & """},{""key"":""{Postal_Code}"",""value"":""" & Topic.postalCode & """},{""key"":""{Country_Code}"",""value"":""" & Topic.countryCode & """},{""key"":""{Address_Country_Code}"",""value"":""" & Topic.countryCode & """},{""key"":""{Comment}"",""value"":""Adding emergency contact""}]}"
                       scenarioName: msdyn_WorkdayHCMRuntimeEmployeeAddEmergencyContact
+                      requestParametersJson: |-
+                        =JSON({
+                          Employee_ID: Global.ESS_UserContext_Employee_Id,
+                          Effective_Date: Text(Today(), "yyyy-MM-dd"),
+                          First_Name: Topic.firstName,
+                          Last_Name: Topic.lastName,
+                          Primary: Topic.isPrimaryContact,
+                          Priority: If(Topic.isPrimaryContact = "true", "1", Topic.priority),
+                          Relationship_Type: Topic.relationshipType,
+                          Phone_Number: Topic.phoneNumber,
+                          Phone_Device_Type: "Mobile",
+                          Phone_Usage_Type: Switch(Topic.phoneDeviceType, "Work", "WORK", "HOME"),
+                          Phone_Country_Code: Last(Split(Topic.phoneCountryCode, "_")).Value,
+                          Address_Line_1: Topic.addressLine1,
+                          City: Topic.city,
+                          State_Province: Topic.stateProvince,
+                          Postal_Code: Topic.postalCode,
+                          Country_Code: Topic.countryCode,
+                          Address_Country_Code: Topic.countryCode,
+                          Comment: "Adding emergency contact"
+                        }, JSONFormat.Compact)
 
-                  dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
+                  dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemWriteSOAPExecution
                   output:
                     binding:
-                      errorResponse: Topic.errorResponse
+                      connectorStatus: Topic.connectorStatus
+                      errorMessage: Topic.errorResponse
+                      failureReason: Topic.failureReason
                       isSuccess: Topic.isSuccess
-                      workdayResponse: Topic.workdayResponse
+                      responseJson: Topic.workdayResponse
 
             - kind: ConditionGroup
               id: report_result
@@ -1279,7 +1453,7 @@ beginDialog:
                     - kind: SetVariable
                       id: set_submit_error_raw
                       variable: Topic.submitErrorRaw
-                      value: =Topic.errorResponse
+                      value: =Coalesce(Topic.errorResponse, Topic.failureReason, If(Topic.connectorStatus <> 0, "HTTP status " & Text(Topic.connectorStatus), ""), "The SOAP adapter returned an unsuccessful result without error details.")
 
                     - kind: SetVariable
                       id: parse_submit_error
@@ -1289,7 +1463,17 @@ beginDialog:
                     - kind: SetVariable
                       id: set_submit_error_display
                       variable: Topic.submitErrorDisplay
-                      value: =If(IsBlank(Topic.submitErrorParsed), "An unknown error occurred.", Topic.submitErrorParsed)
+                      value: |-
+                        =If(
+                          IsBlank(Topic.submitErrorParsed),
+                          JSON({
+                            IsSuccess: Text(Topic.isSuccess),
+                            FailureReason: If(IsBlank(Topic.failureReason), "not returned", Topic.failureReason),
+                            ConnectorStatus: Text(Topic.connectorStatus),
+                            ErrorMessage: If(IsBlank(Topic.errorResponse), "not returned", Topic.errorResponse)
+                          }, JSONFormat.Compact),
+                          Topic.submitErrorParsed
+                        )
 
                     - kind: SetVariable
                       id: set_failure_msg_text
