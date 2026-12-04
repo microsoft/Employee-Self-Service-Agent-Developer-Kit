@@ -1568,6 +1568,200 @@ def test_controller_rejects_non_string_invalid_field_names(
         )
 
 
+@pytest.fixture
+def entra_evidence_store(tmp_path):
+    from workday_connect_store import WorkdayConnectStore
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", {
+        "entraTenantId": "00000000-0000-0000-0000-000000000000",
+        "workdayTenant": "contoso_impl",
+    })
+    _complete_preflight(store)
+    _advance_administrator_to_completion(store, "entra")
+    store.record_administrator_progress(
+        "entra", "collecting-evidence", valid_fields=_entra_partial_evidence(),
+    )
+    return store
+
+
+@pytest.mark.parametrize("change", ["changed", "invalidated", "malformed"])
+def test_uri_correction_requires_fresh_confirmation(entra_evidence_store, change):
+    import workday_connect
+    from workday_connect_contract_common import WorkdayConnectContractError
+
+    store = entra_evidence_store
+    original = _entra_partial_evidence()
+    uri = (
+        "http://www.workday.com/contoso_impl"
+        if change == "changed" else original["applicationIdUri"]
+    )
+    correction = (
+        {"invalidFields": ["applicationIdUri"]}
+        if change == "invalidated" else {
+            "fields": {
+                "applicationIdUri": "not-a-uri" if change == "malformed" else uri,
+            },
+        }
+    )
+    result = workday_connect._record_administrator_evidence(
+        SimpleNamespace(
+            phase="entra", evidence_file=None, evidence_json=json.dumps(correction),
+        ),
+        store,
+    )
+    assert ("applicationIdUri" in result["invalidFields"]) == (change != "changed")
+    assert "applicationIdUri" in result["outstandingFields"]
+    partial = store.load()["phases"]["entra"]["administrator"]["partialEvidence"]
+    assert "applicationIdUri" not in partial["entraChecks"]
+    assert partial["entraChecks"] == {
+        key: value for key, value in original["entraChecks"].items()
+        if key != "applicationIdUri"
+    }
+    assert partial["certificateThumbprint"] == original["certificateThumbprint"]
+    assert partial["applicationId"] == original["applicationId"]
+    if change == "changed":
+        assert partial["applicationIdUri"] == uri
+
+    store.record_administrator_progress(
+        "entra", "collecting-evidence",
+        valid_fields={"applicationDisplayName": "Workday"},
+    )
+    if change != "changed":
+        assert "applicationIdUri" in (
+            store.load()["phases"]["entra"]["administrator"]["invalidFields"]
+        )
+    before = store.load()
+    args = SimpleNamespace(verification_file=None, verification_json="{}")
+    with pytest.raises(WorkdayConnectContractError, match="applicationIdUri"):
+        workday_connect._record_entra(args, store)
+    assert store.load() == before
+
+    check = {
+        **original["entraChecks"]["applicationIdUri"], "observedValue": uri,
+    }
+    result = workday_connect._record_administrator_evidence(
+        SimpleNamespace(
+            phase="entra", evidence_file=None,
+            evidence_json=json.dumps({
+                "fields": {"entraChecks": {"applicationIdUri": check}},
+            }),
+        ),
+        store,
+    )
+    assert "applicationIdUri" not in result["invalidFields"]
+    assert workday_connect._record_entra(args, store)["verified"] is True
+    assert store.load()["identifiers"]["entraAppIdUri"] == uri
+
+
+@pytest.mark.parametrize("stale", ["invalid", "missing", "different"])
+@pytest.mark.parametrize("submission", [{}, {"checks": {"samlMode": {
+    "outcome": "verified", "provenance": "microsoft-graph",
+}}}])
+def test_entra_finalization_rejects_stale_saved_uri(
+    entra_evidence_store, stale, submission,
+):
+    import workday_connect
+    from workday_connect_contract_common import WorkdayConnectContractError
+
+    store = entra_evidence_store
+    state = store.load()
+    for container in [state, *state["targets"].values()]:
+        if container is None:
+            continue
+        administrator = container["phases"]["entra"]["administrator"]
+        if stale == "invalid":
+            administrator["partialEvidence"].pop("applicationIdUri")
+            administrator["invalidFields"] = ["applicationIdUri"]
+        elif stale == "missing":
+            administrator["partialEvidence"].pop("applicationIdUri")
+        else:
+            administrator["partialEvidence"]["applicationIdUri"] = (
+                "http://www.workday.com/contoso_impl"
+            )
+    store.config_path.write_text(json.dumps(state), encoding="utf-8")
+    before = store.load()
+    with pytest.raises(WorkdayConnectContractError, match="applicationIdUri"):
+        workday_connect._record_entra(
+            SimpleNamespace(
+                verification_file=None, verification_json=json.dumps(submission),
+            ),
+            store,
+        )
+    assert store.load() == before
+
+    uri = "http://www.workday.com/contoso_impl"
+    assert workday_connect._record_entra(
+        SimpleNamespace(
+            verification_file=None, verification_json=json.dumps({
+                "checks": {"applicationIdUri": {
+                    "outcome": "confirmed",
+                    "provenance": "administrator-attestation",
+                    "observedValue": uri,
+                }},
+            }),
+        ),
+        store,
+    )["verified"] is True
+    assert store.load()["identifiers"]["entraAppIdUri"] == uri
+
+
+def test_uri_change_accepts_matching_confirmation_in_same_submission(
+    entra_evidence_store,
+):
+    import workday_connect
+
+    uri = "http://www.workday.com/contoso_impl"
+    result = workday_connect._record_administrator_evidence(
+        SimpleNamespace(
+            phase="entra", evidence_file=None, evidence_json=json.dumps({
+                "fields": {
+                    "applicationIdUri": uri,
+                    "entraChecks": {"applicationIdUri": {
+                        "outcome": "confirmed",
+                        "provenance": "administrator-attestation",
+                        "observedValue": uri,
+                    }},
+                },
+            }),
+        ),
+        entra_evidence_store,
+    )
+    assert result["invalidFields"] == []
+    assert workday_connect._record_entra(
+        SimpleNamespace(verification_file=None, verification_json="{}"),
+        entra_evidence_store,
+    )["verified"] is True
+    assert entra_evidence_store.load()["identifiers"]["entraAppIdUri"] == uri
+
+
+def test_reentering_invalid_uri_cannot_restore_stale_confirmation(entra_evidence_store):
+    import workday_connect
+    from workday_connect_contract_common import WorkdayConnectContractError
+
+    store = entra_evidence_store
+    state = store.load()
+    for container in [state, *state["targets"].values()]:
+        if container is None:
+            continue
+        administrator = container["phases"]["entra"]["administrator"]
+        administrator["partialEvidence"].pop("applicationIdUri")
+        administrator["invalidFields"] = ["applicationIdUri"]
+    store.config_path.write_text(json.dumps(state), encoding="utf-8")
+
+    store.record_administrator_progress(
+        "entra", "collecting-evidence",
+        valid_fields={"applicationIdUri": _entra_partial_evidence()["applicationIdUri"]},
+    )
+    saved = store.load()["phases"]["entra"]["administrator"]["partialEvidence"]
+    assert "applicationIdUri" not in saved["entraChecks"]
+    with pytest.raises(WorkdayConnectContractError, match="applicationIdUri"):
+        workday_connect._record_entra(
+            SimpleNamespace(verification_file=None, verification_json="{}"), store,
+        )
+
+
 def test_entra_finalization_uses_retained_partial_evidence_and_replays(
     tmp_path: Path,
 ) -> None:

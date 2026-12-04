@@ -396,9 +396,20 @@ def _merge_entra_verification(
 ) -> dict[str, Any]:
     scope = state.get("scope") or {}
     expected_tenant_id = str(scope.get("entraTenantId") or "").strip()
-    partial = dict(
-        state["phases"]["entra"]["administrator"]["partialEvidence"]
-    )
+    administrator = state["phases"]["entra"]["administrator"]
+    partial = dict(administrator["partialEvidence"])
+    retained_checks = partial.get("entraChecks")
+    if isinstance(retained_checks, Mapping):
+        retained_checks = dict(retained_checks)
+        uri_check = retained_checks.get("applicationIdUri") or {}
+        if (
+            {"applicationIdUri", "entraChecks"}
+            & set(administrator["invalidFields"])
+            or not partial.get("applicationIdUri")
+            or partial["applicationIdUri"] != uri_check.get("observedValue")
+        ):
+            retained_checks.pop("applicationIdUri", None)
+        partial["entraChecks"] = retained_checks
     supplied_application = verification.get("application")
     if (
         isinstance(supplied_application, Mapping)

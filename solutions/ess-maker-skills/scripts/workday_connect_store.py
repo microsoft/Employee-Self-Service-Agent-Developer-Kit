@@ -1551,6 +1551,14 @@ class WorkdayConnectStore:
                     for key in ("applicationId", "selectedDirectoryId")
                 ):
                     partial.clear()
+                retained_checks = partial.get("entraChecks") or {}
+                if (
+                    {"applicationIdUri", "entraChecks"}
+                    & set(administrator["invalidFields"])
+                    or partial.get("applicationIdUri")
+                    != (retained_checks.get("applicationIdUri") or {}).get("observedValue")
+                ):
+                    retained_checks.pop("applicationIdUri", None)
                 if isinstance(incoming.get("entraChecks"), Mapping):
                     incoming["entraChecks"] = {
                         **(partial.get("entraChecks") or {}),
@@ -1559,9 +1567,32 @@ class WorkdayConnectStore:
             partial.update(incoming)
             for field in requested_invalid:
                 administrator["partialEvidence"].pop(field, None)
-            administrator["invalidFields"] = list(
-                dict.fromkeys(requested_invalid)
-            )
+            outstanding = list(requested_invalid)
+            if phase_id == "entra":
+                checks = partial.get("entraChecks") or {}
+                uri_check = checks.get("applicationIdUri") or {}
+                uri_invalid = (
+                    "applicationIdUri" in requested_invalid
+                    or (
+                        "applicationIdUri" in administrator["invalidFields"]
+                        and "applicationIdUri" not in incoming
+                    )
+                )
+                if (
+                    uri_invalid
+                    or (
+                        uri_check
+                        and (
+                            not partial.get("applicationIdUri")
+                            or partial["applicationIdUri"]
+                            != uri_check.get("observedValue")
+                        )
+                    )
+                ):
+                    checks.pop("applicationIdUri", None)
+                if uri_invalid:
+                    outstanding.append("applicationIdUri")
+            administrator["invalidFields"] = list(dict.fromkeys(outstanding))
             administrator["substage"] = substage
             administrator["updatedAt"] = utc_now()
             if phase["status"] in {
@@ -2207,6 +2238,14 @@ class WorkdayConnectStore:
                         definition.identifier.value
                     ]
                 )
+                captured_fields = set(administrator["partialEvidence"])
+                if definition.identifier.value == "entra":
+                    partial = administrator["partialEvidence"]
+                    uri_check = (partial.get("entraChecks") or {}).get(
+                        "applicationIdUri"
+                    ) or {}
+                    if partial.get("applicationIdUri") != uri_check.get("observedValue"):
+                        captured_fields.discard("applicationIdUri")
                 phase_status["administrator"] = {
                     "substage": administrator["substage"],
                     "capturedFields": sorted(
@@ -2216,8 +2255,7 @@ class WorkdayConnectStore:
                         administrator["invalidFields"]
                     ),
                     "outstandingFields": sorted(
-                        required_fields
-                        - administrator["partialEvidence"].keys()
+                        required_fields - captured_fields
                     ),
                 }
             phases.append(phase_status)
