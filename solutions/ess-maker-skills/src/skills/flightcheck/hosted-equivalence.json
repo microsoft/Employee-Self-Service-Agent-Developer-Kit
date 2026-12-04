@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "reviewedCatalogVersion": "v2",
+  "compatibilityReference": "hosted-checks.md",
+  "resultContracts": ["diagnostic"],
+  "checks": {},
+  "blockedChecks": {
+    "DA-AGENT-001": ["B2", "C4"],
+    "DA-CONTENT-001": ["B2", "C1"],
+    "PRE-MAKER-LICENSE-001": ["hostedOnly"],
+    "PRE-ENVIRONMENT-MAKER-001": ["hostedOnly", "C7"],
+    "WD-FLOW-HISTORY-001": ["C2", "C5"],
+    "WD-RUN-001": ["C2"],
+    "WD-LITMUS-001": ["hostedOnly", "C9"]
+  }
+}

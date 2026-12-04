@@ -87,7 +87,10 @@ The selected entry point owns any metadata checks and missing-state handling.
   skill discovers workspace-level sets without setup and agent-owned sets when
   configuration is available. Deleting deployed sets still requires setup.
 - If the user typed `/flightcheck` or explicitly asked to validate setup or
-  environment readiness, follow the **FlightCheck entry contract** below.
+  environment readiness, read `src/skills/flightcheck/SKILL.md` first. It owns
+  backend selection. Apply the **FlightCheck entry contract** below only when
+  it selects the direct local route. Hosted execution uses the selected target
+  and authenticated host context without a local setup-completion gate.
 - If the user typed `/manage-topics` or its compatibility alias `/topic-actions`,
   explicitly asked to manage ESS topic-set states, enable or disable whole ESS
   topic sets, list their current states, or undo earlier Manage topics changes,
@@ -256,6 +259,10 @@ It only takes a couple minutes.
 **End message.**
 
 #### FlightCheck entry contract
+
+This is the direct **local** FlightCheck admission contract. The shared skill
+selects a backend first. Do not apply this contract to hosted assessments or
+to checkpoint batches called from an already-running Setup or Connect flow.
 
 Read `.local/config.json` and resolve its `activeAgent` to the canonical agent
 whose `agent.workspace_slug` matches. Apply the first matching state:
@@ -772,11 +779,13 @@ and selected deployed agent's required `titleId`. The tenant is token-derived;
 the title is not an audience group or author permission. Do not call an Org
 Announcements MCP tool from a generic flow.
 
-**FlightCheck results rendering:** When presenting `/flightcheck` results (Step 3
+**FlightCheck results rendering (local backend only):** When presenting `/flightcheck` results (Step 3
 of `src/skills/flightcheck/SKILL.md`), read `results.json` from the executed run's
 output directory (`--output`, or the CLI default when omitted), and link
 `report.html` from that same directory. For the focused Workday litmus run,
 use `workspace/flightcheck/workday-litmus`, not the previous full-suite folder.
+Hosted assessments follow `src/skills/flightcheck/hosted.md` and use only their
+inline service findings; never read or open a local report for that route.
 Use your file-reading tool and format the summary banner and tables **yourself,
 directly in the chat reply**. Do NOT write or execute any script (`.py`, `.js`,
 `.ps1`, shell one-liner, etc.) to parse the JSON, build the tables, or print the
