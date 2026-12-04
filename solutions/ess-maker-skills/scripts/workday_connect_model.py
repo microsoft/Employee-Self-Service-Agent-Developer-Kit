@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import uuid
 
 
-STATE_SCHEMA_VERSION = 12
+STATE_SCHEMA_VERSION = 13
 CONTROLLER_CONTRACT_VERSION = 4
 CATALOG_PATH = Path(__file__).with_name("workday_connect_catalog.json")
 LIFECYCLE_JOURNAL_MAX_EVENTS = 200
@@ -117,9 +117,7 @@ PHASE_DEFINITIONS = (
         what_happens=(
             "Confirm the selected ESS HR agent, Power Platform environment, "
             "and maker account.",
-            "Reuse setup-complete capacity evidence and verify direct "
-            "Dataverse access to the selected environment.",
-            "Select the supported Workday package without installing it yet.",
+            "Verify native-agent access, local tooling, and workspace readiness.",
         ),
         prerequisite=None,
     ),
@@ -153,11 +151,8 @@ PHASE_DEFINITIONS = (
         identifier=Phase.CONNECTIONS,
         title="Connections",
         what_happens=(
-            "Install or verify the supported Workday package in the selected "
-            "environment.",
-            "Find or guide creation of the Workday and Microsoft Dataverse "
-            "connections in the selected environment.",
-            "Use the verified Workday values and confirm both connections are "
+            "Find or guide creation of the native Workday connection in the selected environment.",
+            "Use the verified Workday values and confirm the connection is "
             "live before runtime configuration.",
         ),
         prerequisite=Phase.WORKDAY_ADMIN,
@@ -166,9 +161,8 @@ PHASE_DEFINITIONS = (
         identifier=Phase.RUNTIME,
         title="Runtime configuration",
         what_happens=(
-            "Preview and approve the exact Workday runtime changes.",
-            "Bind connections, activate required flows, configure permissions "
-            "and employee context, and enable the Workday topics.",
+            "Bind the native Workday connector in Copilot Studio.",
+            "Verify end-user authentication and employee context, and enable the Workday topics.",
             "Reread the agent and preserve any remaining blocker for safe "
             "resume.",
         ),
@@ -202,17 +196,13 @@ PHASE_REQUIRED_ACTIONS = {
     ),
     Phase.WORKDAY_ADMIN.value: frozenset({"administrator-response-validated"}),
     Phase.CONNECTIONS.value: frozenset(
-        {"verify-package", "physical-connections-verified"}
+        {"physical-connections-verified"}
     ),
     Phase.RUNTIME.value: frozenset(
         {
-            "connection-references-bound",
-            "runtime-flows-active",
-            "delegated-authorization-configured",
             "runtime-template-configured",
             "user-context-v2-configured",
-            "agent-parameter-sharing-verified",
-            "flow-attachment-confirmed",
+            "connector-binding-confirmed",
             "workday-topics-activated",
         }
     ),
@@ -406,8 +396,6 @@ def load_catalog(path: Path = CATALOG_PATH) -> dict[str, Any]:
         "provider",
         "supportedAgents",
         "unsupportedAgents",
-        "packages",
-        "connectionReferences",
     }
     missing = sorted(required - catalog.keys())
     if missing:
@@ -569,7 +557,7 @@ def _target_identity_from_scope(
     agent_id = str(agent.get("botId") or "")
     return {
         "environmentId": str(scope.get("environmentId") or ""),
-        "environmentUrl": str(scope.get("dataverseUrl") or ""),
+        "environmentUrl": str(scope.get("environmentUrl") or ""),
         "tenantId": str(scope.get("entraTenantId") or ""),
         "agentId": agent_id,
         "agentSchemaName": str(agent.get("schemaName") or ""),
@@ -1597,8 +1585,8 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         "test", "prod",
     }:
         what_happens[1] = (
-            "Bind connections, activate required flows, configure permissions "
-            "and employee context, and verify the promoted Workday topic state "
+            "Verify native connector binding, employee authentication and "
+            "employee context, and verify the promoted Workday topic state "
             "without changing it."
         )
     return {

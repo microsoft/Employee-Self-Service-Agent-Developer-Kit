@@ -10,25 +10,25 @@ DEV, TEST, and PROD target. Use
 `scripts/workday_connect.py` and
 `.local/connect/workday-da/config.json` internally; do not create, copy,
 update, or infer status from a Markdown checklist.
-Use `shared/config-schema.md` as the internal state and migration reference;
+Use `shared/config-schema.md` as the internal state reference;
 it is not a customer-executed phase and must not be shown as an extra step.
 
 ## Safety contract
 
 - Support only the active native ESS HR agent recorded by `/setup`. Classic DA
   and ESS IT agents are outside this lifecycle. The controller verifies the
-  exact agent, workspace materialization, architecture, and Dataverse
+  exact agent, workspace materialization, architecture, and Power Platform
   environment during preflight.
 - Never ask for a Workday password, client secret, access token, refresh token,
   cookie, certificate private key, or certificate body in chat.
-- Explain an authentication prompt before launching it. PAC, Dataverse,
-  connector OAuth, and Agent Builder are separate credential stores; a prompt
+- Explain an authentication prompt before launching it. Native Power Platform,
+  connector OAuth, and Agent Builder may use separate API audiences; a prompt
   for a different store is expected, but a valid store must not be prompted
   twice for the same account and session. The guided Microsoft Entra phase
   must not authenticate the maker to Graph.
-- Preview the exact target and actions before approval. After approval, verify
-  the plan hash immediately before every mutation. If discovery or scope
-  changes, discard the approval and show the new plan.
+- Use the corresponding guarded action to preview the exact target and actions
+  before approval, and revalidate that scope before every mutation. If discovery
+  or scope changes, discard the approval and repeat the scoped preview.
 - After every mutation, reread the target and persist evidence only after the
   verified result matches the approved plan.
 - Never diagnose a permission problem from a guess. Show the API, CLI, or
@@ -71,11 +71,16 @@ it applies, without repeating it in surrounding prose.
 
 Translate internal outcomes into plain language. For example, say **all
 Workday topics are enabled**, not that component `state` and `status` are
-`Active`. Topic metadata diagnostics are support context and must not be
-translated into a missing-package, missing-flow, or runtime-failure claim by
-themselves. Never show `CloudFlow NotFound`, `MinimalBot`, component-map,
-native-definition terminology, raw command output, tracebacks, encoding
-errors, or internal identifiers in a customer message.
+`Active`.
+
+### Diagnostic handling
+
+Retain topic metadata diagnostics as internal support context. Use the
+controller's live verification result to determine success, failure, and the
+next action; metadata diagnostics alone do not establish runtime failure.
+Never show `MinimalBot`, component-map, native-definition terminology, raw
+command output, tracebacks, encoding errors, or internal identifiers in a
+customer message.
 
 Read `WORKDAY_CONNECT_RESULT_JSON` directly. Do not create an ad hoc Python or
 PowerShell formatter merely to render controller status. If an internal
@@ -92,11 +97,11 @@ Describe each action according to who actually performs it:
 
 | Phase                 | What the skill can do                                                                                                                                                                                                         | What remains a user or administrator action                                                                             |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Preflight             | Verify the selected agent, environment, account, and supported Workday package choice without installing it                                                                                                                   | Complete Microsoft sign-in and choose an environment when no exact URL is known                                         |
+| Preflight             | Verify the selected agent, environment, and account without changing the environment                                                                                                                                          | Complete Microsoft sign-in and choose an environment when no exact target is known                                      |
 | Microsoft Entra       | Generate one guided administrator handoff, validate the returned non-secret target and configuration evidence, and record it                                                                                                  | Identify the exact application, create or change it in the portal, and return the requested evidence                    |
 | Workday administrator | Generate the handoff, validate returned non-secret values, derive endpoints, and record evidence                                                                                                                              | Change SAML, OAuth, API-client, certificate, or authentication-policy settings in Workday                               |
-| Connections           | After approval, install or verify the Workday package, then record the reviewed physical-connection readiness evidence                                                                                                        | Approve package installation, create connector connections, and complete connector OAuth                                |
-| Runtime               | After approval, bind the Workday connections, activate the package flows and configure required runtime permissions; author topic routing and enable Workday topics only in Development, and verify inherited topic state and wiring read-only in Test/Production | Connect flows to the agent and enable parameter sharing in Copilot Studio when those settings require maker interaction |
+| Connections           | Record the reviewed Workday connection readiness evidence                                                                                                                                                                     | Create the Workday connection and complete connector OAuth                                                              |
+| Runtime               | Verify native binding; author topic routing and enable Workday topics only in Development, and verify inherited topic state and wiring read-only in Test/Production                                                                                               | Connect Workday to the agent and confirm end-user authentication in Copilot Studio                                      |
 | Maker validation      | Guide and record one successful pre-publish maker smoke test, then close the guided lifecycle                                                                                                                                    | Test once in the Copilot Studio Test pane without publishing                                                                                                         |
 
 Never say "I changed," "I configured," "I enabled," or "I updated" for a
@@ -107,7 +112,7 @@ command succeeded and the target was reread.
 ## Tenant foundation and deployment scope
 
 Treat the Entra and Workday configuration as a reusable tenant foundation.
-Treat package installation, physical connections, runtime flow wiring, native
+Treat native connector bindings, physical connections, runtime topic wiring, native
 topics, and maker validation as environment-and-agent-specific deployment
 work. Publishing and non-maker validation happen after this guided lifecycle.
 
@@ -171,8 +176,8 @@ promotion but does not promote or publish an agent. Open the source agent's
 known Copilot Studio link, identify its current realm, and direct the maker
 responsible for agent deployment to complete the organization's approved
 promotion process. Use documented native DA instructions when available;
-never invent portal controls or substitute Dataverse solution export/import
-or publishing for realm promotion.
+preserve the distinction between realm promotion and publishing, and use only
+verified portal controls.
 
 If promotion completion is unknown, ask with `vscode_askQuestions`:
 
@@ -224,15 +229,15 @@ not an empty response or internal-process narration.
 
    Use `--environment` only when automatic discovery requests a selection.
 
-Do not ask the maker for an environment ID, BotId, flow ID, authorization team
-name, ALM family ID, or deployed commit. The controller obtains and verifies
-those values. A URL is acceptable only as the maker's friendly environment
+Do not ask the maker for an environment ID, BotId, ALM family ID, or deployed
+commit. The controller obtains and verifies those values. A URL is acceptable
+only as the maker's friendly environment
 selection when automatic proof is insufficient.
 
 Promoted-target discovery must prove the exact sibling realm, direct agent
 identity, ALM family, supported schema, deployed commit, tenant, environment,
-and Dataverse URL. It then activates an independent realm snapshot and reuses
-the verified tenant foundation. Package readiness, physical connections,
+and native environment identity. It then activates an independent realm snapshot and reuses
+the verified tenant foundation. Connector readiness, physical connections,
 runtime wiring, topics, and Maker validation remain target-specific and must
 be completed separately in that active realm.
 
@@ -249,7 +254,7 @@ If discovery fails, preserve the active realm and all completed administrator
 work. Show the observed failure and the returned remediation. Offer **Check
 again**, **Choose another environment**, and **Not now** in an unset
 `vscode_askQuestions` form. Reuse a supplied valid environment selection on
-**Check again**; ask for a friendly name or Dataverse URL only on **Choose
+**Check again**; ask for a friendly name or environment URL only on **Choose
 another environment** or when no selection exists. A malformed unrelated
 inventory entry is not evidence that the maker supplied an invalid GUID.
 Do not send the maker to reinstall tooling, repeat administrator handoffs,
@@ -322,16 +327,15 @@ cannot be verified. Show the actual target blocker and supported recovery.
 For a verified promotion with `foundationReused: true`, explain once that the
 existing tenant foundation is reused. The remaining plan contains only
 unfinished **Connections**, **Runtime configuration**, and **Maker validation**
-for this Test or Production agent. Describe target-specific package and
-connection readiness, runtime authorization and sharing, and the maker Test
+for this Test or Production agent. Describe target-specific connector and
+connection readiness, native binding and employee authentication, and the maker Test
 pane validation. Do not include completed Preflight or administrator phases,
 ask administrators to repeat their handoffs, or imply Development is being
 configured again. Development's completed connection remains unchanged.
 Topic enabling and the refreshed-page **Confirm Workday topics** question
 belong only to Development. In Test and Production, preserve the promoted
 enabled/disabled states and use read-only verification without either topic
-activation question. Connection binding, parameter sharing, and realm-specific
-authorization remain required.
+activation question. Native connection binding and employee authentication remain required.
 
 If the controller instead reports a foundation blocker or an unfinished
 administrator phase, show that exact phase and required remediation for the
@@ -348,11 +352,11 @@ briefing only after the realm and completion decisions above:
 >
 > | Phase                 | Responsibility                                                                                                                                             | Who is needed                                                                                                        |
 > | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-> | Preflight             | Verify the ESS HR agent, environment, maker account, and supported package choice without changing the environment                                         | Power Platform Environment Maker                                                                                     |
+> | Preflight             | Verify the ESS HR agent, environment, and maker account without changing the environment                                                                   | Power Platform Environment Maker                                                                                     |
 > | Microsoft Entra       | Configure the Workday enterprise application, SAML, API permission, consent, assignment, and NameID                                                        | One Microsoft Entra app administrator with either the Application Administrator or Cloud Application Administrator role; involve a separate consent-capable administrator only if tenant policy prevents that administrator from granting consent |
 > | Workday administrator | Configure tenant SAML and certificate trust, OAuth and the API client, functional-area access, endpoints, and the employee authentication policy           | Workday Administrator                                                                                                |
-> | Connections           | Install or verify the Workday package, then connect Microsoft Dataverse and Workday                                                                         | Power Platform Environment Maker with package installation access                                                    |
-> | Runtime configuration | Connect the installed Workday components, activate the required flows, configure runtime permissions and connection sharing, and enable all Workday topics | Power Platform Environment Maker; Dataverse System Administrator access for runtime authorization                    |
+> | Connections           | Connect Workday                                                                                                                                             | Power Platform Environment Maker                                                                                     |
+> | Runtime configuration | Connect Workday, configure end-user authentication and employee context, and enable all Workday topics                                                     | Power Platform Environment Maker                                                                                     |
 > | Maker validation      | Test a read-only Workday request in the Copilot Studio Test pane                                                                                            | Environment Maker |
 >
 > I'll run the available checks and automate supported changes. Each
@@ -409,8 +413,8 @@ from `nextPhaseId`:
 | `preflight`           | Power Platform Environment Maker                                                                                                                                                                            |
 | `entra`               | One Microsoft Entra app administrator with either the Application Administrator or Cloud Application Administrator role to complete the handoff; involve a separate consent-capable administrator only if tenant policy prevents that administrator from granting consent |
 | `workday-admin`       | Workday Administrator                                                                                                                                                                                       |
-| `connections`         | Power Platform Environment Maker with package installation access                                                                                                                                           |
-| `runtime`             | Power Platform Environment Maker with Dataverse System Administrator access for runtime authorization                                                                                                       |
+| `connections`         | Power Platform Environment Maker                                                                                                                                                                            |
+| `runtime`             | Power Platform Environment Maker                                                                                                                                                                            |
 | `maker-validation`    | Environment Maker                                                                                                                                                                                           |
 
 When `nextPhaseId` is `entra`, dispatch to `provision-entra-app.md` without the
@@ -460,7 +464,7 @@ When `nextPhaseId` is `connections`, show only its row and use this exact
 [
   {
     "header": "Connections access",
-    "question": "Do you have Power Platform Environment Maker access and permission to install the Workday package in this environment?",
+    "question": "Do you have Power Platform Environment Maker access in this environment?",
     "options": [
       { "label": "Yes, I have the required privilege and access" },
       { "label": "No, I do not have the required privilege or access" }

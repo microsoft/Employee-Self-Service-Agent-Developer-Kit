@@ -80,7 +80,7 @@ def _normalize_environment_url(value: str) -> str:
         or parsed.fragment
     ):
         raise WorkdayConnectRealmError(
-            "The target Dataverse environment URL must be a safe HTTPS URL."
+            "The target native environment URL must be a safe HTTPS URL."
         )
     return f"https://{parsed.hostname.casefold()}"
 
@@ -95,6 +95,7 @@ def _agent_id(agent: Mapping[str, Any], label: str) -> str:
 def _environment_url_from_inventory(
     environments: list[dict[str, Any]],
     environment_id: str,
+    ring: str = "prod",
 ) -> str:
     matches = [
         environment
@@ -115,26 +116,7 @@ def _environment_url_from_inventory(
             "Environment inventory returned duplicate records for the target "
             "environment ID."
         )
-    environment = matches[0]
-    properties = environment.get("properties")
-    if not isinstance(properties, Mapping):
-        properties = {}
-    linked = properties.get("linkedEnvironmentMetadata")
-    if not isinstance(linked, Mapping):
-        linked = {}
-    value = str(
-        environment.get("url")
-        or environment.get("instanceUrl")
-        or linked.get("instanceApiUrl")
-        or linked.get("instanceUrl")
-        or ""
-    ).strip()
-    if not value:
-        raise WorkdayConnectRealmError(
-            "The target environment inventory does not contain a Dataverse "
-            "URL."
-        )
-    return _normalize_environment_url(value)
+    return derive_environment_host(environment_id, ring)
 
 
 def _environment_id(environment: Mapping[str, Any]) -> str:
@@ -164,6 +146,7 @@ def _environment_candidates(
     environment_id: str | None,
     environment_url: str | None,
     environment_selector: str | None,
+    ring: str = "prod",
 ) -> list[tuple[str, str, str]]:
     requested_id = (
         _normalize_guid(environment_id, "Target environment ID")
@@ -200,6 +183,7 @@ def _environment_candidates(
             candidate_url = _environment_url_from_inventory(
                 [environment],
                 normalized_id,
+                ring,
             )
         except WorkdayConnectRealmError:
             if requested_id:
@@ -542,6 +526,7 @@ def _discover_promoted_realm_identity(
             environment_id=environment_id,
             environment_url=environment_url,
             environment_selector=environment_selector,
+            ring=ring,
         )
         explicit_selection = bool(
             environment_id or environment_url or environment_selector
@@ -549,7 +534,7 @@ def _discover_promoted_realm_identity(
         if not candidates:
             if environment_id and environment_url:
                 raise WorkdayConnectRealmError(
-                    "The supplied Dataverse URL does not match the URL proven "
+                    "The supplied native environment URL does not match the URL proven "
                     "for the target environment ID."
                 )
             raise WorkdayConnectRealmError(

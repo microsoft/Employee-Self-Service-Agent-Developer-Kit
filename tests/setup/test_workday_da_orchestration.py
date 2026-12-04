@@ -43,12 +43,12 @@ def test_connect_prompt_allows_phase_walkthroughs_and_requires_them_before_quest
 def test_portal_and_test_pane_walkthroughs_cannot_be_replaced_with_questions():
     connections = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
     validation = (_WORKDAY_DA / "verify-connection.md").read_text(encoding="utf-8")
-    assert connections.index("Show these instructions before offering **Check again**") < (
-        connections.index("Show a **Create Microsoft Dataverse connection**")
+    assert connections.index("Render the applicable numbered walkthrough") < (
+        connections.index("Show a **Create Workday connection**")
     )
-    assert connections.index("Show this complete click path before asking") < (
-        connections.index("3. Select **See details**.")
-    )
+    assert connections.index("Show the supported connection-settings walkthrough before confirmation") < (
+        connections.index("1. Select **Connect**.")
+    ) < connections.index('"question": "Is this agent\'s native Workday connector')
     assert "before showing its confirmation or **Check again** question" in (
         " ".join(connections.split())
     )
@@ -235,8 +235,8 @@ def test_role_availability_is_state_aware_at_phase_boundary() -> None:
         (
             "Connections access",
             (
-                "Do you have Power Platform Environment Maker access and "
-                "permission to install the Workday package in this environment?"
+                "Do you have Power Platform Environment Maker access "
+                "in this environment?"
             ),
         ),
         (
@@ -541,7 +541,6 @@ def test_maker_validation_excludes_retired_runtime_evidence_contract() -> None:
 @pytest.mark.parametrize(
     "command,option",
     [
-        ("prepare-connections-approve", "--plan-json"),
         ("record-agent-binding", "--attachment-json"),
         ("record-validation-failure", "--evidence-json"),
     ],
@@ -609,21 +608,52 @@ def test_customer_messages_exclude_internal_implementation_terms() -> None:
     assert "Show necessary safety guidance at the step where it applies" in normalized
 
 
-def test_preflight_is_read_only_and_package_install_starts_connections() -> None:
+def test_preflight_retains_native_readiness_and_connection_verification() -> None:
     text = (_WORKDAY_DA / "install-extension.md").read_text(encoding="utf-8")
     connections = (_WORKDAY_DA / "configure-power-platform.md").read_text(
         encoding="utf-8"
     )
 
     assert "workday_connect.py preflight" in text
-    assert "verifies the exact Dataverse URL directly" in text
-    assert "It never installs the package" in text
+    normalized = " ".join(text.split())
+    assert "Preflight is read-only" in text
+    assert "Native setup's exact environment ID is authoritative" in normalized
+    assert "verifies live native-agent access" in normalized
+    assert "Reuse that verified target for the remaining checks" in normalized
+    assert "verifies the authenticated account and Entra tenant" in normalized
+    assert "Python can import its authentication helpers" in normalized
+    assert "architecture-matched .NET runtime" in normalized
+    assert "required local runtime topic mappings and YAML" in normalized
+    assert "checks read-only native Power Platform connection API access" in normalized
+    assert "An empty connection inventory is valid" in normalized
     assert "preflight-approve" not in text
     assert "--install-plan-hash" not in text
-    assert "workday_connect.py prepare-connections" in connections
-    assert "prepare-connections-approve --plan-file" in connections
-    assert "--install-plan-hash" in connections
-    assert "installs through PAC, and rereads Dataverse" in connections
+    assert "workday_connect.py prepare-connections" not in connections
+    assert "--install-plan-hash" not in connections
+    assert "Use the native Workday connector" in connections
+
+
+@pytest.mark.parametrize(
+    "guide",
+    sorted(
+        path.relative_to(_WORKDAY_DA).as_posix()
+        for path in _WORKDAY_DA.rglob("*.md")
+    ),
+)
+def test_active_workday_guides_describe_current_workflow(guide: str) -> None:
+    text = (_WORKDAY_DA / guide).read_text(encoding="utf-8").casefold()
+
+    for obsolete_reference in (
+        "dataverse",
+        "retired",
+        "flow-invoker",
+        "runtime-plan",
+        "runtime-approve",
+        "runtime-apply",
+        "workdaysystemgetcommonexecution",
+        "workdaysystemgetrestexecution",
+    ):
+        assert obsolete_reference not in text, guide
 
 
 def test_preflight_recovery_is_limited_to_the_setup_development_foundation() -> None:
@@ -647,17 +677,18 @@ def test_preflight_recovery_is_limited_to_the_setup_development_foundation() -> 
         assert "show the exact blocker and stop" in guide
 
 
-def test_connections_are_proven_before_runtime_apply() -> None:
+def test_connections_are_proven_before_native_runtime_binding() -> None:
     text = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
     normalized = " ".join(text.split())
 
-    assert text.index("## Connections") < text.index("## Runtime approval and apply")
-    assert "runtime-plan" in text
+    assert text.index("## Connections") < text.index("## Native runtime and agent binding")
     assert "record-connections" in text
     assert "record-connections --evidence-json" not in text
     assert "manual connection evidence" in text
     assert "--confirm-workday-target" in text
-    assert "Do not begin with a yes/no question" in text
+    assert text.index("workday_connect.py record-connections") < text.index(
+        '"question": "Was this exact Workday connection'
+    )
     assert text.count("workday_connect.py record-connections") == 2
     assert "`prod` -> `https://make.powerautomate.com`" in text
     assert "`preprod` -> `https://make.preprod.powerautomate.com`" in text
@@ -667,19 +698,14 @@ def test_connections_are_proven_before_runtime_apply() -> None:
         "{POWER_AUTOMATE_ORIGIN}/environments/{ENVIRONMENT_ID}/connections/"
         "available/shared_workdaysoap"
     ) in text
-    assert (
-        "{POWER_AUTOMATE_ORIGIN}/environments/{ENVIRONMENT_ID}/connections/"
-        "available/shared_commondataserviceforapps"
-    ) in text
+    assert "available/shared_commondataserviceforapps" not in text
     assert "Create Workday connection" in text
-    assert "Create Microsoft Dataverse connection" in text
-    assert text.index("Create Microsoft Dataverse connection") < text.index(
-        "Create Workday connection"
-    )
-    assert "Treat the two physical connections as sequential gates" in text
-    assert "The controller checks Microsoft Dataverse first" in text
-    assert "show only the Microsoft Dataverse guidance" in text
-    assert "continue\nto Workday only when Microsoft Dataverse resolves exactly" in text
+    assert "Create Microsoft Dataverse connection" not in text
+    assert "this phase needs one Workday connection" in normalized
+    assert "read-only Power Platform connection API" in normalized
+    assert "Record only live verification evidence" in normalized
+    assert "Bind the selected agent's native Workday reference" in text
+    assert "Never change another agent or realm's binding" in normalized
     assert "Connections list fallback" in text
     assert "Power Apps maker portal" in text
     assert "Microsoft Entra ID Integrated" in text
@@ -697,13 +723,13 @@ def test_connections_are_proven_before_runtime_apply() -> None:
     assert "**Tenant name \\***" in text
     assert "not the Microsoft Entra application ID" in text
     maker_connection_steps = text.split(
-        "Connect both maker-visible entries",
+        "Connect the native **Workday** entry",
         1,
     )[1].split(
-        "Internal execution note",
+        "Show the exact agent name",
         1,
     )[0]
-    assert "displayed as **Workday**" in maker_connection_steps
+    assert "actual returned reference inventory" in maker_connection_steps
     assert "ESS Workday Runtime" not in maker_connection_steps
     assert "ESS Workday Runtime REST Execution" not in maker_connection_steps
     assert maker_connection_steps.index("Select **Connect**") < (
@@ -711,17 +737,10 @@ def test_connections_are_proven_before_runtime_apply() -> None:
             "Select the already-created Workday connection"
         )
     )
-    assert maker_connection_steps.index(
-        "Select the already-created Workday connection"
-    ) < maker_connection_steps.index("Select **See details**")
-    assert maker_connection_steps.index("Select **See details**") < (
-        maker_connection_steps.index("Open **Connection parameters**")
-    )
-    assert maker_connection_steps.index("Open **Connection parameters**") < (
-        maker_connection_steps.index(
-            "Enable **Allow permission to share parameters**"
-        )
-    )
+    assert "Confirm employee-facing Workday actions use end-user authentication" in maker_connection_steps
+    assert "verify the binding was retained" in maker_connection_steps
+    assert "Never substitute maker credentials" in maker_connection_steps
+    assert "promise that employee consent will be waived" in maker_connection_steps
     assert "Select **Manage**" not in maker_connection_steps
     confirmation = next(
         form[0]
@@ -730,13 +749,12 @@ def test_connections_are_proven_before_runtime_apply() -> None:
             for block in re.findall(r"```json\s+(.*?)\s+```", text, re.DOTALL)
         )
         if isinstance(form, list)
-        and form[0]["question"].startswith("Are both Workday entries")
+        and form[0]["question"].startswith("Is this agent's native Workday connector")
     )
-    assert "connected to the connection shown above" in confirmation["question"]
-    assert "Allow permission to share parameters enabled for both?" in confirmation["question"]
+    assert "bound to the connection shown above" in confirmation["question"]
+    assert "configured for end-user authentication?" in confirmation["question"]
     assert "See details >" not in confirmation["question"]
     assert "enabled under Manage" not in text
-    assert "Connect both maker-visible entries displayed as **Workday**" in text
     assert "safe display name of the selected Workday connection from verified Connections evidence immediately before this question" in normalized
     assert "Confirm Workday connection" in text
     assert "Do not ask the maker or administrator to provide them again" in normalized
@@ -747,30 +765,27 @@ def test_connections_are_proven_before_runtime_apply() -> None:
     assert "Do not introduce later Copilot Studio pages" in normalized
     assert "Keep this sequencing internal" in normalized
     assert "Do not provide the agent Connection Settings link" in text
-    assert "Do not diagnose the flow authorization script as failed" in text
     assert "keep the customer in the Power Apps **Connections** page" in text
-    assert "runtime-apply" in text
-    assert "applied.verified: true" in text
-    assert "connection-references-bound" in text
-    assert "runtime-flows-active" in text
-    assert "delegated-authorization-configured" in text
-    assert text.index("applied.verified: true") < text.index(
+    assert "retain their own scoped previews, approvals, and live verification" in normalized
+    assert text.index("## Native runtime and agent binding") < text.index(
         "Only now direct the maker"
     )
-    assert "CLI credential cache and the\nCopilot Studio browser session are separate" in text
-    assert "show the exact recorded\nPower Platform maker account" in text
+    assert "CLI credential cache and the Copilot Studio browser session are separate" in normalized
+    assert "show the exact recorded Power Platform maker account" in normalized
     assert "record-agent-binding" in text
     assert "--attachment-file" in text
-    assert text.index("runtime-apply") < text.index("record-agent-binding")
+    assert text.index("record-connections --workday-connection-id") < text.index("record-agent-binding")
+    assert '"botId": "{SELECTED_AGENT_BOT_ID}"' in text
+    assert '"connectionId": "{VERIFIED_WORKDAY_CONNECTION_ID}"' in text
+    assert '"authenticationMode": "end-user"' in text
     assert "--checkpoint WD-CONN-013" not in text
     assert "run separate readiness commands" in normalized
     assert "confirmation twice" in text
     assert "Do not substitute an unscoped" in normalized
-    assert "one Dataverse token" in normalized
-    assert "delegated" in text
+    assert "one Dataverse token" not in normalized
     assert "User Context V2" in text
     assert "activate-workday-topics.md" in text
-    assert text.index("Allow permission") < text.index("activate-workday-topics.md")
+    assert text.index('"authenticationMode": "end-user"') < text.index("activate-workday-topics.md")
     assert text.index("activate-workday-topics.md") < text.index(
         "wire-runtime-template-config.md"
     )
@@ -907,11 +922,17 @@ def test_workday_topic_activation_uses_complete_mapped_scope() -> None:
     ).read_text(encoding="utf-8")
 
     assert ".component-map.json" in action
-    assert "{AGENT_SCHEMA}.topic.EmployeeUpdatePhoneNumber" in action
-    assert "{AGENT_SCHEMA}.topic.GetReferenceData" in action
-    assert "all 23" in " ".join(action.split())
+    normalized_action = " ".join(action.split())
+    assert "`reviewed_workday_topic_schemas` in `scripts/minimalbot_evaluation.py`" in normalized_action
+    assert "Resolve every returned schema" in normalized_action
+    assert "missing reviewed schema, or an empty result" in normalized_action
+    assert "Set `{WORKDAY_TOPIC_COUNT}` to the inventory size" in normalized_action
     assert "--activate --dry-run" in action
     assert "--activate --yes" in action
+    assert action.index("--activate --dry-run") < action.index('"header": "Enable Workday topics"')
+    assert action.index('"header": "Enable Workday topics"') < action.index("--activate --yes")
+    assert "activation approval never approves topic-content edits" in " ".join(action.split())
+    assert "--preferred-username" in action
     assert "state` and `status` to `Active`" in action
     assert "1. Refresh the Copilot Studio page." in action
     assert "2. Open `Topics`." in action
@@ -923,7 +944,10 @@ def test_workday_topic_activation_uses_complete_mapped_scope() -> None:
     )
     assert "does not replace the\ncontroller's live reread" in action
     assert "record-topic-activation" in action
-    assert "do not treat them as an activation failure" in action
+    assert "following the diagnostic-handling contract in `SKILL.md`" in action
+    skill = " ".join((_WORKDAY_DA / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "Use the controller's live verification result" in skill
+    assert "metadata diagnostics alone do not establish runtime failure" in skill
     assert "--activate" not in redirect
 
 
@@ -956,7 +980,12 @@ def test_topic_activation_precedes_runtime_template_and_user_context_wiring() ->
     assert "remove only that exact obsolete nested" in action
     assert "record-runtime-template-wiring" in action
     assert "runtime-template-configured" in action
-    assert "continue without\nasking for a separate publish confirmation" in action
+    normalized = " ".join(action.split())
+    assert "continue without asking for a separate publish confirmation" in normalized
+    assert "already approved Workday Connect operation" in normalized
+    assert "Apply this Workday initialization wiring?" not in action
+    assert action.index("--dry-run") < action.index("--yes")
+    assert "Stop if any unrelated file appears" in action
     assert "Publish this scoped Workday conversation-start change" not in action
     assert "vscode_askQuestions" not in action
     assert "re-reads the current live topics" in action
@@ -982,7 +1011,7 @@ def test_topic_enabling_and_refresh_confirmation_are_development_only() -> None:
     assert "record-topic-activation" in promoted
     assert "do not replace a failed verification with local activation" in normalized
     assert "correct topic state in Development" in normalized
-    assert "authorization remain required" in " ".join(skill.split())
+    assert "verify inherited topic state and wiring read-only in Test/Production" in " ".join(skill.split())
 
 
 def test_promoted_runtime_verifies_content_without_local_authoring() -> None:
@@ -1011,7 +1040,14 @@ def test_user_context_redirect_reconciles_without_publish_prompt() -> None:
         / "wire-user-context-redirect.md"
     ).read_text(encoding="utf-8")
 
-    assert "continue without\nasking for a separate publish confirmation" in action
+    normalized = " ".join(action.split())
+    assert "continue without asking for a separate publish confirmation" in normalized
+    assert "already approved Workday Connect operation" in normalized
+    assert "Apply this User Context wiring change?" not in action
+    assert action.index("--dry-run") < action.index("--yes")
+    assert 'must contain only the setup topic' in action
+    assert '--only "{USER_CONTEXT_TOPIC_PATH}"' in action
+    assert '--preferred-username "{POWER_PLATFORM_MAKER}"' in action
     assert "Publish this scoped User Context topic change" not in action
     assert "vscode_askQuestions" not in action
     assert "re-reads the current live topic" in action
@@ -1065,9 +1101,9 @@ def test_capability_claims_match_controller_surface() -> None:
         "Power Platform Environment Maker",
         "Application Administrator or Cloud Application Administrator",
         "Workday Administrator",
-        "Dataverse System Administrator",
     ):
         assert required_role in skill
+    assert "Dataverse System Administrator" not in skill
     assert (
         "finishes after your Workday test succeeds in the Copilot Studio Test pane"
         in (normalized["skill"])
@@ -1093,78 +1129,42 @@ def test_capability_claims_match_controller_surface() -> None:
         in (normalized["power_platform"])
     )
     assert (
-        "existing Dataverse readiness coverage"
+        "target-bound native connector binding is confirmed"
         in normalized["power_platform"]
     )
     assert "WD-REST-002" not in power_platform
     assert "WD-CONN-013" not in power_platform
-    assert (
-        "do not treat them alone as proof of a broken package"
-        in (normalized["power_platform"])
+    assert "Apply the diagnostic-handling contract in `SKILL.md`" in (
+        normalized["power_platform"]
     )
     assert (
         "maker's Copilot Studio Test pane scenario remains the functional "
         "confirmation"
         in (normalized["power_platform"])
     )
-    assert "These are real automated changes" in (normalized["power_platform"])
+    assert "Native topic activation and wiring below retain their own scoped previews, approvals, and live verification" in normalized["power_platform"]
     assert "The skill cannot publish or deploy the agent" in normalized["employee"]
 
 
-def test_runtime_apply_persists_verified_stages_before_later_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "command",
+    [
+        "prepare-connections",
+        "prepare-connections-approve",
+        "runtime-plan",
+        "runtime-approve",
+        "runtime-apply",
+    ],
+)
+def test_retired_package_and_runtime_commands_are_rejected(
+    command: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     import workday_connect as controller
-    import workday_connect_model as model
 
-    store = controller.WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
-            store.complete_action(
-                phase_id,
-                action,
-                evidence={"outcome": "verified"},
-            )
-        store.set_phase_status(phase_id, "complete")
+    assert command not in controller._COMMAND_HANDLERS
+    with pytest.raises(SystemExit) as exc:
+        controller.build_parser().parse_args([command])
 
-    def fail_after_two_stages(_state, **kwargs):
-        recorder = kwargs["stage_recorder"]
-        recorder(
-            "connection-references-bound",
-            {"outcome": "verified", "provenance": "Dataverse reread"},
-        )
-        recorder(
-            "runtime-flows-active",
-            {"outcome": "verified", "provenance": "Dataverse reread"},
-        )
-        raise controller.WorkdayConnectRuntimeError("authorization failed")
-
-    monkeypatch.setattr(
-        controller,
-        "run_runtime_operation",
-        fail_after_two_stages,
-    )
-    args = argparse.Namespace(
-        root=tmp_path,
-        plan_hash="approved",
-        workday_connection_id=None,
-        dataverse_connection_id=None,
-    )
-
-    with pytest.raises(
-        controller.WorkdayConnectRuntimeError,
-        match="authorization failed",
-    ):
-        controller._runtime_apply(args, store)
-
-    phase = store.load()["phases"]["runtime"]
-    assert phase["status"] == "active"
-    assert phase["completedActions"] == [
-        "connection-references-bound",
-        "runtime-flows-active",
-    ]
-    assert {record["action"] for record in phase["evidence"]} == set(
-        phase["completedActions"]
-    )
+    assert exc.value.code == 2
+    assert f"invalid choice: '{command}'" in capsys.readouterr().err

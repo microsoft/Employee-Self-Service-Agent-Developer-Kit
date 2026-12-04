@@ -886,7 +886,6 @@ Present these standard choices:
 
 For **Help me decide**, follow the shared contract under **Standard choices and ad hoc recovery**. Establish whether anyone has already created an ESS agent whose content must be preserved, whether the maker has its Microsoft Copilot Studio URL and creator login, or whether the intended outcome is a new agent from an available agent template. When **Plan my ESS rollout first** is offered, also establish whether the rollout's scenarios, owners, or target environment are still undecided.
 
-Do not run Dataverse foundation or onboarding playbooks. Begin a downstream
-playbook only when a maker whose setup is complete selects its documented ready
-completion action. **Exit setup** ends the current request; another selected
+Begin a downstream playbook only when a maker whose setup is complete selects
+its documented ready completion action. **Exit setup** ends the current request; another selected
 ready completion action begins its own prompt flow.

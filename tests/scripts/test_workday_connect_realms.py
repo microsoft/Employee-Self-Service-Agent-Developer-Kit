@@ -23,7 +23,26 @@ OTHER_TENANT_ID = "00000000-0000-4000-8000-000000007777"
 FAMILY_ID = "00000000-0000-4000-8000-000000008888"
 OTHER_FAMILY_ID = "00000000-0000-4000-8000-000000009999"
 SCHEMA_NAME = "gptagent_copilotforemployeeselfservicehr"
-TEST_URL = "https://contoso-test.crm.dynamics.com"
+DEV_URL = (
+    "https://0000000000004000800000000000111.1."
+    "environment.api.test.powerplatform.com"
+)
+TEST_URL = (
+    "https://0000000000004000800000000000222.2."
+    "environment.api.test.powerplatform.com"
+)
+
+
+@pytest.fixture(autouse=True)
+def native_environment_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agentbuilder import derive_environment_host
+
+    monkeypatch.setattr(
+        "workday_connect_realms.derive_environment_host",
+        lambda environment_id, ring: derive_environment_host(
+            environment_id, ring, resolver=lambda *_args: [],
+        ),
+    )
 
 
 class FakeClient:
@@ -108,7 +127,7 @@ def _record_dev(store) -> None:
         "dev",
         _identity(
             environment_id=DEV_ENVIRONMENT_ID,
-            environment_url="https://contoso-dev.crm.dynamics.com",
+            environment_url=DEV_URL,
             agent_id=DEV_AGENT_ID,
             commit_sha="dev123",
         ),
@@ -374,19 +393,13 @@ def test_recording_promoted_target_requires_exact_environment_url(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        realms,
-        "derive_environment_host",
-        lambda *_args: "https://target.environment.api.test.powerplatform.com",
-    )
-
     with pytest.raises(WorkdayConnectRealmError, match="does not match"):
         realms.discover_and_record_realm_target(
             tmp_path,
             store,
             realm="test",
             environment_id=TEST_ENVIRONMENT_ID,
-            environment_url="https://wrong.crm.dynamics.com",
+            environment_url=DEV_URL,
             authenticator=lambda *_args, **_kwargs: ("token", TENANT_ID),
             environment_loader=lambda *_args, **_kwargs: [
                 {
@@ -412,10 +425,9 @@ def test_recording_promoted_target_requires_exact_environment_url(
             ],
             "duplicate records",
         ),
-        ([{"id": TEST_ENVIRONMENT_ID}], "does not contain a Dataverse URL"),
     ],
 )
-def test_environment_inventory_must_prove_one_exact_url(
+def test_environment_inventory_must_prove_one_exact_identity(
     inventory: list[dict[str, Any]],
     message: str,
 ) -> None:
@@ -425,7 +437,15 @@ def test_environment_inventory_must_prove_one_exact_url(
     )
 
     with pytest.raises(WorkdayConnectRealmError, match=message):
-        _environment_url_from_inventory(inventory, TEST_ENVIRONMENT_ID)
+        _environment_url_from_inventory(inventory, TEST_ENVIRONMENT_ID, "test")
+
+
+def test_environment_inventory_does_not_require_linked_database() -> None:
+    from workday_connect_realms import _environment_url_from_inventory
+
+    assert _environment_url_from_inventory(
+        [{"id": TEST_ENVIRONMENT_ID}], TEST_ENVIRONMENT_ID, "test",
+    ) == TEST_URL
 
 
 def test_environment_url_rejects_non_root_paths() -> None:
@@ -475,32 +495,21 @@ def test_records_and_activates_promoted_target(
     target = FakeClient()
     target._configuration["schemaName"] = schema_name
     clients = iter((FakeClient(), target))
-    monkeypatch.setattr(
-        realms,
-        "derive_environment_host",
-        lambda *_args: "https://target.environment.api.test.powerplatform.com",
-    )
-
     result = realms.discover_and_record_realm_target(
         tmp_path,
         store,
         realm="test",
         environment_id=environment_id if explicit_selection else None,
-        environment_url=TEST_URL if explicit_selection else None,
+        environment_url=(
+            TEST_URL if environment_id == TEST_ENVIRONMENT_ID else DEV_URL
+        ) if explicit_selection else None,
         authenticator=lambda *_args, **_kwargs: ("token", TENANT_ID),
         environment_loader=lambda *_args, **_kwargs: [
             {
                 "id": "non-guid-inventory-identifier",
                 "instanceUrl": "https://unrelated.crm.dynamics.com",
             },
-            {
-                "id": environment_id,
-                "properties": {
-                    "linkedEnvironmentMetadata": {
-                        "instanceApiUrl": f"{TEST_URL}/",
-                    }
-                },
-            }
+            {"id": environment_id},
         ],
         client_factory=lambda *_args, **_kwargs: next(clients),
     )
@@ -510,6 +519,10 @@ def test_records_and_activates_promoted_target(
     assert result["targetStatus"] == "detected"
     assert state["activeTargetRealm"] == "test"
     assert state["scope"]["environmentId"] == environment_id
+    assert state["scope"]["environmentUrl"] == (
+        TEST_URL if environment_id == TEST_ENVIRONMENT_ID else DEV_URL
+    )
+    assert not state["scope"].get("dataverseUrl")
     assert state["scope"]["agent"]["botId"] == TEST_AGENT_ID
     assert state["scope"]["agent"]["schemaName"] == schema_name
     assert state["targets"]["test"]["identity"]["agentSchemaName"] == schema_name
@@ -531,7 +544,6 @@ def test_automatically_discovers_promoted_target_environment(
     from workday_connect_store import WorkdayConnectStore
 
     wrong_environment_id = "00000000-0000-4000-8000-00000000aaaa"
-    wrong_url = "https://contoso-other.crm.dynamics.com"
 
     class MissingAgentClient(FakeClient):
         def get_agent(self, _agent_id: str) -> dict[str, Any]:
@@ -556,12 +568,6 @@ def test_automatically_discovers_promoted_target_environment(
         encoding="utf-8",
     )
     clients = iter((FakeClient(), MissingAgentClient(), FakeClient()))
-    monkeypatch.setattr(
-        realms,
-        "derive_environment_host",
-        lambda *_args: "https://target.environment.api.test.powerplatform.com",
-    )
-
     result = realms.discover_and_record_realm_target(
         tmp_path,
         store,
@@ -575,12 +581,10 @@ def test_automatically_discovers_promoted_target_environment(
             {
                 "id": wrong_environment_id,
                 "displayName": "Other environment",
-                "instanceUrl": wrong_url,
             },
             {
                 "id": TEST_ENVIRONMENT_ID,
                 "displayName": "ESS Test",
-                "instanceUrl": TEST_URL,
             },
         ],
         client_factory=lambda *_args, **_kwargs: next(clients),
@@ -609,19 +613,13 @@ def test_same_environment_discovery_still_rejects_unrelated_alm_family(
     target = FakeClient()
     target._configuration["grsRepositoryId"] = OTHER_FAMILY_ID
     clients = iter((FakeClient(), target))
-    monkeypatch.setattr(
-        realms,
-        "derive_environment_host",
-        lambda *_args: "https://target.environment.api.test.powerplatform.com",
-    )
-
     with pytest.raises(realms.WorkdayConnectRealmError, match="different ALM family"):
         realms.discover_and_record_realm_target(
             tmp_path,
             store,
             realm="test",
             environment_id=DEV_ENVIRONMENT_ID,
-            environment_url=TEST_URL,
+            environment_url=DEV_URL,
             authenticator=lambda *_args, **_kwargs: ("token", TENANT_ID),
             environment_loader=lambda *_args, **_kwargs: [
                 {"id": DEV_ENVIRONMENT_ID, "instanceUrl": TEST_URL},
@@ -648,6 +646,7 @@ def test_environment_inventory_duplicates_are_not_hidden(explicit_selection: boo
             environment_id=TEST_ENVIRONMENT_ID if explicit_selection else None,
             environment_url=TEST_URL,
             environment_selector=None,
+            ring="test",
         )
 
 
@@ -675,6 +674,7 @@ def test_friendly_selection_ignores_duplicates_for_unrelated_environments(
         environment_id=None,
         environment_url=None if select_by_name else TEST_URL,
         environment_selector="ESS Test" if select_by_name else None,
+        ring="test",
     )
 
     assert candidates == [(TEST_ENVIRONMENT_ID, TEST_URL, "ESS Test")]
@@ -698,6 +698,7 @@ def test_url_selection_rejects_conflicting_duplicate_target_records() -> None:
             environment_id=None,
             environment_url=TEST_URL,
             environment_selector=None,
+            ring="test",
         )
 
 
@@ -985,14 +986,16 @@ def test_revalidating_promoted_target_accepts_complete_identity_match(
     assert store.load() == approved_state
 
 
-@pytest.mark.parametrize("realm", ["test", "prod"])
+@pytest.mark.parametrize(
+    "command",
+    ["runtime-plan", "runtime-apply", "runtime-approve", "prepare-connections"],
+)
 @pytest.mark.parametrize("explicit_root", [False, True])
-def test_runtime_apply_converts_cli_root_before_promoted_revalidation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, realm: str,
+def test_controller_rejects_retired_runtime_commands_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str,
     explicit_root: bool,
 ) -> None:
     import workday_connect
-    import workday_connect_realms as realms
     from workday_connect_store import WorkdayConnectStore
 
     store = WorkdayConnectStore(tmp_path)
@@ -1004,39 +1007,17 @@ def test_runtime_apply_converts_cli_root_before_promoted_revalidation(
         agent_id=TEST_AGENT_ID,
         commit_sha="abc123",
     )
-    store.record_target_discovery(realm, identity, ring="test")
-    store.activate_target(realm)
-    config = tmp_path / ".local" / "config.json"
-    config.write_text(json.dumps({"environmentId": DEV_ENVIRONMENT_ID}), encoding="utf-8")
+    store.record_target_discovery("test", identity, ring="test")
+    store.activate_target("test")
     before = store.config_path.read_bytes()
-    order = []
-
-    def rediscover(root, actual_store, **kwargs):
-        assert realms._read_foundation(root)["environmentId"] == DEV_ENVIRONMENT_ID
-        assert actual_store is store
-        assert kwargs["realm"] == realm
-        assert kwargs["environment_id"] == TEST_ENVIRONMENT_ID
-        order.append("revalidated")
-        return dict(identity), "test"
-
-    def apply(state, **kwargs):
-        assert order == ["revalidated"]
-        assert state["activeTargetRealm"] == realm
-        assert kwargs["apply"] is True
-        assert kwargs["approved_hash"] == "approved-hash"
-        order.append("applied")
-        return {"applied": True}
-
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(realms, "_discover_promoted_realm_identity", rediscover)
-    monkeypatch.setattr(workday_connect, "run_runtime_operation", apply)
-    args = workday_connect.build_parser().parse_args([
-        *(["--root", str(tmp_path)] if explicit_root else []),
-        "runtime-apply", "--plan-hash", "approved-hash",
-    ])
+    with pytest.raises(SystemExit) as raised:
+        workday_connect.build_parser().parse_args([
+            *(["--root", str(tmp_path)] if explicit_root else []),
+            command,
+        ])
 
-    assert workday_connect._runtime_apply(args, store)["applied"] is True
-    assert order == ["revalidated", "applied"]
+    assert raised.value.code == 2
     assert store.config_path.read_bytes() == before
 
 
@@ -1091,7 +1072,7 @@ def test_v10_state_migrates_to_realm_registry(tmp_path: Path) -> None:
 
     migrated = WorkdayConnectStore(tmp_path).initialize()
 
-    assert migrated["schemaVersion"] == 12
+    assert migrated["schemaVersion"] == 13
     assert migrated["activeTargetRealm"] == "dev"
     assert migrated["targets"]["dev"]["phases"] == migrated["phases"]
     assert migrated["targets"]["test"] is None
@@ -1099,7 +1080,7 @@ def test_v10_state_migrates_to_realm_registry(tmp_path: Path) -> None:
     assert migrated_workday["administrator"]["partialEvidence"] == {}
     assert migrated_workday["administrator"]["invalidFields"] == []
     assert "authorizationOutcome" not in migrated_workday["evidence"][0]
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_controller_handler_returns_realm_discovery_contract(
@@ -1124,7 +1105,7 @@ def test_controller_handler_returns_realm_discovery_contract(
             root=tmp_path,
             realm="test",
             environment_id=TEST_ENVIRONMENT_ID,
-            dataverse_url=TEST_URL,
+            environment_url=TEST_URL,
             maker_username="maker@example.com",
         ),
         WorkdayConnectStore(tmp_path),
@@ -1148,8 +1129,24 @@ def test_controller_allows_automatic_or_friendly_environment_discovery() -> None
             "ESS Production",
         ]
     )
+    native_url = workday_connect.build_parser().parse_args(
+        [
+            "discover-realm-target", "--realm", "test",
+            "--environment-url", TEST_URL,
+        ]
+    )
 
     assert automatic.environment is None
     assert automatic.environment_id is None
-    assert automatic.dataverse_url is None
+    assert automatic.environment_url is None
     assert selected.environment == "ESS Production"
+    assert native_url.environment_url == TEST_URL
+
+    with pytest.raises(SystemExit) as raised:
+        workday_connect.build_parser().parse_args(
+            [
+                "discover-realm-target", "--realm", "test",
+                "--dataverse-url", TEST_URL,
+            ]
+        )
+    assert raised.value.code == 2

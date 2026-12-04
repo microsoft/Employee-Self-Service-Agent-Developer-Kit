@@ -60,8 +60,8 @@ _DESCRIPTION = "Workday extension package installed for the DA ESS HR agent"
 _REQUIRED_SYSTEM_TOPIC_SUFFIXES = frozenset({
     "WorkdaySystemSetRuntimeTemplateConfigurations",
     "WorkdaySystemGetUserContextV2",
-    "WorkdaySystemGetCommonExecution",
-    "WorkdaySystemGetRESTExecution",
+    "WorkdaySystemReadSOAPExecution",
+    "WorkdaySystemWriteSOAPExecution",
     "WorkdayManagerCheck",
     "WorkdayOnError",
 })
@@ -84,17 +84,23 @@ def _safe_error_summary(exc: Exception) -> str:
 
 def run_workday_da_checks(runner, *, include_manual: bool = True) -> list[CheckResult]:
     """Emit every independent DA-specific Workday validation row."""
+    native = bool(getattr(runner, "maker_diagnostics", False))
     checks = (
         ("WD-DA-PKG-001", _check_workday_da_package_installed),
         ("WD-DA-FLOW-001", _check_runtime_flow_catalog),
         ("WD-DA-AUTH-001", _check_delegated_flow_authorization),
         ("WD-DA-TOPIC-001", _check_reviewed_workday_topics),
         ("WD-DA-WIRING-001", _check_runtime_template_wiring),
-        ("WD-DA-ATTACH-001", _check_agent_flow_attachment),
+        ("WD-DA-ATTACH-001",
+         _check_agent_connector_binding if native else _check_agent_flow_attachment),
     )
     results: list[CheckResult] = []
     should_execute = getattr(runner, "should_execute", lambda _id: True)
     for checkpoint_id, check in checks:
+        if native and checkpoint_id in {
+            "WD-DA-PKG-001", "WD-DA-FLOW-001", "WD-DA-AUTH-001",
+        }:
+            continue
         if not include_manual and checkpoint_id == "WD-DA-ATTACH-001":
             continue
         if should_execute(checkpoint_id):
@@ -1180,6 +1186,42 @@ def _check_agent_flow_attachment(runner) -> list[CheckResult]:
         automation_type="manual",
         evidence={
             "expectedFlowNames": flow_names, "expectedConnectionReferences": flow_names,
+            "manualVerificationSteps": steps, "ifMissingOrIncorrect": missing_action,
+            "verificationBoundary": "portal_settings_not_automatically_verified",
+        },
+    )]
+
+
+def _check_agent_connector_binding(runner) -> list[CheckResult]:
+    steps = [
+        "In Copilot Studio, open the selected HR agent > Settings > Connection Settings.",
+        "Select the native Workday connection verified during Connections.",
+        "Confirm employee-facing Workday actions use end-user authentication.",
+        "Reopen the settings to confirm the binding and authentication settings were retained.",
+    ]
+    missing_action = (
+        "Use /connect workday to repair only the selected agent's native Workday "
+        "binding and end-user authentication. If you cannot inspect or change "
+        "these settings, ask the agent owner. Leave sibling agents and unrelated "
+        "connections unchanged."
+    )
+    return [_da_result(
+        "WD-DA-ATTACH-001",
+        Status.MANUAL.value,
+        "Native Workday connector binding and employee authentication",
+        "FlightCheck cannot automatically prove the selected agent's retained "
+        "portal authentication settings. A person must confirm the native "
+        "Workday binding and end-user authentication; this is not a confirmed "
+        "configuration defect.",
+        remediation=(
+            "\n".join(f"{index}. {step}" for index, step in enumerate(steps, 1))
+            + "\nIf missing or incorrect: " + missing_action
+        ),
+        priority=Priority.HIGH.value,
+        automation_type="manual",
+        evidence={
+            "expectedConnector": "shared_workdaysoap",
+            "expectedAuthentication": "end-user",
             "manualVerificationSteps": steps, "ifMissingOrIncorrect": missing_action,
             "verificationBoundary": "portal_settings_not_automatically_verified",
         },

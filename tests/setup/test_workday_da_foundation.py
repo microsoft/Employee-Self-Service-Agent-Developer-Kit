@@ -19,6 +19,8 @@ _WORKDAY_DA = (
 
 
 def test_lifecycle_has_one_json_state_authority() -> None:
+    from workday_connect_model import STATE_SCHEMA_VERSION
+
     skill = (_WORKDAY_DA / "SKILL.md").read_text(encoding="utf-8")
     schema = (_WORKDAY_DA / "shared" / "config-schema.md").read_text(
         encoding="utf-8"
@@ -27,9 +29,9 @@ def test_lifecycle_has_one_json_state_authority() -> None:
     assert "scripts/workday_connect.py" in skill
     assert ".local/connect/workday-da/config.json" in skill
     assert "must not edit this file directly" in schema
-    assert '"schemaVersion": 12' in schema
+    assert f'"schemaVersion": {STATE_SCHEMA_VERSION}' in schema
     assert '"substage": "not-started"' in schema
-    assert "config.pre-v12.json" in schema
+    assert f"config.pre-v{STATE_SCHEMA_VERSION}.json" in schema
     assert '"tenantFoundation": null' in schema
     assert "Markdown state mirror" in schema
     assert not (_WORKDAY_DA / "tasks.md").exists()
@@ -88,7 +90,7 @@ def test_entra_and_workday_identifiers_remain_distinct() -> None:
     assert "Enter the Workday tenant name, or paste a Workday" in entra
     assert "controller safely extracts the tenant name" in entra
     assert "Do not ask the maker to paste the full signed-in URL" not in entra
-    assert "retired Dataverse-based installation procedures" in entra
+    assert "Use this phase guide and the controller contract" in entra
     assert 'broad "everything is done" confirmation' in entra
     assert (
         '"all good", "continue", or "proceed"' in " ".join(entra.split())

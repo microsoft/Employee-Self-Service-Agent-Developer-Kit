@@ -25,12 +25,10 @@ applies only while that Development foundation target and maker are unchanged.
 
 Explain only credential stores that may prompt during this phase:
 
-- Dataverse authentication verifies the exact environment and maker account.
+- Native Power Platform authentication verifies the maker account and tenant.
   A browser opens only when there is no valid cached session. If no browser
-  appears, the controller still validates the cached token against Dataverse;
+  appears, the controller still validates the cached token's account and tenant;
   silent reuse does not mean the checks were skipped.
-- PAC may be used only to resolve the exact Dataverse organization when setup
-  inventory does not contain its URL. Local PAC help/version probes do not sign in.
 - Read-only Power Platform connection access reuses the selected maker and
   tenant. Explain any additional Microsoft consent/sign-in required for this
   API audience before running; do not ask the maker to choose the known
@@ -42,41 +40,13 @@ Run read-only preflight discovery:
 python scripts/workday_connect.py preflight
 ```
 
-Fresh native-agent setup state identifies the exact environment ID but may not
-contain a Dataverse organization URL. The controller first resolves that URL
-from setup's cached environment inventory, then asks an existing PAC profile
-for the organization whose environment ID exactly matches setup. Do not ask
-the maker to re-enter or reselect the environment when either source proves an
-exact ID match.
-
-When the controller reports that no Dataverse URL can be resolved, explain
-that refreshing Power Platform environment inventory uses its own Microsoft
-sign-in, then run:
-
-```powershell
-python scripts/list_environments.py
-```
-
-Match the inventory result to `.local/config.json` `environmentId`. When there
-is exactly one matching environment with a Dataverse URL, rerun preflight with
-that URL automatically. Do not show a selection list or ask the maker to
-choose again.
-
-If the recorded environment ID is absent or has no linked Dataverse URL, stop
-and explain the exact mismatch. Ask for an exact Dataverse URL only when the
-maker confirms it belongs to the already recorded setup environment; never
-silently select a different environment by display name. Once an exact URL is
-known, direct Dataverse verification is authoritative even if a later
-inventory call omits it.
+Native setup's exact environment ID is authoritative. Preflight cross-checks
+foundation and canonical setup identity, then verifies live native-agent
+access. Reuse that verified target for the remaining checks.
 
 Use `--maker-username` only to pin an intended maker account or resolve account
 ambiguity. On resume, the controller reuses the previously verified maker
 identity automatically.
-
-The command verifies the target, selects the architecture-specific package,
-and reports whether that package already exists. It never installs the package.
-Do not request installation approval during Preflight or expose package
-sequencing details in the customer-facing response.
 
 Before Preflight completes, the controller reuses the setup-complete
 environment selection and runs automatic live readiness checks for the
@@ -88,29 +58,18 @@ command or expose internal validation identifiers.
 The completed phase:
 
 - verifies the selected setup-complete native ESS HR agent;
-- chooses the architecture-specific Workday package;
-- verifies the exact Dataverse URL directly rather than relying on inventory
-  visibility;
-- verifies the authenticated account and Entra tenant.
-- checks the exact PAC executable and command options used later, rather than
-  assuming every installed version supports them;
-- checks PowerShell script parsing without executing authorization changes;
-- verifies that PowerShell resolves the same Python as Connect and can import
-  the authentication helpers;
+- verifies the authenticated account and Entra tenant;
+- verifies that Connect's Python can import its authentication helpers;
 - loads the existing Python.NET, architecture-matched .NET runtime, and pinned
   Microsoft Object Model assemblies through the shared validator;
 - verifies required local runtime topic mappings and YAML for this agent;
-- checks read-only connection API access and reports whether PAC fallback
-  capability is available. An empty connection inventory is valid at this
+- checks read-only native Power Platform connection API access. An empty
+  connection inventory is valid at this
   stage and does not mean connection creation has failed.
 
-Package-install capability is required only when the supported package is
-absent. An unavailable PAC discovery fallback is a warning when the primary API
-works. If neither API discovery nor a compatible fallback is available, keep
-Preflight blocked. A compatible fallback does not prove PAC service access:
-that live verification still runs during Connections. Do not claim that these
-probes prove installation privileges, runtime write permissions, or employee
-Workday sign-in.
+If the native connection API is unavailable, keep Preflight blocked and show
+the exact service, consent, or access remediation.
+These probes do not prove runtime write permissions or employee Workday sign-in.
 
 After success, show **Preflight checks completed** and render every
 `verificationChecks` entry as a plain-language result. This evidence must make
@@ -160,7 +119,7 @@ Use `vscode_askQuestions` with these choices, all initially unset:
   before replacing customized files.
 - For `service` remediation, use the actual returned API/consent/network
   error to prepare an environment-administrator handoff. Do not infer missing
-  privileges, request passwords, or offer Python/PAC reinstall as a permission
+  privileges, request passwords, or offer tooling reinstallation as a permission
   fix. For `sign-in`, retain the Step 1 maker and tenant and explain the
   observed mismatch before retrying that identity.
 - **Check again:** recheck the foundation-only boundary before every retry,
@@ -177,7 +136,6 @@ For errors without per-check details, preserve the precise authentication,
 target, or readiness error and its supported remediation. Offer the same
 recovery choices; do not substitute a generic reinstall instruction.
 
-Offer repair help for non-blocking warnings without requiring the maker to
-repair an unused fallback before continuing. After all required checks and
-live agent readiness pass, return to `SKILL.md` and continue the saved
-lifecycle at its next incomplete step.
+Offer optional repair help for non-blocking warnings. After all required
+checks and live agent readiness pass, return to `SKILL.md` and continue the
+saved lifecycle at its next incomplete step.

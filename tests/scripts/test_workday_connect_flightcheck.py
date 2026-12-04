@@ -13,6 +13,13 @@ import pytest
 
 
 PROFILE = "workday-da:setup-readiness"
+ENVIRONMENT_ID = "00000000-0000-4000-8000-000000001111"
+TENANT_ID = "00000000-0000-4000-8000-000000002222"
+AGENT_ID = "00000000-0000-4000-8000-000000003333"
+NATIVE_HOST = (
+    "https://0000000000004000800000000000111.1."
+    "environment.api.preprod.powerplatform.com"
+)
 
 
 def _state():
@@ -21,14 +28,14 @@ def _state():
     state = default_state()
     state["scope"].update(
         {
-            "environmentId": "environment-id",
-            "dataverseUrl": "https://example.crm.dynamics.com",
-            "entraTenantId": "tenant-id",
+            "environmentId": ENVIRONMENT_ID,
+            "environmentUrl": NATIVE_HOST,
+            "entraTenantId": TENANT_ID,
             "ring": "preprod",
             "agent": {
                 "slug": "ess-hr",
                 "schemaName": "contoso_agent",
-                "botId": "bot-id",
+                "botId": AGENT_ID,
             },
         }
     )
@@ -44,12 +51,12 @@ def _contract(*, status: str = "Passed", profile: str = PROFILE):
     policy = PROFILE_POLICIES[profile]
     context = {
         "realm": "dev",
-        "environmentId": "environment-id",
-        "environmentUrl": "https://example.crm.dynamics.com",
-        "tenantId": "tenant-id",
+        "environmentId": ENVIRONMENT_ID,
+        "environmentUrl": "",
+        "tenantId": TENANT_ID,
         "agentSlug": "ess-hr",
         "agentSchemaName": "contoso_agent",
-        "agentId": "bot-id",
+        "agentId": AGENT_ID,
     }
     return {
         "schemaVersion": "flightcheck.result.v2",
@@ -159,7 +166,7 @@ def test_rest_manual_requires_matching_verified_connection_target(profile, defec
     elif defect == "malformed_connections":
         record["connectionIds"] = ["not", "a", "mapping"]
     runner = SimpleNamespace(
-        agent_slug="ess-hr", env_id="environment-id", config={"restBaseUrl": rest},
+        agent_slug="ess-hr", env_id=ENVIRONMENT_ID, config={"restBaseUrl": rest},
         da_current_spec=REGISTRY["WD-REST-001"],
     )
     observation = run_registered_da_check(runner)[0]
@@ -187,7 +194,7 @@ def test_evaluate_contract_accepts_complete_automated_profile():
     assert summary["accepted"] is True
     assert summary["overall"] == "READY"
     assert summary["checkpointStatuses"]["DA-AGENT-001"] == "Passed"
-    assert summary["target"]["agentId"] == "bot-id"
+    assert summary["target"]["agentId"] == AGENT_ID
 
 
 def test_requested_context_can_omit_agent_id_when_resolved_context_matches():
@@ -198,7 +205,7 @@ def test_requested_context_can_omit_agent_id_when_resolved_context_matches():
 
     summary = evaluate_contract(contract, _state(), PROFILE)
 
-    assert summary["target"]["agentId"] == "bot-id"
+    assert summary["target"]["agentId"] == AGENT_ID
 
 
 @pytest.mark.parametrize(
@@ -263,11 +270,11 @@ def test_result_blockers_are_reported_before_client_availability():
         evaluate_contract,
     )
 
-    profile = "workday-da:dataverse-ready"
+    profile = "workday-da:setup-readiness"
     contract = _contract(profile=profile)
     contract["overall"] = "NOT_READY"
-    contract["clientAvailability"]["dataverse"]["available"] = False
-    contract["clientAvailability"]["dataverse"][
+    contract["clientAvailability"]["agentbuilder"]["available"] = False
+    contract["clientAvailability"]["agentbuilder"][
         "authenticatedAccountVerified"
     ] = False
     contract["results"][0]["status"] = "Failed"
@@ -277,10 +284,10 @@ def test_result_blockers_are_reported_before_client_availability():
         evaluate_contract(contract, _state(), profile)
 
     assert raised.value.error_type == "flightcheck-profile-not-ready"
-    assert "WD-DA-PKG-001=Failed" in str(raised.value)
-    assert "WD-DA-FLOW-001=Skipped" in str(raised.value)
-    assert "WD-DA-PKG-001=Failed" in raised.value.customer_remediation
-    assert "WD-DA-FLOW-001=Skipped" in raised.value.customer_remediation
+    assert "DA-AGENT-001=Failed" in str(raised.value)
+    assert "DA-CONTENT-001=Skipped" in str(raised.value)
+    assert "DA-AGENT-001=Failed" in raised.value.customer_remediation
+    assert "DA-CONTENT-001=Skipped" in raised.value.customer_remediation
 
 
 @pytest.mark.parametrize("mutation", ["missing", "optional"])
@@ -551,8 +558,8 @@ def test_final_profile_routes_failure_to_checkpoint_owning_phase():
     [
         ("WD-ENTRA-SIGNOPT-001", "entra"),
         ("WD-API-CLIENT-001", "workday-admin"),
-        ("WD-DA-FLOW-001", "runtime"),
-        ("DV-CONN-001", "runtime"),
+        ("WD-DA-WIRING-001", "runtime"),
+        ("WD-CONN-012", "runtime"),
         ("WD-REST-002", "runtime"),
     ],
 )
@@ -598,6 +605,40 @@ def test_workday_profiles_do_not_require_generic_connection_families():
 
     assert PROFILE_POLICIES["workday-da:post-agent-wiring"].families == {}
     assert PROFILE_POLICIES["workday-da:final"].families == {}
+
+
+def test_native_profiles_exclude_retained_legacy_readiness():
+    from flightcheck.registry import PROFILES
+    from workday_connect_flightcheck import PROFILE_POLICIES
+
+    retired = {"workday-da:package-ready", "workday-da:dataverse-ready"}
+    assert retired.isdisjoint(PROFILE_POLICIES)
+    assert retired <= PROFILES.keys()
+    for policy in PROFILE_POLICIES.values():
+        assert set(policy.clients) <= {"agentbuilder", "connectivity"}
+    assert set(PROFILE_POLICIES["workday-da:final"].checkpoints) == {
+        "DA-AGENT-001", "DA-CONTENT-001", "WD-ENTRA-SIGNOPT-001",
+        "WD-API-CLIENT-001", "WD-TENANT-001", "WD-CONN-012",
+        "WD-REST-001", "WD-REST-002", "WD-DA-TOPIC-001",
+        "WD-DA-WIRING-001", "WD-DA-ATTACH-001",
+    }
+
+
+def test_native_host_projection_does_not_become_dataverse_cli_url(tmp_path):
+    from workday_connect_flightcheck import (
+        _agent_context,
+        _command,
+        _config_projection,
+    )
+
+    state = _state()
+    assert _agent_context(state)["environmentUrl"] == ""
+    projection = _config_projection(state)
+    assert projection["powerPlatformApiEndpoint"] == NATIVE_HOST
+    assert "dataverseUrl" not in projection
+    assert "--environment-url" not in _command(
+        tmp_path, state, PROFILE, tmp_path, tmp_path / "profile.json",
+    )
 
 
 def test_every_profile_checkpoint_has_explicit_phase_ownership():
@@ -669,10 +710,19 @@ def test_run_profile_rejects_ready_contract_after_nonzero_exit(
         observed["command"].index("--ring") + 1
     ] == "preprod"
     assert "--no-open" in observed["command"]
+    assert "--environment-url" not in observed["command"]
     assert not observed["output"].exists()
 
 
-def test_connect_profile_policy_matches_independent_registry():
+@pytest.mark.parametrize("profile_name", [
+    "workday-da:setup-readiness",
+    "workday-da:external-prerequisites",
+    "workday-da:post-connection",
+    "workday-da:post-agent-wiring",
+    "workday-da:post-runtime",
+    "workday-da:final",
+])
+def test_connect_profile_policy_matches_independent_registry(profile_name):
     from flightcheck.registry import (
         profile_family_contract,
         profile_requirements,
@@ -680,17 +730,17 @@ def test_connect_profile_policy_matches_independent_registry():
     )
     from workday_connect_flightcheck import PROFILE_POLICIES
 
-    for profile_name, policy in PROFILE_POLICIES.items():
-        profile = resolve_profile(profile_name)
-        assert profile is not None
-        assert profile.checkpoint_ids == policy.checkpoints
-        assert profile_family_contract(profile_name) == {
-            family: {"minimum": minimum}
-            for family, minimum in policy.families.items()
-        }
-        assert tuple(sorted(profile_requirements(profile_name).clients)) == (
-            policy.clients
-        )
+    policy = PROFILE_POLICIES[profile_name]
+    profile = resolve_profile(profile_name)
+    assert profile is not None
+    assert profile.checkpoint_ids == policy.checkpoints
+    assert profile_family_contract(profile_name) == {
+        family: {"minimum": minimum}
+        for family, minimum in policy.families.items()
+    }
+    assert tuple(sorted(profile_requirements(profile_name).clients)) == (
+        policy.clients
+    )
 
 
 def test_run_profile_parses_nonzero_not_ready_contract(
@@ -829,7 +879,7 @@ def test_missing_profile_result_does_not_infer_access_or_service_failure(
     assert "private diagnostic" not in str(raised.value)
 
 
-def test_ready_v7_migration_preserves_completion_without_runtime_profile(
+def test_ready_v7_migration_reopens_native_connections_and_runtime(
     tmp_path,
     monkeypatch,
 ):
@@ -844,19 +894,19 @@ def test_ready_v7_migration_preserves_completion_without_runtime_profile(
     document["schemaVersion"] = 7
     document["scope"].update(
         {
-            "environmentId": "environment-id",
-            "dataverseUrl": "https://example.crm.dynamics.com",
-            "entraTenantId": "tenant-id",
+            "environmentId": ENVIRONMENT_ID,
+            "environmentUrl": NATIVE_HOST,
+            "entraTenantId": TENANT_ID,
             "agent": {
                 "slug": "ess-hr",
                 "schemaName": "contoso_agent",
-                "botId": "bot-id",
+                "botId": AGENT_ID,
             },
         }
     )
     runtime_plan = {
         "phase": "runtime",
-        "scope": {"environmentId": "environment-id"},
+        "scope": {"environmentId": ENVIRONMENT_ID},
         "actions": ["Configure runtime"],
         "flows": [{"name": "REST", "workflowId": "flow-id"}],
     }
@@ -913,12 +963,12 @@ def test_ready_v7_migration_preserves_completion_without_runtime_profile(
             "overall": "READY",
             "target": {
                 "realm": "dev",
-                "environmentId": "environment-id",
-                "environmentUrl": "https://example.crm.dynamics.com",
-                "tenantId": "tenant-id",
+                "environmentId": ENVIRONMENT_ID,
+                "environmentUrl": "",
+                "tenantId": TENANT_ID,
                 "agentSlug": "ess-hr",
                 "agentSchemaName": "contoso_agent",
-                "agentId": "bot-id",
+                "agentId": AGENT_ID,
             },
             "checkpointStatuses": {
                 checkpoint: "Passed"
@@ -940,12 +990,17 @@ def test_ready_v7_migration_preserves_completion_without_runtime_profile(
 
     state = store.load()
     assert observed == []
-    assert state["status"] == "ready"
+    assert state["schemaVersion"] == 13
+    assert state["status"] == "in-progress"
     assert state["migration"]["flightcheckBaselineRequired"] is False
-    assert (
-        state["migration"]["flightcheckBaselineOutcome"]
-        == "legacy-ready-preserved"
+    assert state["migration"]["nativeRuntimeReverificationRequired"] is True
+    assert state["migration"]["legacyReady"] is False
+    assert state["migration"]["flightcheckBaselineOutcome"] == (
+        "native-connector-verification-required"
     )
+    for phase_id in ("connections", "runtime", "maker-validation"):
+        assert state["phases"][phase_id]["status"] != "complete"
+        assert state["phases"][phase_id]["completedActions"] == []
     assert "workday-da:" not in json.dumps(store.status())
     assert all(
         phase["validationProfiles"] == {}
@@ -953,7 +1008,7 @@ def test_ready_v7_migration_preserves_completion_without_runtime_profile(
     )
 
 
-def test_partial_v7_migration_validates_completed_boundaries(
+def test_partial_v7_migration_preserves_preflight_and_requires_native_proof(
     tmp_path,
     monkeypatch,
 ):
@@ -995,12 +1050,12 @@ def test_partial_v7_migration_validates_completed_boundaries(
             "overall": "READY",
             "target": {
                 "realm": "dev",
-                "environmentId": "environment-id",
-                "environmentUrl": "https://example.crm.dynamics.com",
-                "tenantId": "tenant-id",
+                "environmentId": ENVIRONMENT_ID,
+                "environmentUrl": "",
+                "tenantId": TENANT_ID,
                 "agentSlug": "ess-hr",
                 "agentSchemaName": "contoso_agent",
-                "agentId": "bot-id",
+                "agentId": AGENT_ID,
             },
             "checkpointStatuses": {
                 checkpoint: "Passed"
@@ -1022,15 +1077,22 @@ def test_partial_v7_migration_validates_completed_boundaries(
     workday_connect._ensure_migration_baseline(store)
 
     state = store.load()
-    assert observed == ["workday-da:setup-readiness"]
+    assert observed == []
     assert state["migration"]["flightcheckBaselineRequired"] is False
-    assert (
-        "workday-da:setup-readiness"
-        in state["phases"]["preflight"]["validationProfiles"]
+    assert state["migration"]["nativeRuntimeReverificationRequired"] is True
+    assert state["migration"]["legacyReady"] is False
+    assert state["migration"]["flightcheckBaselineOutcome"] == (
+        "native-connector-verification-required"
     )
+    assert state["phases"]["preflight"]["status"] == "complete"
+    assert state["phases"]["preflight"]["evidence"] == preflight["evidence"]
+    assert state["phases"]["preflight"]["validationProfiles"] == {}
+    for phase_id in ("connections", "runtime", "maker-validation"):
+        assert state["phases"][phase_id]["status"] != "complete"
+        assert state["phases"][phase_id]["completedActions"] == []
 
 
-def test_legacy_ready_migration_does_not_run_runtime_profile(
+def test_v12_ready_migration_preserves_admin_but_requires_native_proof(
     tmp_path,
     monkeypatch,
 ):
@@ -1048,13 +1110,13 @@ def test_legacy_ready_migration_does_not_run_runtime_profile(
     store.merge_section(
         "scope",
         {
-            "environmentId": "environment-id",
-            "dataverseUrl": "https://example.crm.dynamics.com",
-            "entraTenantId": "tenant-id",
+            "environmentId": ENVIRONMENT_ID,
+            "environmentUrl": NATIVE_HOST,
+            "entraTenantId": TENANT_ID,
             "agent": {
                 "slug": "ess-hr",
                 "schemaName": "contoso_agent",
-                "botId": "bot-id",
+                "botId": AGENT_ID,
             },
         },
     )
@@ -1075,17 +1137,8 @@ def test_legacy_ready_migration_does_not_run_runtime_profile(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    runtime_plan = {
-        "phase": "runtime",
-        "scope": {"environmentId": "environment-id"},
-        "actions": ["Configure runtime"],
-        "flows": [{"name": "REST", "workflowId": "flow-id"}],
-    }
-    store.approve_plan("runtime", runtime_plan)
     for action in model.PHASE_REQUIRED_ACTIONS["runtime"]:
         evidence = {"outcome": "verified"}
-        if action == "flow-attachment-confirmed":
-            evidence["flowNames"] = ["REST"]
         store.complete_action(
             "runtime",
             action,
@@ -1109,6 +1162,7 @@ def test_legacy_ready_migration_does_not_run_runtime_profile(
         "flightcheckBaselineRequired": True,
         "legacyReady": True,
     }
+    state["schemaVersion"] = 12
     store.config_path.write_text(json.dumps(state), encoding="utf-8")
     calls = 0
 
@@ -1133,8 +1187,16 @@ def test_legacy_ready_migration_does_not_run_runtime_profile(
     state = store.load()
     assert calls == 0
     assert state["migration"]["flightcheckBaselineRequired"] is False
-    assert (
-        state["migration"]["flightcheckBaselineOutcome"]
-        == "legacy-ready-preserved"
+    assert state["migration"]["nativeRuntimeReverificationRequired"] is True
+    assert state["migration"]["legacyReady"] is False
+    assert state["migration"]["flightcheckBaselineOutcome"] == (
+        "native-connector-verification-required"
     )
-    assert state["status"] == "ready"
+    assert state["schemaVersion"] == 13
+    assert state["status"] == "in-progress"
+    for phase_id in ("entra", "workday-admin"):
+        assert state["phases"][phase_id]["status"] == "complete"
+        assert state["phases"][phase_id]["evidence"]
+    for phase_id in ("connections", "runtime", "maker-validation"):
+        assert state["phases"][phase_id]["status"] != "complete"
+        assert state["phases"][phase_id]["completedActions"] == []

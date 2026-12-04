@@ -71,6 +71,5 @@ maker action, state the observed failure and its single recovery action.
 
 For any command failure, follow the **Command runtime** recovery guidance.
 
-Do not route to Dataverse foundation or onboarding playbooks.
 Foundation setup owns DA-GA environment and editable Dev-agent selection,
 workspace materialization, and canonical setup completion.

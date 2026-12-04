@@ -2,7 +2,7 @@
 
 # Select a DA Target Environment
 
-Use this shared path to resolve the Power Platform environment for DA foundation setup without Dataverse discovery or filtering.
+Use this shared path to resolve the Power Platform environment for DA foundation setup through the native Power Platform API.
 
 ## Resolve the service ring
 
@@ -23,7 +23,7 @@ python scripts/setup_existing_da.py list-environments \
   --ring "{RING}"
 ```
 
-Parse `DA_ENVIRONMENT_LIST_JSON:` as the compact environment-selection result. Retain its `evidencePath` as the complete raw service evidence; the compact fields are sufficient for the picker, so read that file only when richer diagnostics or an unprojected service field is needed. Environment discovery is separate from agent discovery: do not run `list-agents`, infer agent visibility, or describe an empty environment result as an empty agent list. Present every environment returned by the Power Platform API without filtering by URL, Dataverse metadata, or environment type.
+Parse `DA_ENVIRONMENT_LIST_JSON:` as the compact environment-selection result. Retain its `evidencePath` as the complete raw service evidence; the compact fields are sufficient for the picker, so read that file only when richer diagnostics or an unprojected service field is needed. Environment discovery is separate from agent discovery: do not run `list-agents`, infer agent visibility, or describe an empty environment result as an empty agent list. Present every environment returned by the Power Platform API; its returned inventory is authoritative for this picker.
 
 When environments are returned, show their display names followed by **Help me decide** and let the maker select one exact environment. Retain its exact environment ID as `{ENVIRONMENT_ID}`, its service-provided `name` as `{ENVIRONMENT_DISPLAY_NAME}`, and the selected ring for every later operation in this invocation.
 
@@ -62,8 +62,8 @@ Do not preselect a choice.
 
   Omit the environment, environment URL, agent, and user fields because the
   target does not exist yet. Stop until the maker supplies the new environment
-  URL or environment discovery returns the new environment. Do not route into a
-  Dataverse provisioning skill.
+  URL or environment discovery returns the new environment, then resume this
+  setup path.
 
 - For **Go back**, retain the selected account and return to the parent setup choice that entered environment discovery. Do not rerun environment discovery until the maker selects a setup path. **Use another account** remains the account-switch route on this surface.
 

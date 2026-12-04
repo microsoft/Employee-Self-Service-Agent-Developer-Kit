@@ -62,7 +62,9 @@ def test_public_setup_routes_to_da_foundation_module() -> None:
     assert "Classify the supplied URL first" in instructions
     assert "before announcing a mismatch" in instructions
     assert "src/skills/foundation-setup/SKILL.md" in prompt
-    assert "Do not route to Dataverse foundation or onboarding playbooks" in prompt
+    assert "Foundation setup owns DA-GA environment and editable Dev-agent selection" in (
+        " ".join(prompt.split())
+    )
 
 
 def test_setup_messages_use_fixed_templates_including_delegated_files() -> None:
@@ -326,17 +328,13 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "complete its kit-switch handoff" in normalized_prompt
     assert "python scripts/reconcile_setup_agent.py" in reconciliation
     assert '--known-native-schema "{RETURNED_SCHEMA_NAME}"' in reconciliation
-    assert "--probe dataverse" in reconciliation
+    assert "--probe dataverse" not in reconciliation
     assert "--probe native" in reconciliation
-    assert reconciliation.index("Run the Dataverse probe") < (
-        reconciliation.index("Run the native MinimalBot probe")
+    assert "`agentBackend` hint is not authoritative" in normalized_reconciliation
+    assert "Use only the native probe below for this setup identity check" in (
+        normalized_reconciliation
     )
-    assert "`agentBackend` query value is an ordering hint only" in reconciliation
-    assert "`dataverse` means run the Dataverse probe first" in reconciliation
-    assert "`cosmos` means run the native probe first" in reconciliation
-    assert "Run the second probe even when the first probe returns `found`" in (
-        reconciliation
-    )
+    assert "exact agent identity" in normalized_reconciliation
     assert "DA_SETUP_PRODUCT_RECONCILIATION_JSON:" in reconciliation
     assert "`authentication-required`" in reconciliation
     assert "`access-denied`" in reconciliation
@@ -349,9 +347,10 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "msdyn_copilotforemployeeselfservice*" in reconciliation
     assert "gptagent_copilotforemployeeselfservice*" in reconciliation
     assert "classic CA and DA-Preview variants" in reconciliation
-    assert "When both probes returned `found`" in reconciliation
-    assert "When both probes returned `not-found`" in reconciliation
-    assert "Preserve a backend-hint mismatch as internal evidence" in reconciliation
+    assert "When the native probe returned `not-found`" in reconciliation
+    assert "Stop before realm inspection and use the recovery choices below" in (
+        normalized_reconciliation
+    )
     assert _ALM_ENROLLMENT.is_file()
     assert "## Preview optional ALM enrollment" not in reconciliation
     assert "Unresolved exact native candidate" not in enrollment
@@ -389,7 +388,7 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
         "or successful import"
     ) in " ".join(prod_to_dev.split())
     assert "For a native `found` DA-GA observation" in reconciliation
-    assert "For a Dataverse-only `found` DA-GA observation" in reconciliation
+    assert "For a Dataverse-only `found` DA-GA observation" not in reconciliation
     assert (
         "An omitted field or a null, empty, or invalid schema value is "
         "unresolved product identity"
@@ -398,8 +397,8 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "productIdentity.outcome: uncertain" in reconciliation
     assert "As a temporary compatibility exception" not in reconciliation
     assert (
-        "Preserve the schema-identity source, observation, and error internally."
-        in reconciliation
+        "preserve its schema-identity evidence and stop"
+        in normalized_reconciliation
     )
     for mismatch_state in (
         "**Choose the starting point and target environment** as complete",
@@ -855,7 +854,7 @@ def test_workday_da_setup_routes_only_supported_hr_agents() -> None:
     assert "src/skills/connect/workday/SKILL.md" in step1
     assert "gptagent_copilotforemployeeselfservicehr" in step1
     assert "Workday integration with the ESS IT Agent isn't supported" in step1
-    assert "or run `WD-PKG-001`" in normalized_step1
+    assert "native connector, topic, and runtime-wiring checks" in normalized_step1
     assert "src/skills/foundation-setup/SKILL.md" in step1
     assert "product boundaries below before invoking Setup" in normalized_step1
     assert _WORKDAY.is_file()
@@ -923,7 +922,9 @@ def test_foundation_routes_supported_da_setup_paths() -> None:
     ):
         assert historical_text not in reference.casefold()
     assert "scripts/setup_state.py" not in text
-    assert "Dataverse foundation or onboarding playbooks" in text
+    assert "Begin a downstream playbook only when a maker whose setup is complete" in (
+        " ".join(text.split())
+    )
     assert "connector authentication" in text
     assert _DA_EXISTING_DEV.is_file()
     assert _DA_ALM_IMPORT.is_file()
@@ -1207,7 +1208,7 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
     assert "Present every environment returned by the Power Platform API" in (
         normalized_environment_target
     )
-    assert "without filtering by URL, Dataverse metadata, or environment type" in (
+    assert "its returned inventory is authoritative for this picker" in (
         normalized_environment_target
     )
     assert "No Power Platform environments were listed for this account" in (
@@ -1221,7 +1222,7 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
     ):
         assert f"**{empty_environment_choice}**" in environment_target
     assert "does not require a Dataverse database" in environment_target
-    assert "Do not route into a Dataverse provisioning skill" in (
+    assert "then resume this setup path" in (
         normalized_environment_target
     )
     assert "authorizationFailure" in environment_target
@@ -2233,7 +2234,7 @@ def test_durable_snapshot_inserts_message_bodies_without_nested_markers() -> Non
     )
 
 
-def test_existing_da_dev_path_never_routes_through_dataverse() -> None:
+def test_existing_da_dev_path_uses_native_setup_operations() -> None:
     text = _DA_EXISTING_DEV.read_text(encoding="utf-8")
     normalized = " ".join(text.split())
 
@@ -2250,7 +2251,7 @@ def test_existing_da_dev_path_never_routes_through_dataverse() -> None:
         "setup_existing_da.py list-organizations",
     ):
         assert removed_command not in text
-    assert "Do not run the Dataverse setup path" in text
+    assert "through the native setup operations below" in normalized
     assert "scripts/setup_state.py" not in text
     assert "scripts/discover.py" not in text
     assert "`connectReady: true`" in text

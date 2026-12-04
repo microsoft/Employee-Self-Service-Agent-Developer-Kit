@@ -11,8 +11,6 @@ from pathlib import Path
 from uuid import UUID
 from urllib.parse import quote, urlsplit
 
-from auth import query_all
-
 from ..da_execution import DAConfigurationError, manual_result, result_for
 from ..pp_admin_client import _policy_applies_to_env
 from ._connection_dependencies import _Access, _connector, _mapping
@@ -479,47 +477,30 @@ def _workday_entra(runner, spec):
 
 
 def _workday_references(runner, spec):
-    from .workday import WORKDAY_RUNTIME_REF_LOGICAL_NAME
     from ..maker_diagnostics import _check_connections
 
     runner.da_executor.group("connections", _check_connections)
     audit = runner._da_connection_audit
-    env_url, token = _Access(runner).dataverse()
-    names = {
-        ref.logical_name for ref in runner._da_connection_audit.references
+    references = [
+        ref for ref in audit.references
         if _connector(ref.connector_id) == "shared_workdaysoap"
-    } | {WORKDAY_RUNTIME_REF_LOGICAL_NAME}
-    query = " or ".join(
-        "connectionreferencelogicalname eq '" + name.replace("'", "''") + "'" for name in sorted(names)
-    )
-    rows = query_all(
-        env_url, token, "connectionreferences",
-        "connectionreferencelogicalname,connectorid,connectionid,statuscode", query,
-        strict_collection=True,
-    )
-    rows = _collection(rows)
-    index = {}
-    for row in rows:
-        key = str(row["connectionreferencelogicalname"]).casefold()
-        if key in index or key not in {name.casefold() for name in names}:
-            raise ValueError("Package reference lookup returned a duplicate or unrelated logical identity.")
-        index[key] = row
-    missing = sorted(name for name in names if name.casefold() not in index)
-    unbound = sorted(name for name in names if name.casefold() in index and not index[name.casefold()].get("connectionid"))
-    mismatched = [name for name, row in index.items() if _connector(row["connectorid"]) != "shared_workdaysoap"]
+    ]
+    names = {ref.logical_name for ref in references}
+    unbound = sorted(ref.logical_name for ref in references if not ref.connection_id)
+    failures = [failure for ref in references for failure in ref.failures]
     incomplete = bool(audit.blocked or audit.warnings or audit.read_limitations)
     status = (
-        "Failed" if missing or unbound or mismatched else
+        "Failed" if unbound or failures else
         "Error" if any(item["kind"] == "error" for item in audit.read_limitations) else
-        "Manual" if incomplete else "Passed"
+        "Manual" if incomplete else "Passed" if references else "Failed"
     )
     return result_for(
         spec, status,
-        f"Required runtime-package and selected Workday reference bindings: missing={missing}; unbound={unbound}; wrong connector={mismatched}. "
-        "Unused environment-wide ISU or sibling-agent references were not treated as this DA's requirements."
+        f"Selected native Workday reference bindings: references={len(references)}; unbound={unbound}; failures={failures}. "
+        "No solution-package or Dataverse runtime reference is required."
         + (" Dependency discovery was incomplete; the inspected subset does not prove complete bindings." if incomplete else ""),
         evidence={
-            "requiredLogicalNames": sorted(names), "missing": missing, "unbound": unbound,
+            "requiredLogicalNames": sorted(names), "unbound": unbound, "failures": failures,
             "dependencyCoverageComplete": not incomplete,
             "readLimitations": audit.read_limitations,
             "verificationLimitations": [*audit.warnings, *([audit.blocked] if audit.blocked else [])],

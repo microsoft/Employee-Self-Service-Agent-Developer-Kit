@@ -588,17 +588,35 @@ def test_selected_dependency_audit_replays_actual_clients(monkeypatch, variant):
 def test_workday_manual_portal_check_is_optional_without_changing_connect(monkeypatch):
     calls = []
     names = (
-        "_check_workday_da_package_installed", "_check_runtime_flow_catalog",
-        "_check_delegated_flow_authorization", "_check_reviewed_workday_topics",
-        "_check_runtime_template_wiring", "_check_agent_flow_attachment",
+        "_check_reviewed_workday_topics",
+        "_check_runtime_template_wiring", "_check_agent_connector_binding",
     )
     # Pure orchestration: producers' existing captured/documented tests own API behavior.
     for name in names:
         monkeypatch.setattr(workday_da, name, lambda _runner, name=name: calls.append(name) or [])
-    workday_da.run_workday_da_checks(SimpleNamespace(), include_manual=False)
+    assert workday_da.run_workday_da_checks(
+        SimpleNamespace(maker_diagnostics=True), include_manual=False,
+    ) == []
     assert calls == list(names[:-1])
     calls.clear()
-    workday_da.run_workday_da_checks(SimpleNamespace())
+    assert workday_da.run_workday_da_checks(SimpleNamespace(maker_diagnostics=True)) == []
+    assert calls == list(names)
+
+
+def test_legacy_workday_dispatch_preserves_runtime_checks(monkeypatch):
+    calls = []
+    names = (
+        "_check_workday_da_package_installed",
+        "_check_runtime_flow_catalog",
+        "_check_delegated_flow_authorization",
+        "_check_reviewed_workday_topics",
+        "_check_runtime_template_wiring",
+        "_check_agent_flow_attachment",
+    )
+    for name in names:
+        monkeypatch.setattr(workday_da, name, lambda _runner, name=name: calls.append(name) or [])
+
+    assert workday_da.run_workday_da_checks(SimpleNamespace()) == []
     assert calls == list(names)
 
 
@@ -897,19 +915,16 @@ def test_manual_workday_settings_are_scoped_and_do_not_claim_success(applicabili
     row = rows[0]
     assert row.checkpoint_id == "WD-DA-ATTACH-001"
     assert row.status == "Manual"
-    assert "no validated read-only API" in row.result
+    assert "cannot automatically prove" in row.result
     assert "not a confirmed configuration defect" in row.result
-    assert len(row.evidence["expectedFlowNames"]) == 2
-    assert row.evidence["expectedConnectionReferences"] == [
-        "ESS Workday Runtime", "ESS Workday Runtime REST Execution",
-    ]
+    assert row.evidence["expectedConnector"] == "shared_workdaysoap"
+    assert row.evidence["expectedAuthentication"] == "end-user"
     assert len(row.evidence["manualVerificationSteps"]) == 4
-    assert "Allow permission to share parameters" in row.remediation
+    assert "end-user authentication" in row.remediation
     assert "Settings > Connection Settings" in row.remediation
-    assert "Manage" in row.remediation
-    assert "connection references" in row.description
-    assert "install or repair" in row.evidence["ifMissingOrIncorrect"]
-    assert "Do not remove unrelated" in row.remediation
+    assert "Native Workday connector binding" in row.description
+    assert "repair only the selected agent" in row.evidence["ifMissingOrIncorrect"]
+    assert "Leave sibling agents and unrelated connections unchanged" in row.remediation
     assert row.roles
     checker = FlightCheckRunner(scope="full")
     checker.register("Manual verification", lambda _: rows)
@@ -927,8 +942,8 @@ def test_customer_report_unifies_categories_and_exposes_purpose_status_and_steps
     ))[0]
     rows = [
         CheckResult("WD-CONN-001", "Workday", "High", "Passed", "Bindings", "Bound."),
-        CheckResult("WD-DA-FLOW-001", "Workday DA", "High", "Passed", "Flows", "Active."),
-        CheckResult("DV-CONN-001", "Workday Extension", "High", "Failed", "Runtime binding", "Unbound.",
+        CheckResult("WD-DA-WIRING-001", "Workday DA", "High", "Passed", "Wiring", "Initialized."),
+        CheckResult("WD-CONN-012", "Workday Extension", "High", "Failed", "Runtime binding", "Unbound.",
                     "Open Connection Settings and bind the runtime reference.", roles=["Power Platform Admin"]),
         CheckResult("DA-AGENT-001", "Native Agent", "High", "Blocked", "Agent access", "Access unavailable.",
                     "Ask the agent owner to confirm access.", roles=["ESS Maker / Agent Developer"]),

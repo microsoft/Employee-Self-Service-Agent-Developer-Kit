@@ -35,11 +35,9 @@ from workday_connect_model import (
     TARGET_REALMS,
     PhaseStatus,
     WorkdayConnectModelError,
-    canonical_plan,
     default_administrator_state,
     default_state,
     next_phase_summary,
-    plan_hash,
     progress_text,
     synchronize_active_target,
     target_state_from_active,
@@ -65,9 +63,8 @@ CONFIG_PATH = Path(".local/connect/workday-da/config.json")
 _PREFLIGHT_SCOPE_KEYS = {
     "agent",
     "architecture",
-    "dataverseUrl",
+    "environmentUrl",
     "environmentId",
-    "packageFlavor",
     "ring",
     "vertical",
 }
@@ -92,7 +89,7 @@ _OPERATOR_PHASES = {
 }
 _LIFECYCLE_TARGET_SCOPE_KEYS = {
     "agent",
-    "dataverseUrl",
+    "environmentUrl",
     "environmentId",
     "entraTenantId",
     "workdayTenant",
@@ -114,51 +111,6 @@ def _project_target_into_active_state(
 _REMEDIATION_ID_RE = re.compile(r"^WD-E2E-\d{3}$")
 class WorkdayConnectStoreError(RuntimeError):
     """Raised when Workday connect state cannot be persisted safely."""
-
-
-class WorkdayConnectPlanChangedError(WorkdayConnectStoreError):
-    """Raised when an approved plan no longer matches the current plan."""
-
-
-def _is_runtime_creation_progress(
-    plan: Mapping[str, Any],
-    approved_plan: Mapping[str, Any] | None,
-    approved_hash: str | None,
-) -> bool:
-    """Allow newly assigned IDs only within an unchanged approved runtime scope."""
-    if not isinstance(approved_plan, Mapping):
-        return False
-    if plan_hash(approved_plan) != approved_hash:
-        return False
-    current = canonical_plan(plan)
-    approved = canonical_plan(approved_plan)
-    if current["phase"] != "runtime" or approved["phase"] != "runtime":
-        return False
-    current_authorization = current.get("delegatedAuthorization")
-    approved_authorization = approved.get("delegatedAuthorization")
-    if not isinstance(current_authorization, Mapping) or not isinstance(
-        approved_authorization, Mapping
-    ):
-        return False
-    if current_authorization.get("teamId") is not None and not current_authorization.get(
-        "authorizationId"
-    ):
-        return False
-    authorization = dict(current_authorization)
-    changed = False
-    for key in ("authorizationId", "teamId"):
-        value = authorization.get(key)
-        if approved_authorization.get(key) is None and value is not None:
-            if not isinstance(value, str):
-                return False
-            try:
-                uuid.UUID(value)
-            except ValueError:
-                return False
-            authorization[key] = None
-            changed = True
-    current["delegatedAuthorization"] = authorization
-    return changed and plan_hash(current) == approved_hash
 
 
 def _remediation_id(blocker: Mapping[str, Any] | None) -> str:
@@ -830,7 +782,7 @@ def _upgrade_or_migrate_state(
     except (WorkdayConnectMigrationError, WorkdayConnectModelError) as exc:
         raise WorkdayConnectStoreError(
             "The persisted Workday state could not be migrated safely. "
-            "Review config.pre-v12.json before retrying. "
+            f"Review config.pre-v{STATE_SCHEMA_VERSION}.json before retrying. "
             f"{exc}"
         ) from exc
 
@@ -898,7 +850,7 @@ def _record_target_discovery_in_state(
         target["scope"].update(
             {
                 "environmentId": identity["environmentId"],
-                "dataverseUrl": identity["environmentUrl"],
+                "environmentUrl": identity["environmentUrl"],
                 "entraTenantId": identity["tenantId"],
                 "ring": ring,
                 "agent": {
@@ -921,7 +873,6 @@ def _record_target_discovery_in_state(
         if key
         in {
             "architecture",
-            "packageFlavor",
             "vertical",
             "workdayTenant",
         }
@@ -929,7 +880,7 @@ def _record_target_discovery_in_state(
     target_state["scope"].update(
         {
             "environmentId": identity["environmentId"],
-            "dataverseUrl": identity["environmentUrl"],
+            "environmentUrl": identity["environmentUrl"],
             "entraTenantId": identity["tenantId"],
             "ring": ring,
             "agent": {
@@ -1991,98 +1942,6 @@ class WorkdayConnectStore:
             state["migration"] = migration
 
         return self._mutate(mutation)
-
-    def approve_plan(
-        self,
-        phase_id: str,
-        plan: Mapping[str, Any],
-    ) -> tuple[dict[str, Any], str]:
-        if phase_id not in {"preflight", "connections", "runtime"}:
-            raise WorkdayConnectStoreError(
-                "Exact apply-plan approval is supported only for package "
-                "installation and controller-owned runtime changes."
-            )
-        if plan.get("phase") != phase_id:
-            raise WorkdayConnectStoreError(
-                "Workday plan phase does not match the requested phase."
-            )
-        approved_hash = plan_hash(plan)
-
-        def mutation(state: dict[str, Any]) -> None:
-            prerequisite = PHASE_BY_ID[phase_id].prerequisite
-            if (
-                prerequisite is not None
-                and state["phases"][prerequisite.value]["status"]
-                != PhaseStatus.COMPLETE.value
-            ):
-                raise WorkdayConnectStoreError(
-                    f"Complete '{prerequisite.value}' before approving '{phase_id}'."
-                )
-            phase = state["phases"][phase_id]
-            previous_status = phase["status"]
-            plan_changed = phase.get("approvedPlanHash") != approved_hash
-            creation_progress = (
-                phase_id == "runtime"
-                and plan_changed
-                and _is_runtime_creation_progress(
-                    plan, phase.get("approvedPlan"), phase.get("approvedPlanHash")
-                )
-            )
-            if (
-                phase["status"] == PhaseStatus.COMPLETE.value
-                or (plan_changed and not creation_progress)
-            ):
-                _invalidate_after_phase(state, phase_id)
-            if plan_changed and not creation_progress:
-                _reset_phase(phase)
-            phase["approvedPlan"] = dict(plan)
-            phase["approvedPlanHash"] = approved_hash
-            phase["status"] = PhaseStatus.ACTIVE.value
-            phase["blocker"] = None
-            phase["updatedAt"] = utc_now()
-            if previous_status == PhaseStatus.BLOCKED.value:
-                _append_lifecycle_event(
-                    state,
-                    "phase-resumed",
-                    phase=phase_id,
-                    increment_retry=True,
-                    increment_resume=True,
-                )
-            elif previous_status != PhaseStatus.ACTIVE.value:
-                _append_lifecycle_event(
-                    state,
-                    "phase-started",
-                    phase=phase_id,
-                )
-
-        return self._mutate(mutation), approved_hash
-
-    def verify_plan(
-        self,
-        phase_id: str,
-        current_plan: Mapping[str, Any],
-        approved_hash: str,
-    ) -> str:
-        state = self.load()
-        phase = state["phases"].get(phase_id)
-        if phase is None:
-            raise WorkdayConnectStoreError(f"Unknown Workday phase: {phase_id}.")
-        current_hash = plan_hash(current_plan)
-        stored_hash = phase.get("approvedPlanHash")
-        if stored_hash != approved_hash or (
-            current_hash != approved_hash
-            and not (
-                phase_id == "runtime"
-                and _is_runtime_creation_progress(
-                    current_plan, phase.get("approvedPlan"), stored_hash
-                )
-            )
-        ):
-            raise WorkdayConnectPlanChangedError(
-                "The Workday change plan or target changed after approval. "
-                "Review and approve the current plan before applying it."
-            )
-        return approved_hash
 
     def status(self) -> dict[str, Any]:
         from workday_connect_flightcheck import (

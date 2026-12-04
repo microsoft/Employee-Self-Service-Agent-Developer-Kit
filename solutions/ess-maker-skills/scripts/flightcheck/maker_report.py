@@ -51,7 +51,7 @@ _PURPOSES = {
     "WD-DA-WIRING-001": "Checks that conversation startup initializes the Workday configuration before loading user context.",
     "DV-CONN-001": "Checks that Workday's runtime Dataverse connection reference is active and bound.",
     "WD-REST-002": "Checks the User Context redirect in Development's selected local files or Test/Production's selected native agent. This does not prove publication or employee runtime success.",
-    "WD-DA-ATTACH-001": "Guides manual inspection of both agent connection references and their parameter-sharing settings; flow authorization is a separate check.",
+    "WD-DA-ATTACH-001": "Guides manual inspection of the selected agent's native Workday binding and end-user authentication settings.",
     "CONFIG-007": "Checks that the selected agent's local instructions are present.",
     "CONFIG-005": "Inspects the starter prompts in the selected agent's local files.",
     "TOPIC-011": "Inventories the selected agent's local conversation files without imposing a minimum count.",

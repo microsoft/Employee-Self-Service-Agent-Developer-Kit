@@ -2,7 +2,8 @@
 
 # Set Up an Existing DA Dev Agent
 
-Connect this ADK workspace to an existing editable DA Dev agent. Do not run the Dataverse setup path, request a Dataverse URL, create a preferred solution, or start Dataverse MCP.
+Connect this ADK workspace to an existing editable DA Dev agent through the
+native setup operations below.
 
 Use one Power Platform environment per ADK workspace. The workspace can contain multiple Dev agents from that environment and has one active agent. A target in another environment uses the parent skill's conflicting-environment flow.
 

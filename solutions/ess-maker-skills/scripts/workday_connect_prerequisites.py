@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import sys
 from typing import Any, Callable, Mapping
@@ -20,18 +18,15 @@ from agentbuilder_object_model import (
     ObjectModelConverterError,
     validate_object_model_runtime,
 )
-from install_workday_da_extension import PacCliError, resolve_pac_executable
 from workday_connect_agent import (
     WorkdayConnectAgentError,
     verify_local_runtime_workspace,
 )
 from workday_connect_auth import WorkdayConnectIdentityError
 from workday_connect_runtime import (
-    AUTHORIZATION_SCRIPT,
     WorkdayConnectRuntimeError,
     configured_connection_api_version,
     _api_connections,
-    _pac_upgrade_guidance,
     _powershell_literal,
 )
 
@@ -99,136 +94,22 @@ def check_prerequisites(
     root: Path,
     state: Mapping[str, Any],
     *,
-    package_installed: bool,
-    pac_resolver: Callable[[], Path] = resolve_pac_executable,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[dict[str, Any]]:
     """Inspect prerequisites without installing, changing profiles, or writing."""
     root = root.resolve()
     scripts = Path(__file__).parent
     checks = []
-    pac = None
-    pac_version = ""
     try:
-        pac = pac_resolver()
-        help_text = _run([str(pac), "help"], root, runner)
-        version = re.search(r"Version:\s*([\w.+-]+)", help_text, re.IGNORECASE)
-        pac_version = version.group(1) if version else "not reported"
-        pac_detail = f"PAC: {pac}; version: {pac_version}."
-    except (PacCliError, PrerequisiteProbeError) as exc:
-        pac_detail = str(exc)
-
-    for check_id, name, required, commands in (
-        (
-            "pac-install",
-            "Workday package installation support",
-            not package_installed,
-            [
-                (["application", "install"], ["--environment", "--application-name"]),
-                (["auth", "create"], ["--cloud", "--environment", "--deviceCode"]),
-                (["auth", "select"], ["--index"]),
-                (["auth", "list"], []),
-            ],
-        ),
-        (
-            "pac-discovery",
-            "PAC connection-discovery fallback",
-            False,
-            [
-                (["connectivity", "list-connections"], ["--environment", "--json"]),
-                (["auth", "create"], ["--cloud", "--environment", "--deviceCode"]),
-                (["auth", "select"], ["--index"]),
-                (["auth", "list"], []),
-            ],
-        ),
-    ):
-        try:
-            if pac is None:
-                raise PrerequisiteProbeError(pac_detail)
-            for command, flags in commands:
-                output = _run([str(pac), *command, "help"], root, runner)
-                if any(flag not in output for flag in flags):
-                    raise PrerequisiteProbeError(
-                        f"PAC does not advertise required options for {' '.join(command)}."
-                    )
-        except PrerequisiteProbeError as exc:
-            guidance = (
-                _pac_upgrade_guidance(
-                    pac, f"Version: {pac_version}",
-                    command=" ".join(command), options=" ".join(flags),
-                )
-                if pac is not None
-                else (
-                    "Install or update the exact PAC installation shown using "
-                    "https://learn.microsoft.com/power-platform/developer/cli/introduction. "
-                    "The managed %LOCALAPPDATA%\\InternalTools\\pac\\pac.exe "
-                    "takes precedence over other PAC copies on PATH."
-                )
-            )
-            checks.append(_result(
-                check_id, name, "blocked" if required else "warning",
-                f"{pac_detail} {exc}",
-                (
-                    "The required Workday package cannot be installed."
-                    if required
-                    else "This optional PAC capability is unavailable."
-                ),
-                [guidance, "Recheck prerequisites after repairing this installation."],
-            ))
-        else:
-            checks.append(_result(
-                check_id, name, "verified", pac_detail,
-                "Required command options are available.", [],
-            ))
-
-    shell = shutil.which("pwsh") or shutil.which("powershell")
-    script = scripts / AUTHORIZATION_SCRIPT
-    try:
-        if not shell or not script.is_file():
-            raise PrerequisiteProbeError(
-                "PowerShell or the kit's flow-authorization script is missing."
-            )
-        invocation = (
-            "$tokens=$null; $parseErrors=$null; "
-            "[System.Management.Automation.Language.Parser]::ParseFile("
-            f"{_powershell_literal(script)},[ref]$tokens,[ref]$parseErrors) | Out-Null; "
-            "if ($parseErrors.Count) { $parseErrors | Out-String | Write-Error; exit 1 }"
-        )
-        _run([shell, "-NoProfile", "-NonInteractive", "-Command", invocation], root, runner)
-    except PrerequisiteProbeError as exc:
-        checks.append(_result(
-            "powershell", "PowerShell authorization support", "blocked", str(exc),
-            "Runtime flow authorization cannot run.",
-            [
-                "Install or repair PowerShell using https://aka.ms/powershell-release?tag=stable.",
-                "If the checked-in script is missing or damaged, repair the kit installation.",
-            ],
-        ))
-    else:
-        checks.append(_result(
-            "powershell", "PowerShell authorization support", "verified",
-            f"{shell} can parse the authorization script without executing it.",
-            "The local authorization-script syntax is supported.", [],
-        ))
-
-    try:
-        if not shell:
-            raise PrerequisiteProbeError("PowerShell cannot resolve the runtime Python.")
         probe = (
             "import sys,json; "
             f"sys.path.insert(0,{str(scripts)!r}); "
-            "import auth,workday_connect_auth; "
+            "import agentbuilder,workday_connect_auth; "
             "print(json.dumps({'executable':sys.executable,"
             "'version':list(sys.version_info[:2])}))"
         )
-        invocation = (
-            "$ErrorActionPreference='Stop'; "
-            "$python=(Get-Command python -CommandType Application -ErrorAction Stop "
-            "| Select-Object -First 1).Source; "
-            f"& $python -c {_powershell_literal(probe)}; exit $LASTEXITCODE"
-        )
         output = _run(
-            [shell, "-NoProfile", "-NonInteractive", "-Command", invocation], root, runner,
+            [sys.executable, "-c", probe], root, runner,
         )
         identity = json.loads(output)
         if (
@@ -238,12 +119,12 @@ def check_prerequisites(
             or Path(identity["executable"]).resolve() != Path(sys.executable).resolve()
         ):
             raise PrerequisiteProbeError(
-                "PowerShell's python does not match the Python running Connect."
+                "The runtime Python does not match the Python running Connect."
             )
     except (PrerequisiteProbeError, ValueError) as exc:
         checks.append(_result(
             "python", "Runtime Python and authentication dependencies", "blocked", str(exc),
-            "The authorization script cannot reuse Connect's authentication environment.",
+            "Native agent and connector operations cannot use Connect's authentication environment.",
             [
                 "Activate the same Python environment in this terminal and VS Code, then recheck.",
                 "If authentication dependencies are missing, install the kit requirements after approval.",
@@ -256,7 +137,7 @@ def check_prerequisites(
     else:
         checks.append(_result(
             "python", "Runtime Python and authentication dependencies", "verified",
-            f"PowerShell resolves {sys.executable} and can import the authentication helpers.",
+            f"{sys.executable} can import the authentication helpers.",
             "Runtime uses the same Python environment as Connect.", [],
         ))
 
@@ -333,22 +214,13 @@ def check_prerequisites(
         ))
     except (AgentBuilderError, requests.RequestException, OSError, ValueError,
             WorkdayConnectRuntimeError) as exc:
-        fallback_available = next(
-            check["status"] == "verified" for check in checks
-            if check["id"] == "pac-discovery"
-        )
         checks.append(_result(
             "connection-api", "Power Platform connection API access",
-            "warning" if fallback_available else "blocked", str(exc),
-            (
-                "API access is unavailable; PAC supports fallback discovery, "
-                "whose live access will be verified during Connections."
-                if fallback_available
-                else "Neither API discovery nor a compatible PAC fallback is available."
-            ),
+            "blocked", str(exc),
+            "Native Power Platform connection discovery is unavailable.",
             [
                 "Review the reported service, consent or network error with the environment administrator.",
-                "Repair API access or the reported PAC fallback, then recheck. "
+                "Repair native API access, then recheck. "
                 "Do not reinstall Python to fix a service-permission error.",
             ],
             kind="service",

@@ -46,7 +46,6 @@ from workday_connect_flightcheck import (
 )
 from workday_connect_preflight import (
     WorkdayConnectPreflightError,
-    prepare_connections_package,
     run_preflight,
 )
 from workday_connect_readiness import (
@@ -63,11 +62,9 @@ from workday_connect_runtime import (
     REALM_DISPLAY_NAMES,
     WorkdayConnectRuntimeError,
     configured_connection_api_version,
-    run_runtime_operation,
-    verify_physical_connections,
+    verify_native_workday_connection,
 )
 from workday_connect_store import (
-    WorkdayConnectPlanChangedError,
     WorkdayConnectStore,
     WorkdayConnectStoreError,
 )
@@ -211,7 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     discover_target.add_argument("--environment")
     discover_target.add_argument("--environment-id")
-    discover_target.add_argument("--dataverse-url")
+    discover_target.add_argument("--environment-url")
     discover_target.add_argument("--maker-username")
 
     tenant = subparsers.add_parser("set-workday-tenant")
@@ -257,19 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
         allow_worksheet=True,
     )
 
-    runtime_plan = subparsers.add_parser("runtime-plan")
-    runtime_plan.add_argument("--workday-connection-id")
-    runtime_plan.add_argument("--dataverse-connection-id")
-
-    runtime_apply = subparsers.add_parser("runtime-apply")
-    runtime_apply.add_argument("--plan-hash", required=True)
-    runtime_apply.add_argument("--workday-connection-id")
-    runtime_apply.add_argument("--dataverse-connection-id")
-    runtime_approve = subparsers.add_parser("runtime-approve")
-    _add_json_input(runtime_approve, "plan")
     record_connections = subparsers.add_parser("record-connections")
     record_connections.add_argument("--workday-connection-id")
-    record_connections.add_argument("--dataverse-connection-id")
     record_connections.add_argument(
         "--confirm-workday-target",
         action="store_true",
@@ -298,18 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     preflight = subparsers.add_parser("preflight")
-    preflight.add_argument("--dataverse-url")
     preflight.add_argument("--maker-username")
-    prepare_connections = subparsers.add_parser("prepare-connections")
-    prepare_connections.add_argument("--install-plan-hash")
-    prepare_connections_approve = subparsers.add_parser(
-        "prepare-connections-approve"
-    )
-    _add_json_input(
-        prepare_connections_approve,
-        "plan",
-        allow_legacy_inline=False,
-    )
 
     return parser
 
@@ -333,7 +308,7 @@ def _discover_realm_target(
         store,
         realm=args.realm,
         environment_id=args.environment_id,
-        environment_url=args.dataverse_url,
+        environment_url=args.environment_url,
         environment_selector=getattr(args, "environment", None),
         account_hint=args.maker_username,
     )
@@ -924,58 +899,6 @@ def _record_workday_admin(
     }
 
 
-def _runtime_plan(
-    args: argparse.Namespace,
-    store: WorkdayConnectStore,
-) -> dict[str, Any]:
-    result = run_runtime_operation(
-        store.load(),
-        apply=False,
-        api_version=configured_connection_api_version(store.workspace_root),
-        workday_connection_id=args.workday_connection_id,
-        dataverse_connection_id=args.dataverse_connection_id,
-    )
-    store.record_lifecycle_event("plan-generated", phase="runtime")
-    return result
-
-
-def _runtime_apply(
-    args: argparse.Namespace,
-    store: WorkdayConnectStore,
-) -> dict[str, Any]:
-    revalidate_active_realm_target(Path(args.root), store)
-    result = run_runtime_operation(
-        store.load(),
-        apply=True,
-        api_version=configured_connection_api_version(store.workspace_root),
-        approved_hash=args.plan_hash,
-        verifier=lambda plan, approved_hash: store.verify_plan(
-            "runtime",
-            plan,
-            approved_hash,
-        ),
-        workday_connection_id=args.workday_connection_id,
-        dataverse_connection_id=args.dataverse_connection_id,
-        stage_recorder=lambda action, evidence: store.complete_action(
-            "runtime",
-            action,
-            evidence=evidence,
-        ),
-    )
-    return {**result, "status": store.status()}
-
-
-def _runtime_approve(
-    args: argparse.Namespace,
-    store: WorkdayConnectStore,
-) -> dict[str, Any]:
-    _, approved_hash = store.approve_plan(
-        "runtime",
-        _json_input(args, "plan", "runtime plan"),
-    )
-    return {"planHash": approved_hash, "status": store.status()}
-
-
 def _record_connections(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
@@ -987,18 +910,14 @@ def _record_connections(
             "can verify the live connections."
         )
     state = store.load()
-    if "verify-package" not in state["phases"]["connections"][
-        "completedActions"
-    ]:
+    if state["phases"]["workday-admin"]["status"] != "complete":
         raise WorkdayConnectStoreError(
-            "Install or verify the Workday package before checking physical "
-            "connections."
+            "Complete the administrator prerequisites before checking the Workday connection."
         )
-    evidence = verify_physical_connections(
+    evidence = verify_native_workday_connection(
         state,
         api_version=configured_connection_api_version(store.workspace_root),
         workday_connection_id=args.workday_connection_id,
-        dataverse_connection_id=args.dataverse_connection_id,
     )
     if not getattr(args, "confirm_workday_target", False):
         identifiers = state.get("identifiers") or {}
@@ -1045,42 +964,30 @@ def _record_agent_binding(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
 ) -> dict[str, Any]:
-    flow_attachment = _json_input(
+    connection_binding = _json_input(
         args,
         "attachment",
-        "Workday flow attachment confirmation",
+        "Native Workday connection binding confirmation",
     )
     state = store.load()
     revalidate_active_realm_target(store.workspace_root, store)
     live_evidence = verify_agent_binding(store.workspace_root, state)
-    live_evidence["flowAttachment"] = flow_attachment
+    live_evidence["connectionBinding"] = connection_binding
     evidence = validate_agent_binding_evidence(
         state,
         live_evidence,
     )
     store.complete_action(
         "runtime",
-        "agent-parameter-sharing-verified",
-        evidence={
-            "outcome": "verified",
-            "result": evidence["flowAttachment"][
-                "parameterSharingOutcome"
-            ],
-        },
-    )
-    store.complete_action(
-        "runtime",
-        "flow-attachment-confirmed",
+        "connector-binding-confirmed",
         evidence={
             "outcome": "verified",
             "environmentId": evidence["environmentId"],
             "botId": evidence["botId"],
             "makerUsername": evidence["makerUsername"],
-            "flowNames": evidence["flowAttachment"]["flowNames"],
-            "parameterSharingOutcome": (
-                evidence["flowAttachment"]["parameterSharingOutcome"]
-            ),
-            "provenance": "maker-confirmed-selected-agent-settings",
+            "connectionId": evidence["connectionBinding"]["connectionId"],
+            "authenticationMode": "end-user",
+            "provenance": "maker-confirmed-native-connection-settings",
         },
     )
     store.complete_action(
@@ -1103,10 +1010,6 @@ def _record_agent_binding(
             "outcome": "verified",
             "result": "live-agent-binding-verified",
         },
-    )
-    _run_profile_gate(
-        store,
-        "workday-da:dataverse-ready",
     )
     _run_profile_gate(
         store,
@@ -1295,7 +1198,6 @@ def _preflight(
 ) -> dict[str, Any]:
     result = run_preflight(
         Path(args.root),
-        dataverse_url=args.dataverse_url,
         maker_username=args.maker_username,
         store=store,
         defer_completion=True,
@@ -1312,39 +1214,6 @@ def _preflight(
     return result
 
 
-def _prepare_connections(
-    args: argparse.Namespace,
-    store: WorkdayConnectStore,
-) -> dict[str, Any]:
-    result = prepare_connections_package(
-        store.workspace_root,
-        store=store,
-        approved_install_hash=args.install_plan_hash,
-        plan_verifier=lambda plan, approved_hash: store.verify_plan(
-            "connections",
-            plan,
-            approved_hash,
-        ),
-    )
-    if result.get("requiresApproval"):
-        store.record_lifecycle_event("plan-generated", phase="connections")
-        return result
-    _run_profile_gate(store, "workday-da:package-ready")
-    result["status"] = store.status()
-    return result
-
-
-def _prepare_connections_approve(
-    args: argparse.Namespace,
-    store: WorkdayConnectStore,
-) -> dict[str, Any]:
-    _, approved_hash = store.approve_plan(
-        "connections",
-        _json_input(args, "plan", "Connections package installation plan"),
-    )
-    return {"planHash": approved_hash, "status": store.status()}
-
-
 _COMMAND_HANDLERS: dict[
     str,
     Callable[[argparse.Namespace, WorkdayConnectStore], dict[str, Any]],
@@ -1358,9 +1227,6 @@ _COMMAND_HANDLERS: dict[
     "record-administrator-evidence": _record_administrator_evidence,
     "workday-admin-packet": _workday_admin_packet,
     "record-workday-admin": _record_workday_admin,
-    "runtime-plan": _runtime_plan,
-    "runtime-apply": _runtime_apply,
-    "runtime-approve": _runtime_approve,
     "record-connections": _record_connections,
     "record-topic-activation": _record_topic_activation,
     "record-runtime-template-wiring": _record_runtime_template_wiring,
@@ -1368,8 +1234,6 @@ _COMMAND_HANDLERS: dict[
     "record-validation": _record_validation,
     "record-validation-failure": _record_validation_failure,
     "preflight": _preflight,
-    "prepare-connections": _prepare_connections,
-    "prepare-connections-approve": _prepare_connections_approve,
 }
 
 _COMMAND_PHASES = {
@@ -1383,16 +1247,11 @@ _COMMAND_PHASES = {
     "workday-admin-packet": "workday-admin",
     "record-workday-admin": "workday-admin",
     "record-connections": "connections",
-    "runtime-plan": "runtime",
-    "runtime-approve": "runtime",
-    "runtime-apply": "runtime",
     "record-topic-activation": "runtime",
     "record-runtime-template-wiring": "runtime",
     "record-agent-binding": "runtime",
     "record-validation": "maker-validation",
     "record-validation-failure": "maker-validation",
-    "prepare-connections": "connections",
-    "prepare-connections-approve": "connections",
 }
 
 
@@ -1424,7 +1283,6 @@ def main() -> None:
         WorkdayConnectModelError,
         WorkdayConnectAgentError,
         WorkdayConnectContractError,
-        WorkdayConnectPlanChangedError,
         WorkdayConnectPreflightError,
         WorkdayConnectRealmError,
         WorkdayConnectRuntimeError,
