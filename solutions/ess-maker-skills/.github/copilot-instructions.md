@@ -34,8 +34,8 @@ The selected entry point owns any metadata checks and missing-state handling.
   preparation succeeds. Do not show the setup-required Message block or ask
   the maker to type `/setup` or repeat Connect. This handoff is entry-only,
   never between Connect phases or after completion. Do not require
-  `connect_ready: true`; Workday connections may be the remaining runtime
-  readiness blocker. A missing `.local` directory or a `Path does not exist`
+  `connect_ready: true`; Workday verifies integration readiness in its own
+  Connect workflow. A missing `.local` directory or a `Path does not exist`
   result is expected unprepared state, not a terminal Connect failure.
 - If the user typed `/connect servicenow`, or described ServiceNow work for the
   ESS HR or ESS IT agent in plain words — connect or check ServiceNow (also
@@ -287,8 +287,8 @@ values with resolved evidence and render only the block contents.
 
 Build `{READINESS_ISSUES}` as follows:
 
-1. Collect every non-empty `failure_causes` entry from every step whose `state`
-   is `blocked`, combining exact duplicates.
+1. Collect every non-empty `failure_causes` entry from the current setup items
+   listed below whose `state` is `blocked`, combining exact duplicates.
 2. Preserve the recorded service or readiness check, exception cause, status,
    error code, request ID, and supported remediation. Translate
    implementation-specific exception names into plain language while retaining
@@ -297,7 +297,6 @@ Build `{READINESS_ISSUES}` as follows:
    - `SETUP-01` — **Target environment**
    - `SETUP-02.1` — **Agent access**
    - `SETUP-03` — **Editable Dev agent**
-   - `SETUP-05` — **Connections**
    - `SETUP-06` — **Agent content**
    - `SETUP-07` — **Local workspace**
      Present the bold labels in maker-facing text and keep the canonical setup
@@ -306,8 +305,11 @@ Build `{READINESS_ISSUES}` as follows:
    - **{READINESS_ITEM}:** {READINESS_DETAIL}
 
 5. When the recorded blocked-cause collection is empty, render one line for
-   the first incomplete step. Set `{READINESS_DETAIL}` to
-   `/setup` will run this readiness check.
+   the first incomplete current setup item listed above. Set
+   `{READINESS_DETAIL}` to `/setup` will run this readiness check.
+   When all listed items are complete, use **Setup readiness** as
+   `{READINESS_ITEM}` and `/setup` will refresh the readiness checks as
+   `{READINESS_DETAIL}`.
 
 **Message:**
 
