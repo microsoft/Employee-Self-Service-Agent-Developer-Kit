@@ -86,8 +86,8 @@ function test(name, fn) {
 
 console.log('ACTIONS structure:');
 
-test('has 8 actions', () => {
-    assert.strictEqual(ACTIONS.length, 8);
+test('has 9 actions', () => {
+    assert.strictEqual(ACTIONS.length, 9);
 });
 
 test('every action has required fields', () => {
@@ -108,11 +108,28 @@ test('landing-page action sends the slash command', () => {
     assert.deepStrictEqual(landingPage.requires, ['setup']);
 });
 
-test('topic actions send explicit intent through the not-yet-available gates', () => {
+test('announcements action sends the skill-triggering query', () => {
+    const announcements = ACTIONS.find(a => a.id === 'announcements');
+    assert.strictEqual(announcements.label, 'Post an announcement');
+    assert.strictEqual(announcements.query, 'Create an organization announcement');
+    assert.strictEqual(announcements.sub, 'Reach audiences in the selected agent');
+    assert.deepStrictEqual(announcements.requires, ['setup']);
+});
+
+test('announcement tutorial explains agent scope without tenant-wide promises', () => {
+    assert.ok(src.includes('<strong>Agent-scoped</strong>'));
+    assert.ok(src.includes('100-current/50-archived'));
+    assert.ok(!src.includes('shared by every ESS agent'));
+    assert.ok(!src.includes('Reach your whole organization'));
+    assert.ok(src.includes('Audiences (optional)'));
+    assert.ok(src.includes('all users of this agent'));
+});
+
+test('topic actions send explicit intent to the normal authoring owners', () => {
     const create = ACTIONS.find(a => a.id === 'create');
     const update = ACTIONS.find(a => a.id === 'update');
-    assert.strictEqual(create.label, 'Create a topic (Coming Soon)');
-    assert.strictEqual(update.label, 'Update a topic (Coming Soon)');
+    assert.strictEqual(create.label, 'Create a topic');
+    assert.strictEqual(update.label, 'Update a topic');
     assert.strictEqual(create.query, 'Create a topic');
     assert.strictEqual(update.query, 'Update a topic');
 });
@@ -145,6 +162,17 @@ test('all requires reference valid action ids', () => {
 test('no duplicate action ids', () => {
     const ids = ACTIONS.map(a => a.id);
     assert.strictEqual(ids.length, new Set(ids).size);
+});
+
+test('landing-page tutorial offers only supported settings', () => {
+    const getTutorialHtml = eval(`(${_extractFn('getTutorialHtml')})`);
+    const section = getTutorialHtml().match(/<section id="landing-page">([\s\S]*?)<\/section>/);
+    assert.ok(section, 'landing-page tutorial section is missing');
+    assert.deepStrictEqual(
+        [...section[1].matchAll(/<li><strong>([^<]+)<\/strong>/g)].map(match => match[1]),
+        ['Categorized starter prompts', 'Accent colors', 'Quick links', 'Stay up to date'],
+    );
+    assert.doesNotMatch(section[1], /quick access|isQuickAccessEnabled/i);
 });
 
 console.log('\nCustomization tree:');
@@ -274,17 +302,17 @@ test('view container is in activitybar (primary sidebar)', () => {
     assert.strictEqual(pkg.contributes.viewsContainers.activitybar[0].id, 'essMakerActions');
 });
 
-test('topic command titles are marked coming soon', () => {
+test('topic command titles expose the supported authoring actions', () => {
     const commands = new Map(pkg.contributes.commands.map(command => [
         command.command, command.title,
     ]));
     assert.strictEqual(
         commands.get('essMaker.runCreate'),
-        'ESS Maker: Create a topic (Coming Soon)',
+        'ESS Maker: Create a topic',
     );
     assert.strictEqual(
         commands.get('essMaker.runUpdate'),
-        'Agent Developer Kit: Modify a topic (Coming Soon)',
+        'Agent Developer Kit: Modify a topic',
     );
 });
 
@@ -304,8 +332,44 @@ test('customization view is a tree named Customization (no guidance webview)', (
         'customizationInfoView should be removed');
 });
 
-test('activates on startup so the guided layout can restore hidden VS Code chrome', () => {
-    assert.ok(pkg.activationEvents.includes('onStartupFinished'));
+test('activates during startup so the guided layout is ready before startup settles', () => {
+    assert.ok(pkg.activationEvents.includes('*'));
+    assert.ok(!pkg.activationEvents.includes('onStartupFinished'));
+});
+
+test('package version matches the current Maker artifact release', () => {
+    assert.strictEqual(pkg.version, '0.4.39');
+    assert.ok(fs.existsSync(path.join(__dirname, `ess-maker-profile-${pkg.version}.vsix`)));
+    assert.ok(!fs.existsSync(path.join(__dirname, 'ess-maker-profile-0.4.37.vsix')));
+});
+
+test('updates layout settings concurrently during startup', () => {
+    assert.ok(
+        /Promise\.all\(Object\.entries\(settings\)\.map/.test(src),
+        'layout settings should be updated concurrently'
+    );
+});
+
+test('awaits the first Maker layout before completing activation dispatch', () => {
+    assert.ok(
+        /await applyGuidedLayout\(\{ silent: true, firstRun: true \}\)/.test(src),
+        'first Maker layout should be awaited'
+    );
+    assert.ok(
+        /firstRun \? 350 : 200/.test(src),
+        'first-run layout should not retain the old multi-second delay'
+    );
+});
+
+test('does not persist first-run state when an essential layout command fails', () => {
+    assert.ok(/async function requireRun\(commandId, \.\.\.args\)/.test(src));
+    assert.ok(/await requireRun\('workbench\.view\.extension\.essMakerActions'\)/.test(src));
+    assert.ok(/await openGettingStarted\(undefined, \{ required: true \}\)/.test(src));
+    assert.ok(/await requireRun\('workbench\.action\.chat\.open'\)/.test(src));
+    assert.ok(
+        /await applyGuidedLayout\(\{ silent: true, firstRun: true \}\);\s*await context\.globalState\.update\(APPLIED_KEY, true\)/.test(src),
+        'first-run state must follow the awaited guided layout'
+    );
 });
 
 test('exposes the essMaker.autoUpdateCheck opt-out setting', () => {
@@ -418,6 +482,12 @@ test('landing-page package prompts existing 0.4.33 installs to reinstall', () =>
     const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
     assert.strictEqual(extensionIsStale('0.4.33', packageJson.version), true);
     assert.ok(ACTIONS.some((action) => action.id === 'landingPage'));
+});
+
+test('announcement package prompts existing 0.4.25 installs to reinstall', () => {
+    assert.strictEqual(compareVersions(pkg.version, '0.4.25'), 1);
+    assert.strictEqual(extensionIsStale('0.4.25', pkg.version), true);
+    assert.ok(ACTIONS.some((action) => action.id === 'announcements'));
 });
 
 test('extensionIsStale false when a version is missing', () => {

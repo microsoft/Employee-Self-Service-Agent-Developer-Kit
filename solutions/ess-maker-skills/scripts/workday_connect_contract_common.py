@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 import ipaddress
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 from workday_connect_evidence_contracts import (
@@ -69,6 +69,7 @@ def _parse_markdown_worksheet(
     labels: tuple[str, ...],
     label: str,
     multiline_labels: frozenset[str],
+    optional_labels: frozenset[str],
 ) -> dict[str, str]:
     if len(lines) < 2:
         raise WorkdayConnectContractError(
@@ -121,7 +122,11 @@ def _parse_markdown_worksheet(
             flags=re.IGNORECASE,
         ).strip()
 
-    missing = [candidate for candidate in labels if candidate not in values]
+    missing = [
+        candidate
+        for candidate in labels
+        if candidate not in values and candidate not in optional_labels
+    ]
     if missing:
         raise WorkdayConnectContractError(
             f"{label} is missing labels: " + ", ".join(missing) + "."
@@ -170,8 +175,11 @@ def _parse_labeled_worksheet(
     labels: tuple[str, ...],
     label: str,
     multiline_labels: frozenset[str] = frozenset(),
+    optional_labels: frozenset[str] = frozenset(),
     label_aliases: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
+    if not optional_labels <= frozenset(labels):
+        raise ValueError("Optional worksheet labels must be canonical labels.")
     if not isinstance(worksheet, str) or not worksheet.strip():
         raise WorkdayConnectContractError(f"{label} is required.")
     if len(worksheet) > 16384 or "\x00" in worksheet:
@@ -188,6 +196,7 @@ def _parse_labeled_worksheet(
             labels=labels,
             label=label,
             multiline_labels=multiline_labels,
+            optional_labels=optional_labels,
         )
     normalized_labels = {
         re.sub(r"[^a-z0-9]+", " ", candidate.casefold()).strip(): candidate
@@ -236,7 +245,11 @@ def _parse_labeled_worksheet(
         raise WorkdayConnectContractError(
             f"{label} line {line_number} does not use a recognized label."
         )
-    missing = [candidate for candidate in labels if candidate not in values]
+    missing = [
+        candidate
+        for candidate in labels
+        if candidate not in values and candidate not in optional_labels
+    ]
     if missing:
         raise WorkdayConnectContractError(
             f"{label} is missing labels: " + ", ".join(missing) + "."
@@ -250,15 +263,63 @@ def _worksheet_choice(
     choices: Mapping[str, str],
 ) -> str:
     supplied = str(values.get(label) or "").strip()
-    normalized = supplied.casefold()
+    normalized = " ".join(supplied.split()).casefold()
     normalized_choices = {
-        option.casefold(): mapped for option, mapped in choices.items()
+        " ".join(option.split()).casefold(): mapped
+        for option, mapped in choices.items()
     }
     if normalized not in normalized_choices:
         raise WorkdayConnectContractError(
-            f"{label} must use one of the worksheet's listed successful answers."
+            f"{label} must use one of the worksheet's listed successful answers. "
+            "Accepted answers: " + "; ".join(choices) + ". "
+            "Select an answer only after verifying the setting; otherwise "
+            "leave the cell blank and complete the administrator task."
         )
     return normalized_choices[normalized]
+
+
+class WorkdayConnectWorksheetError(WorkdayConnectContractError):
+    """Report all independently invalid worksheet answers without recording them."""
+
+    def __init__(self, errors: list[dict[str, str]]) -> None:
+        next_action = (
+            "Ask the administrator to correct the listed cells in the same "
+            "workbook, save it, and provide its full local path again. "
+            "Earlier completed phases are preserved."
+        )
+        super().__init__(
+            "Administrator workbook needs corrections:\n"
+            + "\n".join(f"- {error['message']}" for error in errors)
+            + "\n"
+            + next_action
+        )
+        self.details = {"fieldErrors": errors, "nextAction": next_action}
+
+
+def _validated_worksheet_values(
+    values: Mapping[str, str],
+    *,
+    choices: Mapping[str, Mapping[str, str]],
+    validators: Mapping[str, Callable[[str], Any]],
+    optional_labels: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    errors: list[dict[str, str]] = []
+    for label, value in values.items():
+        if label in optional_labels and not value.strip():
+            continue
+        try:
+            if label in choices:
+                result[label] = _worksheet_choice(values, label, choices[label])
+            elif label in validators:
+                result[label] = validators[label](value)
+            else:
+                result[label] = _safe_nonsecret_text(value, label)
+        except WorkdayConnectContractError as exc:
+            errors.append({"label": label, "message": str(exc)})
+    if errors:
+        raise WorkdayConnectWorksheetError(errors)
+    return result
 
 
 def _administrator_attestation(

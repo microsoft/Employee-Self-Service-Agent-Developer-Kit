@@ -152,160 +152,49 @@ When one endpoint reports an error and the other succeeds with no identities, do
 
 ## Maintain native FlightCheck evidence
 
-After every successful `attach` or unchanged existing-workspace resume, run the three setup-readiness FlightChecks and the broad connection diagnostic for the exact agent. Attempt every check whose prerequisites remain available and present all four together.
+For an integration's entry-only preparation request, first apply **Prepare
+the workspace for an integration** in the parent skill. Once canonical
+workspace materialization is verified, return to the retained caller before
+this readiness sequence or any setup terminal choices. Do not claim overall
+setup readiness. For ordinary standalone setup, continue below.
 
-Before running `ENV-CAPACITY-001` for the first time in the invocation, render
-the **Capacity check** from `permission-guidance.md`.
+After every successful `attach` or unchanged existing-workspace resume, run the two setup-readiness FlightChecks for the exact agent: agent access and agent content. Attempt every check whose prerequisites remain available and present both together.
+
+Use the stable `--setup-check` selectors below for execution and maintenance. FlightCheck resolves each selector from its authoritative [inventory](../../../scripts/flightcheck/da_inventory.csv); do not substitute or maintain checkpoint IDs in these commands. Keep the stable selector names in evidence folder paths.
 
 Run each checkpoint into its dedicated local evidence folder:
 
 ```text
-python scripts/flightcheck/cli.py --checkpoint DA-AGENT-001 --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-AGENT-001
-python scripts/flightcheck/cli.py --checkpoint ENV-CAPACITY-001 --power-platform-admin-origin "{POWER_PLATFORM_ADMIN_ORIGIN}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/ENV-CAPACITY-001
-python scripts/flightcheck/cli.py --checkpoint "DA-CONN-*" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONN
-python scripts/flightcheck/cli.py --checkpoint DA-CONTENT-001 --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONTENT-001
+python scripts/flightcheck/cli.py --setup-check agent-access --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/agent-access
+python scripts/flightcheck/cli.py --setup-check agent-content --preferred-username "{SETUP_ACCOUNT}" --quiet-auth --no-open --output .local/setup/agents/{AGENT_ID}/flightcheck/agent-content
 ```
+
+Retain `--preferred-username "{SETUP_ACCOUNT}"` on every setup-owned FlightCheck, including retries and rechecks. Use the current selected account after an account change.
 
 FlightCheck resolves the ring from the explicit ring persisted by setup and validates it against the canonical Power Platform environment endpoint using `ring_from_environment_host()`. If the ring is missing, malformed, or contradictory, do not assume production. Ask the maker to confirm whether the environment uses **prod**, **preprod**, or **test**, then rerun the affected checkpoint with `--ring "{CONFIRMED_RING}"`.
 
 After each agent-access or content run, even when that FlightCheck exits nonzero, apply its result to canonical setup state:
 
 ```text
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint DA-AGENT-001 --results .local/setup/agents/{AGENT_ID}/flightcheck/DA-AGENT-001/results.json
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint DA-CONTENT-001 --results .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONTENT-001/results.json
+python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --setup-check agent-access --results .local/setup/agents/{AGENT_ID}/flightcheck/agent-access/results.json
+python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --setup-check agent-content --results .local/setup/agents/{AGENT_ID}/flightcheck/agent-content/results.json
 ```
 
-Inspect the exact `ENV-CAPACITY-001` row before applying it and apply each result exactly once. Apply `Passed`, `Failed`, and `Error` immediately without a skip flag. `Passed` requires an observed allocation greater than zero. `Failed` and `Error` remain blocked and are not eligible for administrator-attested skip. A `Warning` means the Licensing API ran successfully and found zero allocated credits. Apply the first `Warning` without a skip flag to record that zero allocation, then present the follow-up below. Do not complete the capacity step without a successful recheck or an explicit administrator-attested skip after a second zero-allocation result. `Manual` means the exact environment is known but the capacity read did not produce a verdict; follow its branch below before applying it so the maker's selected disposition and the source evidence are recorded together.
+If `setup_existing_da.py maintain-flightcheck` rejects a report because its format is unsupported, rerun that checkpoint using the current workspace's FlightCheck CLI for the same selected agent, environment, and ring. Write to a new evidence folder, then apply the fresh `results.json` through `maintain-flightcheck`.
 
-Use canonical `environment.display_name` as `{ENVIRONMENT_DISPLAY_NAME}` in
-the maker guidance below. When that optional field is unavailable, replace
-the whole placeholder with `the selected Power Platform environment`; do not
-infer an environment name.
+Ad hoc format reconciliation is allowed to unblock setup, including report or local setup-state repairs when needed. Preserve original evidence, confirm the checkpoint, target, and freshness, record the adjustments, and keep actual check findings unchanged.
 
-For `Warning`, present:
+Parse every `DA_SETUP_FLIGHTCHECK_JSON:` result. Its `state`, `connectReady`, `activeStep`, and `failureCauses` are the setup-readiness evidence. Use the two maintained checks for maker-facing evidence and remediation. After successful materialization, render the compact in-progress runtime-readiness line defined below before the first check and whenever one of its two check statuses changes. Finish each snapshot before running the next operation or opening a maker question. Do not repeat a snapshot when no status changed. Attempt every available check before producing the final runtime-readiness table. When maker action is required or an operation prevents later checks from running, render the current in-progress line, then state the observed blocker and supported recovery. Do not use a FlightCheck result to roll back a completed maker-facing checklist stage.
 
-**Message:**
-
-### Capacity follow-up
-
-FlightCheck checked **{ENVIRONMENT_DISPLAY_NAME}** and found **0 allocated Copilot Credits**. Your agent and local authoring workspace are already available.
-
-1. Open [Power Platform Admin Center]({POWER_PLATFORM_ADMIN_ORIGIN}/billing/licenses/copilotStudio/overview).
-2. In the left navigation, select **Licensing**.
-3. Under **Products**, select **Copilot Studio**.
-4. Select **Manage Copilot Credits**.
-5. Find **{ENVIRONMENT_DISPLAY_NAME}**.
-6. Allocate more than 0 Copilot Credits and save the change.
-
-**End message.**
-
-Present these standard choices:
-
-- **Check again**
-- **Not yet**
-
-For **Not yet**, leave capacity unresolved. The final readiness table remains available and shows capacity as **⛔ Action required**.
-
-For **Check again**, rerun `ENV-CAPACITY-001` before applying capacity state. If the new result is `Passed`, apply it normally. If it is still `Warning`, say that the recheck still found 0 allocated credits and present:
-
-- **Check again**
-- **Continue with administrator-attested skip**
-- **Not yet**
-- **Help me decide**
-
-Before offering **Continue with administrator-attested skip**, state that an appropriate administrator must be present and must attest that Setup may skip this capacity check. This choice does not allocate capacity, change the observed 0-credit result, or verify that capacity is available.
-
-For **Help me decide**, follow the shared contract in `SKILL.md`. Recommend **Check again** when the administrator has allocated credits or the maker wants fresh evidence. Recommend **Continue with administrator-attested skip** only when an appropriate administrator is present and accepts that Setup will complete without a verified positive allocation. Recommend **Not yet** otherwise. This conversation does not apply the attestation.
-
-If the recheck cannot produce a verdict, preserve its failure category and safe request or correlation evidence, explain why verification is unavailable, and follow the matching current-status branch. Never treat the maker's statement that capacity was allocated as verification.
-
-For **Continue with administrator-attested skip**, apply the current `Warning` evidence explicitly:
-
-```text
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint ENV-CAPACITY-001 --results .local/setup/agents/{AGENT_ID}/flightcheck/ENV-CAPACITY-001/results.json --administrator-attested-skip
-```
-
-For **Not yet**, apply the current `Warning` evidence without the skip flag and leave capacity unresolved.
-
-When the status is `Manual`, automatic verification did not produce an allocation verdict. Present this guidance before applying the result:
-
-**Message:**
-
-### Capacity follow-up
-
-We weren’t able to automatically verify capacity for **{ENVIRONMENT_DISPLAY_NAME}**. Your agent and local authoring workspace are already available.
-
-| Person or access | Why setup may need them | When |
-| --- | --- | --- |
-| **Power Platform administrator** | Review or change capacity, or consent to overriding this capacity check | Required for administrator-attested skip |
-
-#### Copilot Studio message capacity
-
-1. Open [Power Platform Admin Center]({POWER_PLATFORM_ADMIN_ORIGIN}/billing/licenses/copilotStudio/overview).
-2. In the left navigation, select **Licensing**.
-3. Under **Products**, select **Copilot Studio**.
-4. Select **Manage Copilot Credits**.
-5. Find **{ENVIRONMENT_DISPLAY_NAME}**.
-6. Review the allocated Copilot Credits. Setup requires a nonzero allocation for an automatic pass; for initial use, we recommend allocating **500 or more Copilot Credits**.
-
-After a Power Platform administrator verifies or changes the allocation, use **Check again** so Setup can attempt to verify the current state.
-
-> ⚠️ **Administrator consent required**
->
-> Selecting **Continue with administrator-attested skip** confirms that a **Power Platform administrator is present and has consented to override the capacity check for {ENVIRONMENT_DISPLAY_NAME}**. Setup will not verify or allocate capacity. The original unavailable or denied result remains the recorded evidence.
-
-**End message.**
-
-Present these choices:
-
-- **Check again**
-- **Continue with administrator-attested skip**
-- **Not yet**
-- **Help me decide**
-
-For **Help me decide**, follow the shared contract in `SKILL.md`. Recommend **Check again** when the read may now succeed. Recommend **Continue with administrator-attested skip** only when an appropriate administrator is present and accepts that Setup will complete without verified capacity. Recommend **Not yet** otherwise. This conversation does not apply the attestation.
-
-For **Continue with administrator-attested skip**, apply the current `Manual` evidence explicitly:
-
-```text
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint ENV-CAPACITY-001 --results .local/setup/agents/{AGENT_ID}/flightcheck/ENV-CAPACITY-001/results.json --administrator-attested-skip
-```
-
-For **Not yet**, apply the current `Manual` evidence without the skip flag and leave capacity unresolved. For **Check again**, rerun `ENV-CAPACITY-001` and follow the new result.
-
-Use the `{POWER_PLATFORM_ADMIN_ORIGIN}` retained by **Resolve the service ring** in `da-environment-target.md`. Do not reconstruct it from `{RING}` alone: an explicit Preview target remains logical ring `prod` while retaining the Preview admin-center origin.
-
-When canonical `SETUP-05` contains a registry-declared `requirement`, also apply the broad connection result:
-
-```text
-python scripts/setup_existing_da.py maintain-flightcheck --agent-id "{AGENT_ID}" --checkpoint "DA-CONN-*" --results .local/setup/agents/{AGENT_ID}/flightcheck/DA-CONN/results.json
-```
-
-Parse every `DA_SETUP_FLIGHTCHECK_JSON:` result. Its `state`, `connectReady`, `activeStep`, and `failureCauses` are the setup-readiness evidence. Use the three maintained checks and the exact Self-Help diagnostic projection below for maker-facing evidence and remediation. After successful materialization, render the compact in-progress runtime-readiness line defined below before the first check and whenever one of its four check statuses changes. Finish each snapshot before running the next operation or opening a maker question. Do not repeat a snapshot when no status changed. Attempt every available check before producing the final runtime-readiness table. When maker action is required or an operation prevents later checks from running, render the current in-progress line, then state the observed blocker and supported recovery. Do not use a FlightCheck result to roll back a completed maker-facing checklist stage.
-
-Read `src/reference/da-product-setup-registry.json` as the authoritative product requirement registry. Attachment resolves the product only by an exact registered catalog display name or agent schema name and records the declared requirement on `SETUP-05`. Do not infer requiredness from a partial name, persona wording, or the logical references returned by FlightCheck.
-
-`DA-CONN-*` remains broad diagnostic evidence. Preserve its complete result locally, but do not use its aggregate summary row for setup UX or canonical state. When `SETUP-05` declares a requirement, inspect only the individual row whose description identifies that exact `connectorApiName`; the current registry maps the IT product to `shared_alchemy`, displayed as **Microsoft 365 Self-Help**. Do not project `shared_service-now` or another undeclared reference into the table, remediation, Overall status, or completion choices.
-
-For the exact registry-required row:
-
-- `Passed` is **✅ Ready**.
-- `Warning` is **⚠️ Ready with limitation** and retains its warning disclaimer.
-- `NotConfigured` or `Failed` is **⛔ Action required**.
-- `Error` is **⚠️ Check unavailable** and retains the observed authentication, permission, or service evidence.
-- A completed diagnostic without the required exact row is **⛔ Action required** because the required connection could not be verified.
-
-When the registry declares no connection requirement for the resolved product, keep `SETUP-05` skipped and render Connections as **➖ Not required**. When the agent does not exactly match a registered product, also keep `SETUP-05` skipped, but state that no foundation connection requirement was applied because the product identity is not registered; do not claim that the registry declares no requirement for that product. A required connection does not prevent creation, attachment, or workspace materialization, but it does keep canonical `connectReady` false until its exact post-attachment evidence is ready.
-
-`ENV-CAPACITY-001` uses the Licensing API when available. `Passed` is **✅ Ready** and requires an observed allocation greater than zero. `Warning` is **⛔ Action required** until a recheck passes or an appropriate administrator chooses **Continue with administrator-attested skip** after a second zero-allocation result. `Manual` is **⚠️ Check unavailable** until the check succeeds or an appropriate administrator chooses the same skip. An accepted `--administrator-attested-skip` result is **⚠️ Skipped by administrator attestation**. `Failed` is **⛔ Action required** for a target or checkpoint failure that prevents trustworthy evaluation, such as an unavailable environment identity. `Error` is **⚠️ Check unavailable** for an execution failure and remains unresolved. `Failed` and `Error` are not eligible for administrator-attested skip. The skip records that an appropriate administrator was present; it does not change the source evidence or claim that capacity was verified. Non-queryable governance prerequisites are outside this check; disclose that limitation without treating it as a setup policy or a downstream `/connect` deferral.
+Configure integration connections through Connect for the capabilities the maker enables. Use the applicable integration FlightChecks to verify their dependencies and retain their findings with the integration's evidence.
 
 ## Interpret results
 
 Canonical setup state is authoritative for each agent's setup progress and readiness. Local workspace materialization is complete when attachment reports `connectionStatus: workspace-ready`, canonical workspace evidence is present, and `SETUP-07` is `done`. Runtime readiness is complete only when every step in that agent's canonical record is `done` and the final `DA_SETUP_FLIGHTCHECK_JSON:` reports `connectReady: true`.
 
-Canonical state records native environment access, capacity, the registry-declared product connection requirement, and baseline content readiness. Preferred-solution configuration remains skipped because it does not apply to the DA-only foundation path. Undeclared product and integration references remain diagnostic and do not alter canonical completion.
+Canonical state records native environment access, workspace materialization, and baseline content readiness. Integration connection configuration and verification belong to the integration's Connect workflow. Preferred-solution configuration remains skipped because it does not apply to the DA-only foundation path.
 
-Before materialization completes, render an incomplete `SETUP-03` as **Establish an editable Dev agent** and an incomplete `SETUP-07` as **Materialize the local workspace**. After materialization completes, render blocked capacity or content steps and the Self-Help diagnostic only in the runtime-readiness table. Explain each unmet prerequisite in maker language and offer the bounded remediation supported by that evidence.
+Before materialization completes, render an incomplete `SETUP-03` as **Establish an editable Dev agent** and an incomplete `SETUP-07` as **Materialize the local workspace**. After materialization completes, render blocked access or content steps only in the runtime-readiness table. Explain each unmet prerequisite in maker language and offer the bounded remediation supported by that evidence.
 
 If content was synced to the local workspace but the returned result is not workspace-ready and supplies no specific failure cause, keep **Materialize the local workspace** current and show:
 
@@ -317,17 +206,17 @@ After successful materialization, use this compact two-line snapshot while readi
 
 **Message:**
 
-**Runtime readiness:** Agent access {agent access progress status} · Capacity {environment capacity progress status} · Connections {connections progress status} · Content {agent content progress status}
+**Runtime readiness:** Agent access {agent access progress status} · Content {agent content progress status}
 
 **{readiness progress status}: {readiness progress summary}**
 
 **End message.**
 
-Use **✅ Ready** only for current passing evidence, **🔄 Checking** only for the operation that will run next, **⬜ Pending** for an applicable check that has not run, **⛔ Action required** for an authoritative actionable failure or a zero allocation awaiting recheck or attestation, **⚠️ Check unavailable** for an attempted check without a verdict, **⚠️ Skipped by administrator attestation** only after an appropriate administrator accepts an eligible capacity result, **⚠️ Ready with limitation** for the supported connection warning state, and **➖ Not required** only when the registry explicitly declares no requirement.
+Use **✅ Ready** only for current passing evidence, **🔄 Checking** only for the operation that will run next, **⬜ Pending** for an applicable check that has not run, **⛔ Action required** for an authoritative actionable failure, and **⚠️ Check unavailable** for an attempted check without a verdict.
 
-While checks remain, render the second line's status as **🔄 {resolved count} of 4 resolved** and say that setup is still verifying runtime readiness. Count **Ready**, **Skipped by administrator attestation**, **Ready with limitation**, **Action required**, **Check unavailable**, and **Not required** as resolved; do not count **Checking** or **Pending**. When maker action is required before checks can continue, render the second line's status as **⛔ Waiting for action** and identify the blocking check without converting pending checks into failures. Do not calculate or display the final **Overall** verdict in this in-progress snapshot.
+While checks remain, render the second line's status as **🔄 {resolved count} of 2 resolved** and say that setup is still verifying runtime readiness. Count **Ready**, **Action required**, and **Check unavailable** as resolved; do not count **Checking** or **Pending**. When maker action is required before checks can continue, render the second line's status as **⛔ Waiting for action** and identify the blocking check without converting pending checks into failures. Do not calculate or display the final **Overall** verdict in this in-progress snapshot.
 
-After successful materialization and after the three setup-readiness checks and broad connection diagnostic have been attempted, build the agent link from `DA_EXISTING_DEV_SETUP_JSON:` and build the runtime-readiness table from the applied FlightCheck results and canonical state. Render both even when `connectReady` is false.
+After successful materialization and after the two setup-readiness checks have been attempted, build the agent link from `DA_EXISTING_DEV_SETUP_JSON:` and build the runtime-readiness table from the applied FlightCheck results and canonical state. Render both even when `connectReady` is false.
 
 Infer a concise user-friendly agent name from the authoritative product or agent display name when its meaning is unambiguous. For example, render `Employee Self-Service IT` as `Employee Self-Service (IT)` and `Employee Self-Service HR` as `Employee Self-Service (HR)`. If a friendly form is not clear, use the authoritative backend display name unchanged. Never use a schema name or agent ID as link text.
 
@@ -343,59 +232,25 @@ For listing newer declarative agents, use the Classic experience. From the new e
 
 ### Runtime readiness
 
+<!-- prettier-ignore -->
 | Check                | Status                         | Details                                 |
 | -------------------- | ------------------------------ | --------------------------------------- |
 | Agent access         | {agent access status}          | {agent access evidence summary}         |
-| Environment capacity | {environment capacity status}  | {environment capacity evidence summary} |
-| Connections          | {connections status}           | {connections evidence summary}          |
 | Agent content        | {agent content status}         | {agent content evidence summary}        |
 | **Overall**          | **{overall readiness status}** | **{maker-facing readiness summary}**    |
 
 **End message.**
 
-Use the same five rows and order in every runtime-readiness table. Map the three setup-readiness checks directly from their evidence: `Passed` is **✅ Ready**, an actionable failure is **⛔ Action required**, an unavailable check is **⚠️ Check unavailable**, and a check without current evidence is **⬜ Not checked**. Build the Connections row only from the registry-declared requirement and its exact diagnostic row.
+Use the same three rows and order in every runtime-readiness table. Map the two setup-readiness checks directly from their evidence: `Passed` is **✅ Ready**, an actionable failure is **⛔ Action required**, an unavailable check is **⚠️ Check unavailable**, and a check without current evidence is **⬜ Not checked**.
 
 Each evidence summary states whether the check ran, its target, and the result file's `started` observation time when available. Preserve the row's safe `serviceStatus`, `requestId`, `outcome`, and other non-secret evidence when a check is unavailable. Do not expose tokens, authorization headers, or customer content.
 
-Use concise factual details:
+Use the following exact evidence-summary templates, substituting only their documented placeholders:
 
 - Agent access: **Access to {agent display name} was verified. Observed at {observation time}.**
-- Environment capacity after an automatic pass: **{allocated credits} credits are allocated to {environment display name}. Observed at {observation time}.**
-- Environment capacity after administrator-attested skip from `Manual`: **Automatic verification was unavailable for {environment display name}. A Power Platform administrator was present and consented to override this capacity check at {recorded time}. Capacity was not verified.**
-- Environment capacity after administrator-attested skip from `Warning`: **A recheck of {environment display name} at {observation time} found 0 allocated credits. A Power Platform administrator was present and consented to override this capacity check at {recorded time}.**
-- Connections when ready: **{required connection display name} is connected for {environment display name}. Observed at {observation time}.**
 - Agent content when ready: **Agent content is present in your local workspace. Observed for {agent display name} at {observation time}.**
 
 Calculate Overall from canonical `connectReady`. When `connectReady` is true, render Overall as **✅ Setup complete**. When it is false after materialization, render Overall as **⚠️ Setup needs attention** and state that local authoring is ready while the setup-owned prerequisites remain. Do not add inferred warnings or place publishing, connector installation, promotion, product-extension configuration, or non-queryable governance requirements in this table.
-
-When the registry-required `shared_alchemy` result is `NotConfigured` or `Failed`, append this section after the complete table and before the shared completion choices:
-
-**Message:**
-
-### Connection follow-up
-
-Complete this connection to finish foundation readiness. Your agent and local authoring workspace are already available.
-
-#### Microsoft 365 Self-Help
-
-For `NotConfigured`, show:
-
-1. Open [Power Apps]({POWER_APPS_ORIGIN}/).
-2. Select **{ENVIRONMENT_DISPLAY_NAME}**.
-3. Open **Connections**.
-4. Select **New connection**.
-5. Search for **Microsoft 365 Self-Help**.
-6. Create the connection and complete authentication.
-
-For `Failed`, replace steps 4 through 6 with: open the existing **Microsoft 365 Self-Help** connection and repair its authentication.
-
-When the connection is ready, return here and ask me to check it again.
-
-**End message.**
-
-Use the `{POWER_APPS_ORIGIN}` retained by **Resolve the service ring** in `da-environment-target.md`. Do not reconstruct it from `{RING}` alone or collapse an explicit Preview target to the production maker portal.
-
-Do not append this section for a ready, warning, or unavailable required result, or when the registry declares no requirement. Do not add another completion choice. A later request to check the connection reruns the broad diagnostic and reapplies its exact required row to `SETUP-05`.
 
 This report is a factual handoff, not another readiness gate. If the maker disputes a fact, inspect the underlying operation evidence rather than changing canonical state conversationally. Then present the shared completion choices from `SKILL.md`.
 

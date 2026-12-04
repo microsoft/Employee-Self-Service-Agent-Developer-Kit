@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
+from flightcheck.da_checks import resolve_setup_checkpoint
+
 
 PHASE_ORDER = (
     "preflight",
@@ -15,7 +17,7 @@ PHASE_ORDER = (
     "workday-admin",
     "connections",
     "runtime",
-    "employee-validation",
+    "maker-validation",
 )
 
 
@@ -38,8 +40,8 @@ CHECKPOINT_POLICIES: dict[str, CheckpointPolicy] = {
     "ENV-002": CheckpointPolicy("preflight"),
     "ENV-009": CheckpointPolicy("runtime"),
     "ENV-CAPACITY-001": CheckpointPolicy("preflight"),
-    "DA-AGENT-001": CheckpointPolicy("preflight"),
-    "DA-CONTENT-001": CheckpointPolicy("preflight"),
+    resolve_setup_checkpoint("agent-access"): CheckpointPolicy("preflight"),
+    resolve_setup_checkpoint("agent-content"): CheckpointPolicy("preflight"),
     "WD-DA-PKG-001": CheckpointPolicy("connections"),
     "WD-DA-FLOW-001": CheckpointPolicy("runtime"),
     "WD-ENTRA-SCOPE-001": CheckpointPolicy("entra"),
@@ -83,7 +85,13 @@ CHECKPOINT_POLICIES: dict[str, CheckpointPolicy] = {
     "WD-CONN-012": CheckpointPolicy("runtime"),
     "WD-CONN-013": CheckpointPolicy("runtime"),
     "WD-DA-AUTH-001": CheckpointPolicy("runtime"),
-    "WD-REST-001": CheckpointPolicy("runtime"),
+    "WD-REST-001": CheckpointPolicy(
+        "connections",
+        (
+            ("workday-admin", "administrator-response-validated"),
+            ("connections", "physical-connections-verified"),
+        ),
+    ),
     "WD-REST-002": CheckpointPolicy("runtime"),
     "WD-DA-TOPIC-001": CheckpointPolicy("runtime"),
     "WD-DA-WIRING-001": CheckpointPolicy("runtime"),
@@ -91,7 +99,6 @@ CHECKPOINT_POLICIES: dict[str, CheckpointPolicy] = {
         "runtime",
         (("runtime", "flow-attachment-confirmed"),),
     ),
-    "WD-DA-RUN-001": CheckpointPolicy("employee-validation"),
 }
 
 
@@ -99,8 +106,8 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
     "workday-da:setup-readiness": ProfilePolicy(
         phase_id="preflight",
         checkpoints=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
         ),
         families={},
         clients=("agentbuilder",),
@@ -113,7 +120,6 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
             "WD-ENTRA-SIGNOPT-001",
             "WD-API-CLIENT-001",
             "WD-TENANT-001",
-            "WD-NET-001",
         ),
         families={},
         clients=(),
@@ -159,16 +165,16 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
         clients=("agentbuilder",),
     ),
     "workday-da:post-runtime": ProfilePolicy(
-        phase_id="employee-validation",
+        phase_id="maker-validation",
         checkpoints=("WD-DA-FLOW-001",),
         families={},
         clients=("dataverse",),
     ),
     "workday-da:final": ProfilePolicy(
-        phase_id="employee-validation",
+        phase_id="maker-validation",
         checkpoints=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
             "WD-DA-PKG-001",
             "WD-DA-FLOW-001",
             "WD-ENTRA-SIGNOPT-001",
@@ -179,7 +185,6 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
             "DV-CONN-001",
             "WD-REST-001",
             "WD-REST-002",
-            "WD-NET-001",
             "WD-DA-TOPIC-001",
             "WD-DA-WIRING-001",
             "WD-DA-ATTACH-001",

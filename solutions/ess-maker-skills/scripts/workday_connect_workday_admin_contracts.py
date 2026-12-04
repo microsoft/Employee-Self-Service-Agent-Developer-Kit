@@ -20,7 +20,7 @@ from workday_connect_contract_common import (
     _require_endpoint_path,
     _safe_nonsecret_text,
     _safe_string_list,
-    _worksheet_choice,
+    _validated_worksheet_values,
     required_text as _required_text,
 )
 from workday_connect_model import workday_saml_entity_id
@@ -41,7 +41,7 @@ WORKDAY_ROLLOUT_TYPES = {
 WORKDAY_DOMAIN_PERMISSION_OUTCOMES = {
     "get-permission-verified",
 }
-WORKDAY_AUTHORIZATION_OUTCOMES = {
+LEGACY_WORKDAY_AUTHORIZATION_OUTCOMES = {
     "verified",
     "task-not-authorized-remediated",
 }
@@ -49,13 +49,29 @@ WORKDAY_API_CLIENT_OUTCOMES = {
     "existing-client-verified",
     "new-client-registered",
 }
+_AUTHENTICATION_POLICY_CHOICES = {
+    (
+        "An existing active policy scopes the ESS OAuth client "
+        "and allows SAML for the intended employees"
+    ): "existing-active-policy",
+    (
+        "A reviewed policy scoped to the ESS OAuth client was activated"
+    ): "reviewed-policy-activated",
+}
+_ROLLOUT_CHOICES = {
+    "Entire workforce - All Employees access is configured": "entire-workforce",
+    (
+        "Limited or test population - the intended Workday "
+        "security group and test employee access are configured"
+    ): "limited-or-test",
+}
 WORKDAY_REQUIRED_FUNCTIONAL_AREA_SCOPES = (
     "Core Payroll",
     "Organizations and Roles",
     "Staffing",
     "Time Off and Leave",
 )
-WORKDAY_AUTHORIZATION_RETEST_OUTCOMES = {
+LEGACY_WORKDAY_AUTHORIZATION_RETEST_OUTCOMES = {
     "verified-after-remediation",
 }
 WORKDAY_ADMIN_WORKSHEET_LABELS = (
@@ -63,24 +79,18 @@ WORKDAY_ADMIN_WORKSHEET_LABELS = (
     "Certificate",
     "Certificate expiration",
     "OAuth client ID",
-    "API client",
-    "Client grant type",
-    "Workday owned scope",
     "OAuth token URL",
     "REST base URL",
     "SOAP base URL",
     "Authentication policy",
-    "Network readiness",
     "Rollout",
-    "Public worker reports",
-    "Integration permissions",
-    "Functional-area scopes",
-    "Optional domains",
-    "Additional domain mappings",
-    "Authorization",
-    "Remediated domain",
-    "Remediation scenario",
-    "Authorization retest",
+    "API client access",
+    "Required employee access",
+)
+_WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS = (
+    "API client",
+    "Network readiness",
+    "Additional scenario domains",
 )
 WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES = {
     "SAML settings": "SAML row settings",
@@ -90,8 +100,6 @@ WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES = {
     "Client ID": "OAuth client ID",
     "OAuth application client ID": "OAuth client ID",
     "API client status": "API client",
-    "Grant type": "Client grant type",
-    "Include Workday Owned Scope": "Workday owned scope",
     "Token URL": "OAuth token URL",
     "REST URL": "REST base URL",
     "SOAP URL": "SOAP base URL",
@@ -99,20 +107,54 @@ WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES = {
     "Network access": "Network readiness",
     "Employee rollout": "Rollout",
     "Employee population": "Rollout",
-    "Public Worker Reports": "Public worker reports",
-    "Integration Permissions": "Integration permissions",
-    "Functional areas": "Functional-area scopes",
-    "Functional area scopes": "Functional-area scopes",
-    "Domain mappings": "Additional domain mappings",
-    "Authorization result": "Authorization",
-    "Affected domain": "Remediated domain",
-    "Affected scenario": "Remediation scenario",
-    "Retest result": "Authorization retest",
+    "API access": "API client access",
+    "Employee access": "Required employee access",
+    "Additional domains": "Additional scenario domains",
+    "Domain mappings": "Additional scenario domains",
+}
+WORKDAY_ADMIN_WORKSHEET_CHOICES = {
+    "SAML row settings": {"Yes, all four values match exactly": "verified"},
+    "Certificate": {
+        "The certificate transferred from the completed Entra handoff": "verified",
+        "The new certificate created from the Entra Base64 file": "verified",
+    },
+    "Certificate expiration": {"Yes, the expiration date matches exactly": "verified"},
+    "API client access": {
+        (
+            "Yes, SAML Bearer, Workday Owned Scope, and all four "
+            "required functional areas are configured"
+        ): "verified",
+    },
+    "Required employee access": {
+        (
+            "Yes, Get permission is verified for Public Worker Reports "
+            "and Integration Permissions"
+        ): "get-permission-verified",
+    },
+    "Authentication policy": {
+        **_AUTHENTICATION_POLICY_CHOICES,
+        "An existing active policy allows SAML": "existing-active-policy",
+        "A reviewed policy was activated": "reviewed-policy-activated",
+    },
+    "Rollout": _ROLLOUT_CHOICES,
+    "API client": {
+        "An existing approved client was verified": "existing-client-verified",
+        "A new client was registered": "new-client-registered",
+    },
+    "Network readiness": {
+        "Both Workday hosts are allowed": "confirmed-hosts-allowed",
+        "No customer-managed firewall change is required": (
+            "no-customer-firewall-change-required"
+        ),
+    },
 }
 
 
 def _optional_domain_mappings(value: str) -> list[dict[str, str]]:
-    if not value.strip():
+    if (
+        not value.strip()
+        or value.strip().casefold() == "no additional scenario domains are required"
+    ):
         return []
     result = []
     for line in value.splitlines():
@@ -132,58 +174,34 @@ def parse_workday_admin_return_worksheet(
 ) -> dict[str, Any]:
     values = _parse_labeled_worksheet(
         worksheet,
-        labels=WORKDAY_ADMIN_WORKSHEET_LABELS,
+        labels=(
+            WORKDAY_ADMIN_WORKSHEET_LABELS
+            + _WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS
+        ),
         label="Workday administrator return worksheet",
-        multiline_labels=frozenset({"Additional domain mappings"}),
+        multiline_labels=frozenset({"Additional scenario domains"}),
+        optional_labels=frozenset(
+            _WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS
+        ),
         label_aliases=WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES,
     )
-    _worksheet_choice(
+    tenant = _required_text(state.get("scope") or {}, "workdayTenant", "Workday tenant")
+    validated = _validated_worksheet_values(
         values,
-        "SAML row settings",
-        {"Yes, all four values match exactly": "verified"},
-    )
-    _worksheet_choice(
-        values,
-        "Certificate",
-        {
-            (
-                "The certificate transferred from the completed Entra handoff"
-            ): "verified",
-            "The new certificate created from the Entra Base64 file": "verified",
-        },
-    )
-    _worksheet_choice(
-        values,
-        "Certificate expiration",
-        {"Yes, the expiration date matches exactly": "verified"},
-    )
-    optional_domain_outcome = _worksheet_choice(
-        values,
-        "Optional domains",
-        {
-            "No additional domains are required": "none",
-            "Yes, additional supported scenarios require domains": "provided",
-        },
-    )
-    optional_domains = _optional_domain_mappings(values["Additional domain mappings"])
-    if optional_domain_outcome == "none" and optional_domains:
-        raise WorkdayConnectContractError(
-            "Additional domain mappings must be blank when no additional "
-            "domains are required."
-        )
-    if optional_domain_outcome == "provided" and not optional_domains:
-        raise WorkdayConnectContractError(
-            "At least one additional domain mapping is required."
-        )
-    authorization = _worksheet_choice(
-        values,
-        "Authorization",
-        {
-            "Verified without an authorization error": "verified",
-            "Task not authorized was remediated and retested": (
-                "task-not-authorized-remediated"
+        choices=WORKDAY_ADMIN_WORKSHEET_CHOICES,
+        validators={
+            "OAuth token URL": lambda value: _validated_workday_endpoint(
+                value, f"/ccx/oauth2/{tenant}/token", "Workday OAuth token URL"
             ),
+            "REST base URL": lambda value: _validated_workday_endpoint(
+                value, "/ccx/api", "Workday REST base URL"
+            ),
+            "SOAP base URL": lambda value: _validated_workday_endpoint(
+                value, "/ccx/service", "Workday SOAP base URL"
+            ),
+            "Additional scenario domains": _optional_domain_mappings,
         },
+        optional_labels=frozenset(_WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS),
     )
     identifiers = state.get("identifiers") or {}
     response: dict[str, Any] = {
@@ -195,51 +213,13 @@ def parse_workday_admin_return_worksheet(
         ),
         "certificateSelectionOutcome": ("entra-signing-certificate-selected"),
         "certificateValidityOutcome": ("matches-verified-entra-certificate"),
-        "oauthClientId": _safe_nonsecret_text(
-            values["OAuth client ID"],
-            "OAuth client ID",
-        ),
-        "apiClientOutcome": _worksheet_choice(
-            values,
-            "API client",
-            {
-                "An existing approved client was verified": (
-                    "existing-client-verified"
-                ),
-                "A new client was registered": "new-client-registered",
-            },
-        ),
-        "clientGrantType": _worksheet_choice(
-            values,
-            "Client grant type",
-            {"SAML Bearer": "saml-bearer"},
-        ),
-        "includeWorkdayOwnedScope": _worksheet_choice(
-            values,
-            "Workday owned scope",
-            {"Yes": "yes"},
-        ),
-        "oauthTokenUrl": values["OAuth token URL"],
-        "restBaseUrl": values["REST base URL"],
-        "soapBaseUrl": values["SOAP base URL"],
-        "authenticationPolicyOutcome": _worksheet_choice(
-            values,
-            "Authentication policy",
-            {
-                "An existing active policy allows SAML": ("existing-active-policy"),
-                "A reviewed policy was activated": ("reviewed-policy-activated"),
-            },
-        ),
-        "networkReadinessOutcome": _worksheet_choice(
-            values,
-            "Network readiness",
-            {
-                "Both Workday hosts are allowed": "confirmed-hosts-allowed",
-                "No customer-managed firewall change is required": (
-                    "no-customer-firewall-change-required"
-                ),
-            },
-        ),
+        "oauthClientId": validated["OAuth client ID"],
+        "clientGrantType": "saml-bearer",
+        "includeWorkdayOwnedScope": "yes",
+        "oauthTokenUrl": validated["OAuth token URL"],
+        "restBaseUrl": validated["REST base URL"],
+        "soapBaseUrl": validated["SOAP base URL"],
+        "authenticationPolicyOutcome": validated["Authentication policy"],
         "identityProviderSsoServiceUrl": _required_text(
             identifiers,
             "entraLoginUrl",
@@ -250,72 +230,18 @@ def parse_workday_admin_return_worksheet(
             "replyUrl",
             "Verified Microsoft Entra Reply URL",
         ),
-        "rolloutType": _worksheet_choice(
-            values,
-            "Rollout",
-            {
-                "Entire workforce - All Employees access is configured": (
-                    "entire-workforce"
-                ),
-                (
-                    "Limited or test population - the intended Workday "
-                    "security group and test employee access are configured"
-                ): "limited-or-test",
-            },
-        ),
-        "publicWorkerReportsOutcome": _worksheet_choice(
-            values,
-            "Public worker reports",
-            {"Yes, Get permission is verified": "get-permission-verified"},
-        ),
-        "integrationPermissionsGetOutcome": _worksheet_choice(
-            values,
-            "Integration permissions",
-            {"Yes, Get permission is verified": "get-permission-verified"},
-        ),
+        "rolloutType": validated["Rollout"],
+        "publicWorkerReportsOutcome": validated["Required employee access"],
+        "integrationPermissionsGetOutcome": validated["Required employee access"],
         "functionalAreaScopes": list(WORKDAY_REQUIRED_FUNCTIONAL_AREA_SCOPES),
-        "optionalDomains": optional_domains,
-        "authorizationOutcome": authorization,
     }
-    _worksheet_choice(
-        values,
-        "Functional-area scopes",
-        {
-            "Yes, all four required functional areas are present": "verified",
-        },
-    )
-    if authorization == "task-not-authorized-remediated":
-        response.update(
-            {
-                "authorizationRemediationDomain": _safe_nonsecret_text(
-                    values["Remediated domain"],
-                    "Remediated domain",
-                ),
-                "authorizationRemediationScenario": _safe_nonsecret_text(
-                    values["Remediation scenario"],
-                    "Remediation scenario",
-                ),
-                "authorizationRetestOutcome": _worksheet_choice(
-                    values,
-                    "Authorization retest",
-                    {
-                        "Verified after remediation": ("verified-after-remediation"),
-                    },
-                ),
-            }
-        )
-    elif any(
-        values[label].strip()
-        for label in (
-            "Remediated domain",
-            "Remediation scenario",
-            "Authorization retest",
-        )
+    for label, key in (
+        ("API client", "apiClientOutcome"),
+        ("Network readiness", "networkReadinessOutcome"),
+        ("Additional scenario domains", "optionalDomains"),
     ):
-        raise WorkdayConnectContractError(
-            "Authorization remediation fields must be blank when no bounded "
-            "remediation was required."
-        )
+        if label in validated:
+            response[key] = validated[label]
     return response
 
 
@@ -487,10 +413,9 @@ def build_workday_admin_packet(
             "Grant Get on Worker Data: Public Worker Reports and "
             "Integration Permissions, keeping domain permissions separate "
             "from OAuth functional-area scopes",
-            "Verify an active authentication policy allows SAML for the "
-            "intended employee population",
-            "Confirm the returned Workday REST and SOAP hosts are reachable "
-            "or approved by the organization network policy",
+            "Verify an active authentication policy scopes the ESS OAuth "
+            "client identity and allows SAML for the intended employee "
+            "population",
         ],
         "captureInstructions": [
             {
@@ -540,32 +465,12 @@ def build_workday_admin_packet(
                 "information": "OAuth client ID",
                 "fields": ["oauthClientId"],
                 "portalLocation": "View API Client -> Client ID",
-                "instruction": "Record the non-secret OAuth client ID.",
-                "exampleValue": "safe-client-id",
-            },
-            {
-                "information": "API client",
-                "fields": ["apiClientOutcome"],
-                "portalLocation": "View API Client or Register API Client",
                 "instruction": (
-                    "Record whether an approved client was reused or a new "
-                    "client was registered."
+                    "Complete API client access first: reuse an approved "
+                    "client or register one if needed. Then record the "
+                    "non-secret OAuth client ID and capture its endpoints."
                 ),
-                "exampleValue": "An existing approved client was verified",
-            },
-            {
-                "information": "Client grant type",
-                "fields": ["clientGrantType"],
-                "portalLocation": "View API Client -> Client Grant Type",
-                "instruction": "Record the configured grant type.",
-                "exampleValue": "SAML Bearer",
-            },
-            {
-                "information": "Workday owned scope",
-                "fields": ["includeWorkdayOwnedScope"],
-                "portalLocation": "View API Client -> Include Workday Owned Scope",
-                "instruction": "Record whether the setting is enabled.",
-                "exampleValue": "Yes",
+                "exampleValue": "safe-client-id",
             },
             {
                 "information": "OAuth token URL",
@@ -597,124 +502,66 @@ def build_workday_admin_packet(
                 "information": "Authentication policy",
                 "fields": ["authenticationPolicyOutcome"],
                 "portalLocation": (
-                    "Manage Authentication Policies -> employee environment"
+                    "Manage Authentication Policies -> employee environment "
+                    "-> ESS OAuth client identity"
                 ),
                 "instruction": (
-                    "Record whether an existing SAML rule is active or a "
-                    "reviewed policy was activated."
+                    "Confirm the policy applies to the ESS OAuth client "
+                    "identity and allows SAML for the intended employees. "
+                    "Enter exactly one of: "
+                    + "; ".join(_AUTHENTICATION_POLICY_CHOICES)
                 ),
-                "exampleValue": "An existing active policy allows SAML",
-            },
-            {
-                "information": "Network readiness",
-                "fields": ["networkReadinessOutcome"],
-                "portalLocation": "Customer network policy for the REST and SOAP hosts",
-                "instruction": (
-                    "Record whether both hosts are allowed or no firewall "
-                    "change is required."
+                "exampleValue": (
+                    "An existing active policy scopes the ESS OAuth client "
+                    "and allows SAML for the intended employees"
                 ),
-                "exampleValue": "Both Workday hosts are allowed",
             },
             {
                 "information": "Rollout",
                 "fields": ["rolloutType"],
                 "portalLocation": "Workday employee security group assignment",
-                "instruction": "Record the configured employee population.",
+                "instruction": (
+                    "Record the configured employee population. "
+                    "Enter exactly one of: " + "; ".join(_ROLLOUT_CHOICES)
+                ),
                 "exampleValue": (
                     "Limited or test population - the intended Workday "
                     "security group and test employee access are configured"
                 ),
             },
             {
-                "information": "Public worker reports",
-                "fields": ["publicWorkerReportsOutcome"],
-                "portalLocation": (
-                    "Domain Security Policies for Functional Area -> Worker "
-                    "Data: Public Worker Reports"
-                ),
-                "instruction": "Confirm Get permission is granted.",
-                "exampleValue": "Yes, Get permission is verified",
-            },
-            {
-                "information": "Integration permissions",
-                "fields": ["integrationPermissionsGetOutcome"],
-                "portalLocation": (
-                    "Domain Security Policies for Functional Area -> "
-                    "Integration Permissions"
-                ),
-                "instruction": "Confirm Get permission is granted.",
-                "exampleValue": "Yes, Get permission is verified",
-            },
-            {
-                "information": "Functional-area scopes",
-                "fields": ["functionalAreaScopes"],
+                "information": "API client access",
+                "fields": [
+                    "clientGrantType",
+                    "includeWorkdayOwnedScope",
+                    "functionalAreaScopes",
+                ],
                 "portalLocation": "View API Client -> Functional Areas",
                 "instruction": (
-                    "Confirm Core Payroll, Organizations and Roles, Staffing, "
-                    "and Time Off and Leave are all present."
+                    "Confirm SAML Bearer, Include Workday Owned Scope, and "
+                    "Core Payroll, Organizations and Roles, Staffing, and "
+                    "Time Off and Leave."
                 ),
                 "exampleValue": (
-                    "Yes, all four required functional areas are present"
+                    "Yes, SAML Bearer, Workday Owned Scope, and all four "
+                    "required functional areas are configured"
                 ),
             },
             {
-                "information": "Optional domains",
-                "fields": ["optionalDomains"],
-                "portalLocation": "Additional domain security policy review",
+                "information": "Required employee access",
+                "fields": [
+                    "publicWorkerReportsOutcome",
+                    "integrationPermissionsGetOutcome",
+                ],
+                "portalLocation": "Domain Security Policies for Functional Area",
                 "instruction": (
-                    "Record whether custom scenarios require extra domains."
-                ),
-                "exampleValue": "No additional domains are required",
-            },
-            {
-                "information": "Additional domain mappings",
-                "fields": ["optionalDomains"],
-                "portalLocation": "Additional domain security policy review",
-                "instruction": (
-                    "When required, enter one mapping per line as Domain | "
-                    "supported scenario; otherwise leave blank."
+                    "Confirm Get permission on Worker Data: Public Worker "
+                    "Reports and Integration Permissions."
                 ),
                 "exampleValue": (
-                    "Worker Data | custom worker lookup<br>"
-                    "Absence | custom leave lookup"
+                    "Yes, Get permission is verified for Public Worker "
+                    "Reports and Integration Permissions"
                 ),
-            },
-            {
-                "information": "Authorization",
-                "fields": ["authorizationOutcome"],
-                "portalLocation": "Signed-in employee authorization retest",
-                "instruction": "Record the final authorization result.",
-                "exampleValue": "Verified without an authorization error",
-            },
-            {
-                "information": "Remediated domain",
-                "fields": ["authorizationRemediationDomain"],
-                "portalLocation": "Affected Workday domain security policy",
-                "instruction": (
-                    "When Task not authorized was remediated, record the "
-                    "affected domain; otherwise leave blank."
-                ),
-                "exampleValue": "Worker Data: Public Worker Reports",
-            },
-            {
-                "information": "Remediation scenario",
-                "fields": ["authorizationRemediationScenario"],
-                "portalLocation": "Signed-in employee authorization retest",
-                "instruction": (
-                    "When remediation was required, record the supported "
-                    "scenario used for the retest; otherwise leave blank."
-                ),
-                "exampleValue": "Check vacation balance",
-            },
-            {
-                "information": "Authorization retest",
-                "fields": ["authorizationRetestOutcome"],
-                "portalLocation": "Signed-in employee authorization retest",
-                "instruction": (
-                    "When remediation was required, record the retest outcome; "
-                    "otherwise leave blank."
-                ),
-                "exampleValue": "Verified after remediation",
             },
         ],
         "informationToReturn": [
@@ -723,15 +570,13 @@ def build_workday_admin_packet(
             "Confirmation that the Entra-derived certificate is selected and "
             "its displayed expiration date matches the completed Entra "
             "handoff",
-            "Workday OAuth client ID, token URL, REST base URL, SOAP base URL, "
-            "and tenant name",
+            "Workday OAuth client ID, token URL, REST base URL, and SOAP base "
+            "URL",
             "API-client grant type, required functional areas, and Include "
             "Workday Owned Scope outcome",
             "Configured employee rollout population and Integration "
             "Permissions > Get outcome for Worker Data: Public Worker Reports",
-            "Any optional domain permission, its supported scenario, and the "
-            "employee retest outcome",
-            "Authentication-policy outcome and network-readiness outcome",
+            "Authentication-policy outcome",
         ],
         "responseForm": {
             "required": [
@@ -744,8 +589,6 @@ def build_workday_admin_packet(
                 "restBaseUrl",
                 "soapBaseUrl",
                 "authenticationPolicyOutcome",
-                "networkReadinessOutcome",
-                "apiClientOutcome",
                 "clientGrantType",
                 "includeWorkdayOwnedScope",
                 "identityProviderSsoServiceUrl",
@@ -754,12 +597,11 @@ def build_workday_admin_packet(
                 "publicWorkerReportsOutcome",
                 "integrationPermissionsGetOutcome",
                 "functionalAreaScopes",
-                "optionalDomains",
-                "authorizationOutcome",
             ],
             "collection": {
-                "mode": "labeled-worksheet",
+                "mode": "xlsx-workbook",
                 "acceptedFormats": [
+                    "xlsx-workbook",
                     "five-column-markdown-table",
                     "labeled-worksheet",
                 ],
@@ -769,37 +611,39 @@ def build_workday_admin_packet(
                 "validator": "parse_workday_admin_return_worksheet",
             },
             "note": (
-                "Return the administrator details in one response. Do not paste "
+                "Ask for the full local path to the completed administrator "
+                "workbook, including its .xlsx filename. Do not require an "
+                "upload or file picker. Do not include "
                 "passwords, client secrets, tokens, cookies, certificate "
                 "contents, or private keys. For missing or invalid values, "
-                "show one mini-worksheet with only those fields and their "
-                "capture instructions."
+                "identify only those cells and ask the administrator to "
+                "correct the same workbook."
             ),
         },
     }
     if certificate_valid_from:
         packet["referenceValues"]["certificateValidFrom"] = certificate_valid_from
+    for instruction in packet["captureInstructions"]:
+        label = instruction["information"]
+        if label in WORKDAY_ADMIN_WORKSHEET_CHOICES:
+            choices = WORKDAY_ADMIN_WORKSHEET_CHOICES[label]
+            if label == "Authentication policy":
+                choices = _AUTHENTICATION_POLICY_CHOICES
+            instruction["successfulAnswers"] = list(choices)
     return packet
+
+
+def _validated_workday_endpoint(value: Any, path: str, label: str) -> str:
+    endpoint = _https_url(value, label)
+    _require_endpoint_path(endpoint, path, label)
+    return endpoint
 
 
 def _validated_workday_endpoints(
     response: Mapping[str, Any],
     tenant: str,
 ) -> dict[str, str]:
-    endpoints = {
-        "oauthTokenUrl": _https_url(
-            response.get("oauthTokenUrl"),
-            "Workday OAuth token URL",
-        ),
-        "restBaseUrl": _https_url(
-            response.get("restBaseUrl"),
-            "Workday REST base URL",
-        ),
-        "soapBaseUrl": _https_url(
-            response.get("soapBaseUrl"),
-            "Workday SOAP base URL",
-        ),
-    }
+    endpoints = {}
     for key, path_prefix, label in (
         (
             "oauthTokenUrl",
@@ -809,7 +653,9 @@ def _validated_workday_endpoints(
         ("restBaseUrl", "/ccx/api", "Workday REST base URL"),
         ("soapBaseUrl", "/ccx/service", "Workday SOAP base URL"),
     ):
-        _require_endpoint_path(endpoints[key], path_prefix, label)
+        endpoints[key] = _validated_workday_endpoint(
+            response.get(key), path_prefix, label
+        )
     endpoint_hosts = {
         str(urlparse(value).hostname or "").casefold() for value in endpoints.values()
     }
@@ -1002,8 +848,6 @@ def validate_workday_admin_response(
     required = {
         "oauthClientId",
         "authenticationPolicyOutcome",
-        "networkReadinessOutcome",
-        "apiClientOutcome",
         "clientGrantType",
         "includeWorkdayOwnedScope",
         "identityProviderSsoServiceUrl",
@@ -1018,12 +862,21 @@ def validate_workday_admin_response(
             "authenticationPolicyOutcome must confirm either an existing "
             "active employee SAML policy or an activated reviewed change."
         )
-    if values["networkReadinessOutcome"] not in WORKDAY_NETWORK_READINESS_OUTCOMES:
+    network_readiness_outcome = str(
+        response.get("networkReadinessOutcome") or ""
+    ).strip()
+    if (
+        network_readiness_outcome
+        and network_readiness_outcome not in WORKDAY_NETWORK_READINESS_OUTCOMES
+    ):
         raise WorkdayConnectContractError(
             "networkReadinessOutcome must confirm the Workday hosts are "
             "allowed or that no customer firewall change is required."
         )
-    if values["apiClientOutcome"] not in WORKDAY_API_CLIENT_OUTCOMES:
+    api_client_outcome = str(
+        response.get("apiClientOutcome") or ""
+    ).strip()
+    if api_client_outcome and api_client_outcome not in WORKDAY_API_CLIENT_OUTCOMES:
         raise WorkdayConnectContractError(
             "apiClientOutcome must confirm an approved existing API client "
             "or a newly registered API client."
@@ -1063,7 +916,6 @@ def validate_workday_admin_response(
         "rolloutType",
         "publicWorkerReportsOutcome",
         "integrationPermissionsGetOutcome",
-        "authorizationOutcome",
     }
     values.update(
         {key: _required_text(response, key, key) for key in least_privilege_required}
@@ -1095,11 +947,6 @@ def validate_workday_admin_response(
             "integrationPermissionsGetOutcome must confirm Get permission "
             "under Integration Permissions."
         )
-    if values["authorizationOutcome"] not in WORKDAY_AUTHORIZATION_OUTCOMES:
-        raise WorkdayConnectContractError(
-            "authorizationOutcome must confirm verification or bounded "
-            "Task not authorized remediation."
-        )
     supplied_functional_area_scopes = _safe_string_list(
         response.get("functionalAreaScopes"),
         "Workday functionalAreaScopes",
@@ -1116,32 +963,55 @@ def validate_workday_admin_response(
             "Organizations and Roles, Staffing, and Time Off and Leave."
         )
     functional_area_scopes = list(WORKDAY_REQUIRED_FUNCTIONAL_AREA_SCOPES)
-    optional_domains = _optional_domains(response.get("optionalDomains"))
-    remediation_evidence: dict[str, str] = {}
-    if values["authorizationOutcome"] == "task-not-authorized-remediated":
-        remediation_evidence = {
-            "authorizationRemediationDomain": _safe_nonsecret_text(
-                response.get("authorizationRemediationDomain"),
-                "authorizationRemediationDomain",
-            ),
-            "authorizationRemediationScenario": _safe_nonsecret_text(
-                response.get("authorizationRemediationScenario"),
-                "authorizationRemediationScenario",
-            ),
-            "authorizationRetestOutcome": _required_text(
-                response,
-                "authorizationRetestOutcome",
-                "authorizationRetestOutcome",
-            ),
-        }
+    optional_domains = (
+        _optional_domains(response.get("optionalDomains"))
+        if response.get("optionalDomains") is not None
+        else None
+    )
+    legacy_authorization = str(response.get("authorizationOutcome") or "").strip()
+    legacy_remediation_fields = {
+        "authorizationRemediationDomain": str(
+            response.get("authorizationRemediationDomain") or ""
+        ).strip(),
+        "authorizationRemediationScenario": str(
+            response.get("authorizationRemediationScenario") or ""
+        ).strip(),
+        "authorizationRetestOutcome": str(
+            response.get("authorizationRetestOutcome") or ""
+        ).strip(),
+    }
+    if legacy_authorization:
+        if legacy_authorization not in LEGACY_WORKDAY_AUTHORIZATION_OUTCOMES:
+            raise WorkdayConnectContractError(
+                "Legacy authorizationOutcome is unsupported."
+            )
+    elif any(legacy_remediation_fields.values()):
+        raise WorkdayConnectContractError(
+            "Legacy authorization remediation fields require "
+            "authorizationOutcome."
+        )
+    if legacy_authorization == "task-not-authorized-remediated":
+        _safe_nonsecret_text(
+            legacy_remediation_fields["authorizationRemediationDomain"],
+            "authorizationRemediationDomain",
+        )
+        _safe_nonsecret_text(
+            legacy_remediation_fields["authorizationRemediationScenario"],
+            "authorizationRemediationScenario",
+        )
         if (
-            remediation_evidence["authorizationRetestOutcome"]
-            not in WORKDAY_AUTHORIZATION_RETEST_OUTCOMES
+            legacy_remediation_fields["authorizationRetestOutcome"]
+            not in LEGACY_WORKDAY_AUTHORIZATION_RETEST_OUTCOMES
         ):
             raise WorkdayConnectContractError(
-                "authorizationRetestOutcome must confirm verification after "
-                "the bounded authorization remediation."
+                "Legacy authorizationRetestOutcome must confirm verification "
+                "after remediation."
             )
+    elif any(legacy_remediation_fields.values()):
+        raise WorkdayConnectContractError(
+            "Legacy authorization remediation fields must be omitted when "
+            "authorizationOutcome is verified."
+        )
     result = {
         "identifiers": {
             "workdaySamlEntityId": expected_entity_id,
@@ -1154,8 +1024,6 @@ def validate_workday_admin_response(
             "serviceProviderId": expected_entity_id,
             **certificate_evidence,
             "authenticationPolicyOutcome": values["authenticationPolicyOutcome"],
-            "networkReadinessOutcome": values["networkReadinessOutcome"],
-            "apiClientOutcome": values["apiClientOutcome"],
             "clientGrantType": values["clientGrantType"],
             "includeWorkdayOwnedScope": values["includeWorkdayOwnedScope"],
             "identityProviderSsoServiceUrl": values["identityProviderSsoServiceUrl"],
@@ -1166,9 +1034,6 @@ def validate_workday_admin_response(
                 "integrationPermissionsGetOutcome"
             ],
             "functionalAreaScopes": functional_area_scopes,
-            "optionalDomains": optional_domains,
-            "authorizationOutcome": values["authorizationOutcome"],
-            **remediation_evidence,
         },
         "partialEvidence": {
             "identityProviderOutcome": identity_provider_outcome,
@@ -1178,8 +1043,6 @@ def validate_workday_admin_response(
             "oauthClientId": values["oauthClientId"],
             **endpoints,
             "authenticationPolicyOutcome": values["authenticationPolicyOutcome"],
-            "networkReadinessOutcome": values["networkReadinessOutcome"],
-            "apiClientOutcome": values["apiClientOutcome"],
             "clientGrantType": values["clientGrantType"],
             "includeWorkdayOwnedScope": values["includeWorkdayOwnedScope"],
             "identityProviderSsoServiceUrl": values["identityProviderSsoServiceUrl"],
@@ -1190,11 +1053,16 @@ def validate_workday_admin_response(
                 "integrationPermissionsGetOutcome"
             ],
             "functionalAreaScopes": functional_area_scopes,
-            "optionalDomains": optional_domains,
-            "authorizationOutcome": values["authorizationOutcome"],
-            **remediation_evidence,
         },
     }
+    for field, value in (
+        ("networkReadinessOutcome", network_readiness_outcome),
+        ("apiClientOutcome", api_client_outcome),
+        ("optionalDomains", optional_domains),
+    ):
+        if value not in (None, ""):
+            result["evidence"][field] = value
+            result["partialEvidence"][field] = value
     if employee_security_group:
         result["evidence"]["employeeSecurityGroup"] = employee_security_group
         result["partialEvidence"]["employeeSecurityGroup"] = employee_security_group

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
@@ -27,6 +28,7 @@ from agentbuilder import (
     AgentBuilderClient,
     AgentBuilderError,
     AgentBuilderHTTPError,
+    _acquire_token,
     authenticate_agent_inventory,
     authenticate,
     authenticate_selected_tenant,
@@ -34,6 +36,8 @@ from agentbuilder import (
     canonical_json,
     derive_environment_host,
     list_environments,
+    seed_shared_token_cache,
+    tenant_id_from_access_token,
     validate_environment_host,
 )
 from alm_enrollment import AlmEnrollmentError, ensure_alm
@@ -42,10 +46,8 @@ from agentbuilder_object_model import (
     object_models_to_yaml,
     validate_object_model_runtime,
 )
-from da_product_registry import (
-    DAProductRegistryError,
-    resolve_product_setup,
-)
+from flightcheck.runner import FLIGHTCHECK_RESULT_SCHEMA_VERSION
+from flightcheck.da_checks import resolve_setup_checkpoint
 
 
 ATTACH_METADATA = ".agentbuilder/attach.json"
@@ -63,6 +65,13 @@ SETUP_STEP_ORDER = (
     "SETUP-06",
     "SETUP-07",
 )
+AUTHORING_READY_STEPS = (
+    "SETUP-01",
+    "SETUP-02.1",
+    "SETUP-03",
+    "SETUP-04",
+    "SETUP-07",
+)
 SETUP_STEP_NOTES = {
     "SETUP-01": (
         "Records locked environment identity, endpoint, and DA foundation "
@@ -70,11 +79,11 @@ SETUP_STEP_NOTES = {
     ),
     "SETUP-02.1": (
         "Native environment and exact editable-agent access verified by "
-        "DA-AGENT-001."
+        f"{resolve_setup_checkpoint('agent-access')}."
     ),
     "SETUP-02.2": (
-        "Copilot Studio message capacity checked by ENV-CAPACITY-001. "
-        "Any known capacity risk remains visible in its evidence."
+        "Copilot Studio message capacity is no longer required during "
+        "foundation setup and was not verified."
     ),
     "SETUP-03": (
         "Confirms the environment and exact editable native agent."
@@ -84,23 +93,27 @@ SETUP_STEP_NOTES = {
         "foundation path."
     ),
     "SETUP-05": (
-        "The product registry declares whether a connection is required for "
-        "foundation readiness."
+        "Integration connections are configured and verified through "
+        "Connect and applicable FlightCheck diagnostics."
     ),
     "SETUP-06": (
-        "Exact native agent content footprint verified by DA-CONTENT-001."
+        "Exact native agent content footprint verified by "
+        f"{resolve_setup_checkpoint('agent-content')}."
     ),
     "SETUP-07": (
         "Confirms workspace materialization and that integration "
         "configuration can begin safely."
     ),
 }
-SETUP_FLIGHTCHECK_STEPS = {
-    "DA-AGENT-001": "SETUP-02.1",
-    "ENV-CAPACITY-001": "SETUP-02.2",
-    "DA-CONTENT-001": "SETUP-06",
+SETUP_FLIGHTCHECK_KEYS = {
+    "agent-access": "SETUP-02.1",
+    "agent-content": "SETUP-06",
 }
-SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-04"}
+SETUP_FLIGHTCHECK_STEPS = {
+    resolve_setup_checkpoint(key): step
+    for key, step in SETUP_FLIGHTCHECK_KEYS.items()
+}
+SETUP_PERMANENTLY_SKIPPED_STEPS = {"SETUP-02.2", "SETUP-04", "SETUP-05"}
 SUPPORTED_SETUP_SOURCES = {
     "existing-dev",
     "alm-import",
@@ -589,11 +602,31 @@ def _validate_canonical_agent_state(
             )
 
 
+def is_authoring_ready(
+    steps: Any,
+    workspace: Any,
+) -> bool:
+    """Read-only derived readiness; never persisted in setup state."""
+    if not isinstance(steps, dict) or not isinstance(workspace, dict):
+        return False
+    return (
+        all(
+            isinstance(steps.get(step_id), dict)
+            and steps[step_id].get("state") == "done"
+            for step_id in AUTHORING_READY_STEPS
+        )
+        and bool(workspace.get("folder"))
+        and bool(workspace.get("agent_path"))
+    )
+
+
 def _canonical_environment_matches_connection(
     state: dict[str, Any],
     connection: dict[str, Any],
 ) -> bool:
     environment = state["environment"]
+    recorded_account = str(environment.get("account") or "").strip()
+    connection_account = str(connection.get("account") or "").strip()
     return (
         environment.get("id") == connection["environment"]["id"]
         and environment.get("tenant_id")
@@ -603,6 +636,11 @@ def _canonical_environment_matches_connection(
         and environment.get("ring") == connection["environment"]["ring"]
         and environment.get("api_version")
         == connection["environment"]["apiVersion"]
+        and (
+            not recorded_account
+            or not connection_account
+            or recorded_account.casefold() == connection_account.casefold()
+        )
     )
 
 
@@ -668,65 +706,23 @@ def _remove_directory(path: Path, label: str) -> str | None:
     return None
 
 
-def _setup_connection_policy(
-    connection: dict[str, Any],
-) -> tuple[dict[str, Any] | None, bool]:
-    try:
-        product = resolve_product_setup(
-            catalog_name=connection["agent"].get("name"),
-            agent_schema_name=connection["agent"].get("schemaName"),
-        )
-    except DAProductRegistryError as exc:
-        raise ExistingDASetupError(str(exc)) from exc
-    if product is None:
-        return None, False
-    if product["requiredConnection"] is None:
-        return None, True
-    return (
-        {
-            "productKey": product["productKey"],
-            "matchedBy": product["matchedBy"],
-            **product["requiredConnection"],
-        },
-        True,
-    )
-
-
-def _setup_connection_step(
-    requirement: dict[str, Any] | None,
+def _skip_permanent_setup_steps(
+    steps: dict[str, dict[str, Any]],
     now: str,
-    *,
-    product_recognized: bool,
-) -> dict[str, Any]:
-    if requirement is None:
-        note = (
-            "The product registry declares no foundation connection "
-            "requirement for this agent."
-            if product_recognized
-            else (
-                "This agent's product identity is not registered in the "
-                "product setup registry; no foundation connection "
-                "requirement was applied."
-            )
-        )
-        return _step_record(
+) -> None:
+    for step_id in sorted(SETUP_PERMANENTLY_SKIPPED_STEPS):
+        if steps[step_id]["state"] == "done":
+            continue
+        steps[step_id] = _step_record(
             "done",
             mode="skipped",
-            note=note,
+            note=SETUP_STEP_NOTES[step_id],
             recorded_at=now,
         )
-    return _step_record(
-        recorded_at=now,
-        checkpoint="DA-CONN-*",
-        requirement=requirement,
-    )
 
 
 def _setup_steps_in_progress(
     now: str,
-    connection_requirement: dict[str, Any] | None,
-    *,
-    product_recognized: bool,
 ) -> dict[str, dict[str, Any]]:
     steps = {
         step_id: _step_record()
@@ -749,18 +745,6 @@ def _setup_steps_in_progress(
             ),
             recorded_at=now,
         )
-    for step_id in sorted(SETUP_PERMANENTLY_SKIPPED_STEPS):
-        steps[step_id] = _step_record(
-            "done",
-            mode="skipped",
-            note=SETUP_STEP_NOTES[step_id],
-            recorded_at=now,
-        )
-    steps["SETUP-05"] = _setup_connection_step(
-        connection_requirement,
-        now,
-        product_recognized=product_recognized,
-    )
     steps["SETUP-07"] = _step_record(
         "in-progress",
         recorded_at=now,
@@ -771,18 +755,10 @@ def _setup_steps_in_progress(
 def _begin_flightcheck_maintenance(
     steps: dict[str, dict[str, Any]],
     now: str,
-    connection_requirement: dict[str, Any] | None,
-    *,
-    product_recognized: bool,
 ) -> None:
     """Require fresh setup-owned FlightCheck evidence after every attachment."""
     for step_id in SETUP_FLIGHTCHECK_STEPS.values():
         steps[step_id] = _step_record(recorded_at=now)
-    steps["SETUP-05"] = _setup_connection_step(
-        connection_requirement,
-        now,
-        product_recognized=product_recognized,
-    )
 
 
 def _build_canonical_setup_progress(
@@ -792,25 +768,14 @@ def _build_canonical_setup_progress(
     reopen_flightchecks: bool,
 ) -> dict[str, Any]:
     now = _utc_now()
-    connection_requirement, product_recognized = _setup_connection_policy(
-        connection
-    )
     steps = (
         copy.deepcopy(existing["steps"])
         if existing
-        else _setup_steps_in_progress(
-            now,
-            connection_requirement,
-            product_recognized=product_recognized,
-        )
+        else _setup_steps_in_progress(now)
     )
+    _skip_permanent_setup_steps(steps, now)
     if reopen_flightchecks:
-        _begin_flightcheck_maintenance(
-            steps,
-            now,
-            connection_requirement,
-            product_recognized=product_recognized,
-        )
+        _begin_flightcheck_maintenance(steps, now)
     if all(
         steps[step_id]["state"] == "done"
         for step_id in SETUP_STEP_ORDER[:-1]
@@ -875,6 +840,11 @@ def _new_canonical_setup_state(
             ],
             "ring": connection["environment"]["ring"],
             "api_version": connection["environment"]["apiVersion"],
+            **(
+                {"account": connection["account"]}
+                if connection.get("account")
+                else {}
+            ),
         },
         "agents": {},
         "created_at": now,
@@ -896,6 +866,8 @@ def _store_canonical_agent_state(
             "This workspace already targets another Power Platform "
             "environment. Create and open a new workspace for that environment."
         )
+    if connection.get("account") and not updated["environment"].get("account"):
+        updated["environment"]["account"] = connection["account"]
     if connection["environment"].get("displayName"):
         updated["environment"]["display_name"] = connection["environment"][
             "displayName"
@@ -924,15 +896,94 @@ def _matching_flightcheck_rows(
     ]
 
 
+def _validate_setup_checkpoint_report(
+    payload: dict[str, Any],
+    *,
+    checkpoint: str,
+    environment: dict[str, Any],
+    agent: dict[str, Any],
+) -> None:
+    """Bind a current selected-DA checkpoint report to its setup target."""
+    if (
+        payload.get("schema_version") != FLIGHTCHECK_RESULT_SCHEMA_VERSION
+        or payload.get("scope") != "checkpoint"
+    ):
+        raise ExistingDASetupError(
+            "Unsupported setup FlightCheck report format: expected schema "
+            f"{FLIGHTCHECK_RESULT_SCHEMA_VERSION!r} and scope 'checkpoint'; "
+            f"received schema {payload.get('schema_version')!r} and scope "
+            f"{payload.get('scope')!r}. Rerun {checkpoint} for the same "
+            "agent and environment with the current workspace FlightCheck "
+            "CLI, then apply the fresh results.json."
+        )
+    coverage = payload.get("coverage")
+    requested = coverage.get("requested") if isinstance(coverage, dict) else None
+    if not isinstance(requested, list) or not all(
+        isinstance(value, str) for value in requested
+    ):
+        raise ExistingDASetupError(
+            "FlightCheck results have invalid coverage.requested metadata."
+        )
+    if checkpoint not in requested:
+        raise ExistingDASetupError(
+            f"FlightCheck results did not request {checkpoint}; "
+            f"coverage.requested is {requested!r}."
+        )
+    expected = {
+        "agentId": agent["id"],
+        "environmentId": environment["id"],
+        "agentSlug": agent.get("workspace_slug"),
+        "agentSchemaName": agent.get("schema_name"),
+        "tenantId": environment.get("tenant_id"),
+        "serviceRing": environment.get("ring"),
+        "realm": agent.get("realm"),
+    }
+    for name in ("validation_context", "requested_validation_context"):
+        context = payload.get(name)
+        if not isinstance(context, dict):
+            raise ExistingDASetupError(
+                f"FlightCheck results have invalid {name} metadata."
+            )
+        if name == "validation_context":
+            for field in ("agentId", "environmentId"):
+                value = context.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ExistingDASetupError(
+                        f"FlightCheck {name}.{field} is required to bind "
+                        "the report to the canonical setup target."
+                    )
+        for field, expected_value in expected.items():
+            value = context.get(field)
+            if value is None or value == "" or not expected_value:
+                continue
+            if (
+                not isinstance(value, str)
+                or value.strip().casefold() != expected_value.casefold()
+            ):
+                raise ExistingDASetupError(
+                    f"FlightCheck {name}.{field} is {value!r}; expected "
+                    f"{expected_value!r} for the canonical setup target."
+                )
+
+
 def maintain_setup_flightcheck(
     kit_root: Path,
     *,
     agent_id: str,
-    checkpoint: str,
+    checkpoint: str | None = None,
     results_path: Path,
-    administrator_attested_skip: bool = False,
+    setup_check: str | None = None,
 ) -> dict[str, Any]:
     """Persist one supported FlightCheck result into canonical setup state."""
+    if (checkpoint is None) == (setup_check is None):
+        raise ExistingDASetupError("Supply exactly one of checkpoint or setup_check.")
+    if setup_check is not None:
+        if setup_check not in SETUP_FLIGHTCHECK_KEYS:
+            raise ExistingDASetupError(f"Unsupported setup check: {setup_check!r}.")
+        try:
+            checkpoint = resolve_setup_checkpoint(setup_check)
+        except ValueError as exc:
+            raise ExistingDASetupError(str(exc)) from exc
     state = _load_canonical_setup_state(kit_root)
     if state is None:
         raise ExistingDASetupError(
@@ -944,22 +995,11 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "Canonical DA setup state does not contain the requested agent."
         )
-    requirement: dict[str, Any] | None = None
-    if checkpoint == "DA-CONN-*":
-        step_id = "SETUP-05"
-        candidate = agent_state["steps"][step_id].get("requirement")
-        if not isinstance(candidate, dict):
-            raise ExistingDASetupError(
-                "This agent has no registry-declared setup connection "
-                "requirement."
-            )
-        requirement = candidate
-    else:
-        step_id = SETUP_FLIGHTCHECK_STEPS.get(checkpoint)
-        if step_id is None:
-            raise ExistingDASetupError(
-                f"Unsupported setup FlightCheck checkpoint: {checkpoint}"
-            )
+    step_id = SETUP_FLIGHTCHECK_STEPS.get(checkpoint)
+    if step_id is None:
+        raise ExistingDASetupError(
+            f"Unsupported setup FlightCheck checkpoint: {checkpoint}"
+        )
     try:
         payload = _load_json(results_path)
     except (OSError, ValueError) as exc:
@@ -970,10 +1010,12 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "FlightCheck results have an invalid document shape."
         )
-    if payload.get("scope") != f"checkpoint:{checkpoint}":
-        raise ExistingDASetupError(
-            f"FlightCheck results do not belong to {checkpoint}."
-        )
+    _validate_setup_checkpoint_report(
+        payload,
+        checkpoint=checkpoint,
+        environment=state["environment"],
+        agent=agent_state["agent"],
+    )
     step_updated_at = agent_state["steps"][step_id].get("updated_at")
     if not isinstance(step_updated_at, str):
         raise ExistingDASetupError(
@@ -997,20 +1039,8 @@ def maintain_setup_flightcheck(
         raise ExistingDASetupError(
             "FlightCheck results have an invalid result-row shape."
         )
-    if requirement is not None:
-        description = (
-            "Native connection reference: "
-            f"{requirement['connectorApiName']}"
-        )
-        matching = [
-            row
-            for row in rows
-            if str(row.get("description") or "").casefold()
-            == description.casefold()
-        ]
-    else:
-        matching = _matching_flightcheck_rows(checkpoint, rows)
-    if not matching and requirement is None:
+    matching = _matching_flightcheck_rows(checkpoint, rows)
+    if not matching:
         raise ExistingDASetupError(
             f"FlightCheck results contain no rows for {checkpoint}."
         )
@@ -1019,110 +1049,40 @@ def maintain_setup_flightcheck(
         str(row.get("status") or "")
         for row in matching
     }
-    if administrator_attested_skip:
-        if checkpoint != "ENV-CAPACITY-001":
-            raise ExistingDASetupError(
-                "Administrator-attested skip is supported only for "
-                "ENV-CAPACITY-001."
-            )
-        if (
-            len(matching) != 1
-            or statuses not in ({"Manual"}, {"Warning"})
-            or payload.get("failed") != 0
-            or payload.get("errors") != 0
-        ):
-            raise ExistingDASetupError(
-                "Administrator-attested skip requires a current Manual or "
-                "Warning ENV-CAPACITY-001 result."
-            )
-        if statuses == {"Warning"}:
-            current_step = agent_state["steps"][step_id]
-            if (
-                current_step.get("state") != "blocked"
-                or current_step.get("checkpoint") != "ENV-CAPACITY-001"
-                or not current_step.get("failure_causes")
-            ):
-                raise ExistingDASetupError(
-                    "Administrator-attested skip for Warning requires a "
-                    "previously recorded zero allocation and a fresh Warning "
-                    "recheck."
-                )
-        complete = True
-    elif requirement is not None:
-        complete = bool(statuses) and statuses <= {"Passed", "Warning"}
-    elif checkpoint == "ENV-CAPACITY-001":
-        run_blocked = (
-            payload.get("failed") != 0
-            or payload.get("errors") != 0
-        )
-        complete = (
-            not run_blocked
-            and bool(statuses)
-            and statuses == {"Passed"}
-        )
-    else:
-        run_blocked = (
-            payload.get("failed") != 0
-            or payload.get("errors") != 0
-        )
-        complete = not run_blocked and statuses == {"Passed"}
+    run_blocked = (
+        payload.get("failed") != 0
+        or payload.get("errors") != 0
+    )
+    complete = not run_blocked and statuses == {"Passed"}
 
     now = _utc_now()
     if complete:
         note = SETUP_STEP_NOTES[step_id]
-        mode = "automated"
-        if administrator_attested_skip:
-            mode = "administrator-attested-skip"
-            note = (
-                "A Power Platform administrator was present and consented to "
-                "override the ENV-CAPACITY-001 capacity check. Setup skipped "
-                "the check and did not verify that Copilot Studio message "
-                "capacity was available for this environment."
-            )
-        if requirement is not None:
-            note = (
-                f"{requirement['displayName']} satisfies the "
-                "registry-declared setup requirement."
-            )
         agent_state["steps"][step_id] = _step_record(
             "done",
-            mode=mode,
+            mode="automated",
             note=note,
             recorded_at=now,
             checkpoint=checkpoint,
-            requirement=requirement,
         )
     else:
-        non_blocking_statuses = (
-            {"Passed"}
-            if checkpoint == "ENV-CAPACITY-001"
-            else {"Passed", "Warning"}
-        )
-        causes = (
-            [
-                str(
-                    row.get("result")
-                    or row.get("status")
-                    or "FlightCheck failed"
-                )
-                for row in matching
-                if str(row.get("status") or "")
-                not in non_blocking_statuses
-            ]
-            if matching
-            else [
-                "The required connection result was not returned by "
-                "FlightCheck."
-            ]
-        )
+        causes = [
+            str(
+                row.get("result")
+                or row.get("status")
+                or "FlightCheck failed"
+            )
+            for row in rows
+            if str(row.get("status") or "") != "Passed"
+        ]
         agent_state["steps"][step_id] = _step_record(
             "blocked",
             recorded_at=now,
             failure_causes=causes,
             checkpoint=checkpoint,
-            requirement=requirement,
         )
 
+    _skip_permanent_setup_steps(agent_state["steps"], now)
     agent_state["active_step"] = _next_setup_step(agent_state["steps"])
     agent_state["connect_ready"] = all(
         agent_state["steps"][candidate]["state"] == "done"
@@ -1140,6 +1100,10 @@ def maintain_setup_flightcheck(
         "evidenceStatuses": sorted(statuses),
         "failureCauses": list(
             agent_state["steps"][step_id].get("failure_causes", [])
+        ),
+        "authoringReady": is_authoring_ready(
+            agent_state["steps"],
+            agent_state["workspace"],
         ),
         "mode": agent_state["steps"][step_id].get("mode"),
         "connectReady": agent_state["connect_ready"],
@@ -1486,6 +1450,9 @@ def validate_existing_dev_connection(
         if isinstance(managed_properties, dict)
         else False
     )
+    authenticated_account = str(
+        getattr(client, "authenticated_account", "") or ""
+    ).strip()
     normalized_environment_display_name = str(
         environment_display_name or ""
     ).strip()
@@ -1519,6 +1486,11 @@ def validate_existing_dev_connection(
         },
         "selectedBy": selection_source or "direct-id",
         "verifiedAt": _utc_now(),
+        **(
+            {"account": authenticated_account}
+            if authenticated_account
+            else {}
+        ),
     }
 
 
@@ -1560,6 +1532,83 @@ def _validate_setup_target(
             "agent."
         )
     return canonical_state, agent_state
+
+
+def connect_selected_dev_workspace(
+    kit_root: Path,
+    account: str | None = None,
+) -> tuple[AgentBuilderClient, dict[str, Any], dict[str, Any]]:
+    """Return the validated Dev client, target and initial component snapshot."""
+    if account is not None and not account.strip():
+        raise ExistingDASetupError("--account must not be empty or whitespace.")
+    config = _load_json(kit_root / ".local" / "config.json")
+    state = _load_canonical_setup_state(kit_root)
+    selected = [
+        entry for entry in (state or {}).get("agents", {}).values()
+        if entry.get("agent", {}).get("workspace_slug") == config.get("activeAgent")
+    ]
+    agent = config.get("agent", {})
+    if (
+        state is None
+        or config.get("releaseLine") != "da"
+        or len(selected) != 1
+        or selected[0].get("connect_ready") is not True
+        or selected[0]["agent"].get("id") != agent.get("botId")
+        or selected[0]["agent"].get("realm") != "dev"
+    ):
+        raise ExistingDASetupError("Complete /setup for the selected Dev agent first.")
+    tenant = state["environment"]["tenant_id"]
+    environment = {
+        "id": config["environmentId"],
+        "tenantId": tenant,
+        "powerPlatformApiEndpoint": config["powerPlatformApiEndpoint"],
+        "ring": config["ring"],
+        "apiVersion": config["agentBuilderApiVersion"],
+    }
+    if not _canonical_environment_matches_connection(state, {"environment": environment}):
+        raise ExistingDASetupError("Operational and canonical environment identities differ.")
+    cache = kit_root / ".local" / ".agentbuilder_token_cache.bin"
+    accounts = cached_account_names(cache)
+    if account is None and len(accounts) != 1:
+        raise ExistingDASetupError(
+            "Select one Maker account with /setup or --account; "
+            "no account was selected automatically."
+        )
+    selected_account = account or accounts[0]
+    with contextlib.redirect_stdout(sys.stderr):
+        authenticated = _acquire_token(
+            authority=f"https://login.microsoftonline.com/{tenant}",
+            ring=config["ring"],
+            cache_path=cache,
+            force_account_selection=False,
+            account_hint=selected_account,
+            emit_account_identity=False,
+            return_account_identity=True,
+        )
+    if not isinstance(authenticated, tuple):
+        raise ExistingDASetupError("Authentication did not return the selected identity.")
+    token, actual_account = authenticated
+    if str(actual_account or "").casefold() != selected_account.casefold():
+        raise ExistingDASetupError("Authentication used a different Maker account.")
+    if tenant_id_from_access_token(token).casefold() != tenant.casefold():
+        raise ExistingDASetupError("Authentication used a different tenant.")
+    client = AgentBuilderClient(
+        environment["powerPlatformApiEndpoint"], token,
+        ring=environment["ring"], tenant_id=tenant,
+        api_version=environment["apiVersion"],
+    )
+    target = validate_existing_dev_connection(
+        client, environment_id=environment["id"], agent_id=agent["botId"],
+        expected_schema_name=agent["schemaName"],
+        allow_missing_schema=True,
+    )
+    components = client.fetch_components(target["agent"]["id"])
+    target["agent"]["schemaName"] = _validate_changeset_identity(
+        components, target["agent"]["id"],
+        expected_schema_name=agent["schemaName"],
+    )
+    _validate_setup_target(kit_root, target)
+    return client, target, components
 
 
 def _changeset_sha256(changeset: dict[str, Any]) -> str:
@@ -1964,9 +2013,11 @@ def _write_config(
     *,
     agent_entry: dict[str, Any],
     environment_id: str,
+    tenant_id: str,
     host: str,
     ring: str,
     api_version: str,
+    account: str | None,
     component_counts: Counter[str],
 ) -> None:
     existing = _load_config(config_path)
@@ -1976,6 +2027,56 @@ def _write_config(
         raise ExistingDASetupError(
             "Existing local config contains a malformed agents list."
         )
+    previous_matches = []
+    for candidate in agents:
+        if not isinstance(candidate, dict):
+            continue
+        try:
+            if uuid.UUID(str(candidate.get("botId") or "")) == uuid.UUID(
+                agent_entry["botId"]
+            ):
+                previous_matches.append(candidate)
+        except ValueError:
+            continue
+    if not previous_matches and isinstance(existing.get("agent"), dict):
+        candidate = existing["agent"]
+        try:
+            if uuid.UUID(str(candidate.get("botId") or "")) == uuid.UUID(
+                agent_entry["botId"]
+            ):
+                previous_matches.append(candidate)
+        except ValueError:
+            pass
+    if len(previous_matches) > 1:
+        raise ExistingDASetupError(
+            "The local config contains duplicate entries for this agent."
+        )
+    if previous_matches:
+        previous = previous_matches[0]
+        try:
+            same_environment = (
+                _normalize_environment_id(
+                    previous.get("environmentId", existing.get("environmentId", ""))
+                ) == _normalize_environment_id(environment_id)
+                and validate_environment_host(
+                    previous.get(
+                        "powerPlatformApiEndpoint",
+                        existing.get("powerPlatformApiEndpoint", ""),
+                    ),
+                    ring,
+                ) == validate_environment_host(host, ring)
+            )
+        except (ExistingDASetupError, ValueError, TypeError, AttributeError):
+            same_environment = False
+        if same_environment:
+            agent_entry = {
+                **{
+                    key: copy.deepcopy(previous[key])
+                    for key in ("titleId", "registrationTitleIds")
+                    if key in previous
+                },
+                **agent_entry,
+            }
     agents = [
         {
             key: value
@@ -1985,8 +2086,7 @@ def _write_config(
         for item in agents
         if isinstance(item, dict)
         and item.get("slug") != agent_entry["slug"]
-        and str(item.get("botId") or "").casefold()
-        != str(agent_entry["botId"]).casefold()
+        and item not in previous_matches
     ]
     agents.append(agent_entry)
     agents.sort(key=lambda item: str(item.get("name") or ""))
@@ -1996,6 +2096,7 @@ def _write_config(
         "setup": "complete",
         "releaseLine": "da",
         "environmentId": environment_id,
+        "tenantId": tenant_id,
         "powerPlatformApiEndpoint": host,
         "ring": ring,
         "agentBuilderApiVersion": api_version,
@@ -2011,6 +2112,8 @@ def _write_config(
             component_counts.get("TestCaseComponent", 0)
         ),
     }
+    if account:
+        config["account"] = account
     config_path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(
         prefix=f"{config_path.name}.",
@@ -2129,6 +2232,14 @@ def select_local_agent(
         "agentName": str(selected.get("name") or normalized_agent_id),
         "activeAgent": slug,
         "workspaceFolder": selected.get("folder"),
+        "authoringReady": (
+            is_authoring_ready(
+                setup_state.get("steps"),
+                setup_state.get("workspace"),
+            )
+            if isinstance(setup_state, dict)
+            else None
+        ),
         "connectReady": (
             setup_state.get("connect_ready")
             if isinstance(setup_state, dict)
@@ -2493,9 +2604,11 @@ def attach_existing_dev(
             kit_root / ".local" / "config.json",
             agent_entry=agent_entry,
             environment_id=normalized_environment_id,
+            tenant_id=connection["environment"]["tenantId"],
             host=client.host,
             ring=client.ring,
             api_version=client.api_version,
+            account=connection.get("account"),
             component_counts=component_counts,
         )
     except Exception as exc:
@@ -2551,6 +2664,10 @@ def attach_existing_dev(
         "connectionStatus": "workspace-ready",
         "workspace": workspace,
         "setupState": CANONICAL_SETUP_STATE.as_posix(),
+        "authoringReady": is_authoring_ready(
+            canonical_agent["steps"],
+            canonical_agent["workspace"],
+        ),
         "connectReady": canonical_agent["connect_ready"],
     }
     if cleanup_warnings:
@@ -2564,9 +2681,15 @@ def summarize_environments(
     """Return stable maker-selection fields for visible environments."""
     choices: list[dict[str, Any]] = []
     for environment in environments:
-        environment_id = _normalize_environment_id(
-            str(environment.get("id") or "")
-        )
+        service_environment_id = str(environment.get("id") or "").strip()
+        if not service_environment_id:
+            continue
+        try:
+            environment_id = _normalize_environment_id(
+                service_environment_id
+            )
+        except ExistingDASetupError:
+            environment_id = service_environment_id
         display_name = str(
             environment.get("displayName") or environment_id
         ).strip()
@@ -2675,14 +2798,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="List cached AgentBuilder sign-in names without authenticating.",
     )
     cached_accounts.add_argument("--kit-root", type=Path, default=Path.cwd())
+    seed_shared_cache = commands.add_parser(
+        "seed-shared-cache",
+        help="Copy the AgentBuilder cache to a missing shared cache. No sign-in.",
+    )
+    seed_shared_cache.add_argument("--account", required=True)
+    seed_shared_cache.add_argument("--kit-root", type=Path, default=Path.cwd())
     maintain_flightcheck = commands.add_parser(
         "maintain-flightcheck",
         help="Apply one native FlightCheck result to canonical setup state.",
     )
-    maintain_flightcheck.add_argument(
+    checkpoint_selector = maintain_flightcheck.add_mutually_exclusive_group(required=True)
+    checkpoint_selector.add_argument(
         "--checkpoint",
-        choices=(*SETUP_FLIGHTCHECK_STEPS, "DA-CONN-*"),
-        required=True,
+        choices=tuple(SETUP_FLIGHTCHECK_STEPS),
+    )
+    checkpoint_selector.add_argument(
+        "--setup-check",
+        choices=tuple(SETUP_FLIGHTCHECK_KEYS),
+        help="Resolve a stable setup key through the current FlightCheck inventory.",
     )
     maintain_flightcheck.add_argument(
         "--agent-id",
@@ -2694,15 +2828,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Path to the FlightCheck results.json file.",
-    )
-    maintain_flightcheck.add_argument(
-        "--administrator-attested-skip",
-        action="store_true",
-        help=(
-            "Record that a Power Platform administrator was present and "
-            "consented to override a current eligible Manual or Warning "
-            "ENV-CAPACITY-001 result."
-        ),
     )
     maintain_flightcheck.add_argument(
         "--kit-root",
@@ -2833,48 +2958,61 @@ def _client_from_args(
         if args.host
         else derive_environment_host(environment_id, ring)
     )
-    token, tenant_id = _authentication_from_args(args, ring)
-    return AgentBuilderClient(
+    token, tenant_id, account = _authentication_from_args(args, ring)
+    client = AgentBuilderClient(
         host,
         token,
         ring=ring,
         tenant_id=tenant_id,
         api_version=args.api_version,
     )
+    client.authenticated_account = account
+    return client
 
 
 def _authentication_from_args(
     args: argparse.Namespace,
     ring: str,
-) -> tuple[str, str]:
+) -> tuple[str, str, str | None]:
     account = getattr(args, "account", None)
     kit_root = args.kit_root.resolve()
     cache_path = kit_root / ".local" / ".agentbuilder_token_cache.bin"
     if getattr(args, "command", None) == "list-agents":
-        return authenticate_agent_inventory(
+        token, tenant_id, authenticated_account = authenticate_agent_inventory(
             ring,
             tenant_id=args.tenant_id,
             cache_path=cache_path,
             force_account_selection=args.select_account,
             account_hint=account,
+            return_account_identity=True,
+            require_account_identity=True,
         )
-    if args.tenant_id:
-        token = authenticate(
+    elif args.tenant_id:
+        token, authenticated_account = authenticate(
             args.tenant_id,
             ring,
             cache_path=cache_path,
             force_account_selection=args.select_account,
             account_hint=account,
+            return_account_identity=True,
+            require_account_identity=True,
         )
         tenant_id = args.tenant_id
     else:
-        token, tenant_id = authenticate_selected_tenant(
+        token, tenant_id, authenticated_account = authenticate_selected_tenant(
             ring,
             cache_path=cache_path,
             force_account_selection=args.select_account,
             account_hint=account,
+            return_account_identity=True,
+            require_account_identity=True,
         )
-    return token, tenant_id
+    if not authenticated_account:
+        raise ExistingDASetupError(
+            "AgentBuilder authentication could not verify the selected "
+            "Microsoft account."
+        )
+    return token, tenant_id, authenticated_account
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2892,8 +3030,23 @@ def main(argv: list[str] | None = None) -> int:
                 f"{json.dumps(result, ensure_ascii=True)}"
             )
             return 0
+        if args.command == "seed-shared-cache":
+            local_root = args.kit_root.resolve() / ".local"
+            result = seed_shared_token_cache(
+                args.account,
+                cache_path=local_root / ".agentbuilder_token_cache.bin",
+                shared_cache_path=local_root / ".token_cache.bin",
+            )
+            print(
+                "DA_AUTH_CACHE_SEED_JSON:"
+                f"{json.dumps(result, ensure_ascii=True)}"
+            )
+            return 0
         if args.command == "list-environments":
-            token, tenant_id = _authentication_from_args(args, args.ring)
+            token, tenant_id, account = _authentication_from_args(
+                args,
+                args.ring,
+            )
             environments = list_environments(
                 token,
                 args.ring,
@@ -2908,6 +3061,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {
                 "tenantId": tenant_id,
                 "ring": args.ring,
+                "account": account,
                 "environments": summarize_environments(environments),
                 "evidencePath": str(evidence_path),
             }
@@ -2925,10 +3079,8 @@ def main(argv: list[str] | None = None) -> int:
                 kit_root,
                 agent_id=args.agent_id,
                 checkpoint=args.checkpoint,
+                setup_check=args.setup_check,
                 results_path=results_path,
-                administrator_attested_skip=(
-                    args.administrator_attested_skip
-                ),
             )
             print(
                 "DA_SETUP_FLIGHTCHECK_JSON:"
@@ -3090,4 +3242,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from adk_telemetry import script_error_boundary
+
+    with script_error_boundary("setup_existing_da"):
+        raise SystemExit(main())
