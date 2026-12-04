@@ -146,6 +146,9 @@ profiles through the CLI and consume structured JSON. Full discovers eligible
 definitions automatically. Do not duplicate check logic in a skill or turn a
 Manual result into Passed. Native-selected profiles share the producers while
 retaining the existing Connect aggregate contract.
+
+For a foundation setup checkpoint request, use `--setup-check agent-access` or `--setup-check agent-content` for the requested purpose. These stable selectors resolve through the [FlightCheck inventory](../../../scripts/flightcheck/da_inventory.csv), so do not substitute an underlying checkpoint ID. Each invocation runs one check with its declared prerequisites; use the applicable integration checkpoints or profiles for connection diagnostics and retain normal scope/profile execution for broader requests.
+
 Dependency reads use the maker's access; inability to
 inspect a resource is an explicit limitation, not proof that setup is broken.
 

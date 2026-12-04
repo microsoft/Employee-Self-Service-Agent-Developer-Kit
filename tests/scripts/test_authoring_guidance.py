@@ -1496,6 +1496,53 @@ def test_testing_reports_and_missing_permissions_reuse_scoped_contracts():
     assert "This is an informational report, not another approval gate." in contract
 
 
+def test_updated_value_verification_prefers_topic_retrieval_over_maker_handoff():
+    owner = _read("src/skills/topics/test/SKILL.md")
+    reference = _read("src/reference/ess-docs/operations/topic-testing.md")
+    strategies = reference.split("## Verify updated values\n", 1)[1].split(
+        "## Observe topic values temporarily\n", 1
+    )[0]
+    assert "operations/topic-testing.md#verify-updated-values" in owner
+    assert "Heavily prefer topic output retrieval" in owner
+    assert "not an exhaustive list" in strategies
+    assert "persisted values rather than only echoing submitted inputs" in strategies
+    assert "1. **Topic output retrieval (heavily preferred).**" in strategies
+    assert "temporary retrieval/output within the authorized editable scope" in strategies
+    assert "#observe-topic-values-temporarily" in strategies
+    assert "verify cleanup while preserving legitimate fixes" in strategies
+    assert "2. **Maker verification in the supporting ISV (fallback).**" in strategies
+    assert "maker-reported evidence" in strategies
+
+
+def test_playwright_recovery_owns_repairs_without_maker_approval():
+    owner = _read("src/skills/topics/test/SKILL.md")
+    reference = _read("src/reference/ess-docs/operations/topic-testing.md")
+    recovery = reference.split("## Browser recovery\n", 1)[1].split(
+        "## Confirm browser readiness\n", 1
+    )[0]
+    playwright, human_dependencies = recovery.split("### Human dependencies\n", 1)
+    assert "### Playwright recovery ownership\n" in playwright
+    assert "modifying Playwright tooling when needed" in playwright
+    assert "across `/test` browser preparation, attachment, control discovery, interaction and capture" in playwright
+    assert "including during test-only requests; it does not authorize agent-content changes" in playwright
+    assert "Do not present an approval question or control for these actions." in playwright
+    assert "Existing local changes alone are not an approval gate." in playwright
+    assert "preserve unrelated edits" in playwright
+    assert "targeted tooling checks and read-only readiness checks" in playwright
+    assert "uncertain-Send safeguards" in playwright
+    assert "Reconcile any uncertain Send through observation" in recovery
+    assert "Honor pause and stop choices immediately." in recovery
+    assert "remaining human action such as sign-in" in human_dependencies
+    assert "new scope or genuinely conflicting user intent" in human_dependencies
+    assert "operations/topic-testing.md#browser-recovery" in owner
+    assert "Do not ask the maker to approve these Playwright repairs" in owner
+    assert "throughout `/test` browser preparation, attachment, control discovery, interaction and capture" in owner
+    assert "Test-only requests report agent-content issues without editing agent content" in owner
+    assert owner.index("Apply Not ready, keep paused or Stop") < owner.index(
+        "Use [Browser recovery]"
+    )
+
+
 def test_debugging_outcome_has_goal_and_only_needed_recommendation_without_loop_ledger():
     contract = _read("src/skills/topics/testing-experience.md")
     report = contract.split("### Topic debugging outcome: `{topic_test_results}`", 1)[1].split(

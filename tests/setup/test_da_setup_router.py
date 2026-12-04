@@ -180,6 +180,10 @@ def test_setup_seeds_shared_cache_once_and_reuses_flightcheck_account() -> None:
     assert "DA_AUTH_CACHE_SEED_JSON:" in account_section
     assert "No later account change repeats the copy" in normalized
     assert '--preferred-username "{SETUP_ACCOUNT}"' in account_section
+    assert "except `setup_existing_da.py maintain-flightcheck`" in normalized
+    assert "do not pass it `--account` or `--select-account`" in normalized
+    assert "every later command covered by the account-scoping rule above" in normalized
+    assert "every later command in this invocation" not in normalized
 
     readiness = _DA_EXISTING_DEV.read_text(encoding="utf-8")
     commands = [
@@ -187,7 +191,7 @@ def test_setup_seeds_shared_cache_once_and_reuses_flightcheck_account() -> None:
         for line in readiness.splitlines()
         if line.startswith("python scripts/flightcheck/cli.py")
     ]
-    assert len(commands) == 3
+    assert len(commands) == 2
     assert all('--preferred-username "{SETUP_ACCOUNT}"' in line for line in commands)
     assert "including retries and rechecks" in readiness
 
@@ -777,7 +781,12 @@ def test_global_gate_routes_flightcheck_through_setup_evidence() -> None:
     assert "Setup needs to prepare the local agent workspace." in normalized
     assert "Collect every non-empty `failure_causes` entry" in normalized
     assert "**Environment capacity**" not in instructions
-    assert "**Connections**" in instructions
+    assert "**Connections**" not in instructions
+    assert "`SETUP-05`" not in instructions
+    assert "from the current setup items listed below" in normalized
+    assert "first incomplete current setup item listed above" in normalized
+    assert "When all listed items are complete, use **Setup readiness**" in normalized
+    assert "`/setup` will refresh the readiness checks" in normalized
     assert "**Agent content**" in instructions
     assert "keep the canonical setup IDs internal" in normalized
     assert "{READINESS_ISSUES}" in instructions
@@ -1282,8 +1291,8 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
     assert "--setup-prerequisite-evidence" not in text
     assert _DA_PRODUCT_REGISTRY.is_file()
     assert "src/reference/da-product-setup-registry.json" in text
-    assert "evaluated after creation and attachment" in normalized
-    assert "do not inspect or require a physical connection before" in normalized
+    assert "verify agent access and content through the shared readiness sequence" in normalized
+    assert "Configure and verify integration connections through the integration's Connect workflow" in normalized
     assert "outcome: created" in text
     assert "Never show the internal `packageId` to the maker" in normalized
     assert "`connectReady: true`" in existing_dev
@@ -1508,7 +1517,7 @@ def test_mos_starter_reference_composes_durable_boundaries() -> None:
         foundation
     )
     assert (
-        "later commands reuse its cached token and sign-in name"
+        "later authenticated commands reuse its cached token and sign-in name"
         in normalized_foundation
     )
     assert "setup_existing_da.py cached-accounts` again" not in foundation
@@ -1881,10 +1890,13 @@ def test_foundation_separates_incomplete_and_ready_completion_choices() -> None:
         "control without a recommended action"
     ) in normalized
     assert (
-        "Do not treat **Connections: Not required**, an aggregate diagnostic row, "
-        "or the presence or absence of native logical connector references as "
-        "authoritative evidence that an applicable integration is configured."
+        "Use only authoritative product-specific evidence from the owning integration "
+        "route's checked configuration surface to establish that an applicable "
+        "integration is configured and suppress the default integration recommendation."
     ) in normalized
+    assert "Connections: Not required" not in text
+    assert "including the three rows, statuses, evidence summaries" in normalized
+    assert "including the four rows" not in normalized
     assert (
         "The integration recommendation reflects the absence of completion "
         "evidence; it does not claim that an integration is missing or broken."
@@ -2300,8 +2312,7 @@ def test_existing_da_dev_path_never_routes_through_dataverse() -> None:
     assert text.count(agent_link) == 1
     progress_line = (
         "**Runtime readiness:** Agent access {agent access progress status} · "
-        "Connections "
-        "{connections progress status} · Content {agent content progress status}"
+        "Content {agent content progress status}"
     )
     assert progress_line in text
     assert (
@@ -2310,10 +2321,10 @@ def test_existing_da_dev_path_never_routes_through_dataverse() -> None:
         in text
     )
     assert "compact two-line snapshot" in text
-    assert "whenever one of its three check statuses changes" in normalized
+    assert "whenever one of its two check statuses changes" in normalized
     assert "**🔄 Checking** only for the operation that will run next" in text
     assert "**⬜ Pending** for an applicable check that has not run" in text
-    assert "**🔄 {resolved count} of 3 resolved**" in text
+    assert "**🔄 {resolved count} of 2 resolved**" in text
     assert "**⛔ Waiting for action**" in text
     assert "Do not calculate or display the final **Overall** verdict" in text
     readiness_table = "\n".join(
@@ -2321,7 +2332,6 @@ def test_existing_da_dev_path_never_routes_through_dataverse() -> None:
             "| Check                | Status                         | Details                                 |",
             "| -------------------- | ------------------------------ | --------------------------------------- |",
             "| Agent access         | {agent access status}          | {agent access evidence summary}         |",
-            "| Connections          | {connections status}           | {connections evidence summary}          |",
             "| Agent content        | {agent content status}         | {agent content evidence summary}        |",
             "| **Overall**          | **{overall readiness status}** | **{maker-facing readiness summary}**    |",
         )
@@ -2364,26 +2374,18 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
         "`state`, `connectReady`, `activeStep`, and `failureCauses` are the setup-readiness evidence"
         in normalized
     )
-    assert "`DA-CONN-*` remains broad diagnostic evidence" in text
-    assert "src/reference/da-product-setup-registry.json" in text
-    assert "do not use its aggregate summary row" in normalized
-    assert "current registry maps the IT product to `shared_alchemy`" in normalized
-    assert (
-        "Do not project `shared_service-now` or another undeclared reference"
-    ) in normalized
-    assert "keep canonical `connectReady` false" in normalized
-    assert "keep `SETUP-05` skipped" in normalized
-    assert (
-        "no foundation connection requirement was applied because the "
-        "product identity is not registered"
-    ) in normalized
-    assert (
-        "do not claim that the registry declares no requirement for that product"
-    ) in normalized
-    assert (
-        "run the two setup-readiness FlightChecks and the broad connection diagnostic"
-    ) in normalized
-    assert "present all three together" in normalized
+    assert "--setup-check agent-access" in text
+    assert "--setup-check agent-content" in text
+    assert "do not substitute or maintain checkpoint IDs in these commands" in normalized
+    assert "Configure integration connections through Connect for the capabilities the maker enables" in normalized
+    assert "Use the applicable integration FlightChecks to verify their dependencies" in normalized
+    assert "run the two setup-readiness FlightChecks for the exact agent" in normalized
+    assert "present both together" in normalized
+    for setup_connection_gate in (
+        "--setup-check foundation-connection", "shared_alchemy",
+        "Microsoft 365 Self-Help", "| Connections ", "### Connection follow-up",
+    ):
+        assert setup_connection_gate not in text
     assert (
         "Attempt every available check before producing the final runtime-readiness table"
         in normalized
@@ -2391,8 +2393,6 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
     assert "Render both even when `connectReady` is false" in normalized
     for readiness_status in (
         "**✅ Ready**",
-        "**⚠️ Ready with limitation**",
-        "**➖ Not required**",
         "**⛔ Action required**",
         "**⚠️ Check unavailable**",
         "**⬜ Not checked**",
@@ -2407,9 +2407,7 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
         assert "three setup-readiness FlightChecks" not in delegated
         assert "all four FlightChecks" not in delegated
     assert "Times are shown in your local timezone" not in text
-    assert "canonical `environment.display_name`" in text
     assert '--environment-display-name "{ENVIRONMENT_DISPLAY_NAME}"' in text
-    assert "Your agent and local authoring workspace are already available." in text
     assert "Complete this check to finish foundation readiness" not in text
     assert "using `ring_from_environment_host()`" in normalized
     assert "do not assume production" in normalized
@@ -2429,19 +2427,8 @@ def test_existing_dev_completion_remains_evidence_driven() -> None:
         "local authoring is ready while the setup-owned prerequisites remain"
         in normalized
     )
-    assert "### Connection follow-up" in text
-    connection_section = text.split("### Connection follow-up", 1)[1].split(
-        "**End message.**",
-        1,
-    )[0]
-    assert agent_link not in connection_section
-    assert "#### Microsoft 365 Self-Help" in text
-    assert "Select **New connection**" in text
-    assert "ask me to check it again" in text
     refresh_section = text.split("## Refresh changed content", 1)[1]
     assert agent_link not in refresh_section
-    assert "Complete this connection to finish foundation readiness" in normalized
-    assert "Do not add another completion choice" in normalized
     assert "a factual handoff, not another readiness gate" in normalized
     assert "changing canonical state conversationally" in normalized
     assert "Do not infer the realm from the URL" in normalized
