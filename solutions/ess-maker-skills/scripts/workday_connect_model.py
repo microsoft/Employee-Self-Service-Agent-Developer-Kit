@@ -233,6 +233,11 @@ ADMINISTRATOR_SUBSTAGES = (
     "collecting-evidence",
     "evidence-validated",
 )
+ENTRA_OBSERVED_IDENTIFIERS = {
+    "applicationIdUri": "entraAppIdUri",
+    "samlIdentifier": "workdaySamlEntityId",
+    "connectorResourceUri": "connectorResourceUri",
+}
 ADMINISTRATOR_PARTIAL_FIELDS = {
     Phase.ENTRA.value: frozenset(
         {
@@ -244,6 +249,9 @@ ADMINISTRATOR_PARTIAL_FIELDS = {
             "applicationObjectId",
             "servicePrincipalId",
             "applicationIdentifierUris",
+            "applicationSamlIdentifiers",
+            "samlIdentifier",
+            "connectorResourceUri",
             "applicationReplyUrls",
             "scopeGuid",
             "replyUrl",
@@ -291,7 +299,8 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
         {
             "applicationId",
             "applicationIdUri",
-            "replyUrl",
+            "samlIdentifier",
+            "connectorResourceUri",
             "entraChecks",
             "nameIdSource",
             "samlSigningOption",
@@ -307,6 +316,7 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
             "networkReadinessOutcome",
             "apiClientOutcome",
             "optionalDomains",
+            "signOnRedirectUrl",
         }
     ),
 }
@@ -314,9 +324,9 @@ TENANT_FOUNDATION_REQUIRED_IDENTIFIER_KEYS = frozenset(
     {
         "entraAppId",
         "entraAppIdUri",
+        "connectorResourceUri",
         "microsoftEntraIdentifier",
         "entraLoginUrl",
-        "replyUrl",
         "workdaySamlEntityId",
         "signingCertificate",
         "oauthClientId",

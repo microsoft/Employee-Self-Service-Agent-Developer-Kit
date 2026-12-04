@@ -66,9 +66,10 @@ def test_entra_and_workday_identifiers_keep_roles_without_forced_formats() -> No
     )
 
     for text in (entra, tenant, schema):
-        assert "http://www.workday.com/{tenant}" in text or (
-            "http://www.workday.com/{workdayTenant}" in text
-        )
+        assert "administrator-confirmed" in text.casefold()
+    assert "do not choose the first or default" in " ".join(entra.split())
+    assert "Never require a tenant-derived value" in tenant
+    assert "no tenant-derived requirement" in schema
     assert (
         "Never select an application by display name alone"
         in " ".join(entra.split())

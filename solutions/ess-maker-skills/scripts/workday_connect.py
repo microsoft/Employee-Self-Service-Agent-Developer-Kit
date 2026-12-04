@@ -401,16 +401,22 @@ def _merge_entra_verification(
     retained_checks = partial.get("entraChecks")
     if isinstance(retained_checks, Mapping):
         retained_checks = dict(retained_checks)
-        uri_check = retained_checks.get("applicationIdUri") or {}
-        if (
-            {"applicationIdUri", "entraChecks"}
-            & set(administrator["invalidFields"])
-            or not partial.get("applicationIdUri")
-            or partial["applicationIdUri"] != uri_check.get("observedValue")
-        ):
-            retained_checks.pop("applicationIdUri", None)
+        for field in ("applicationIdUri", "samlIdentifier", "connectorResourceUri"):
+            check = retained_checks.get(field) or {}
+            if (
+                {field, "entraChecks"} & set(administrator["invalidFields"])
+                or not partial.get(field)
+                or partial[field] != check.get("observedValue")
+            ):
+                retained_checks.pop(field, None)
         partial["entraChecks"] = retained_checks
     supplied_application = verification.get("application")
+    if (
+        isinstance(supplied_application, Mapping)
+        and "replyUrls" in supplied_application
+        and "replyUrl" not in verification
+    ):
+        partial.pop("replyUrl", None)
     if (
         isinstance(supplied_application, Mapping)
         and supplied_application.get("appId")
@@ -451,15 +457,11 @@ def _merge_entra_verification(
             ("objectId", "applicationObjectId"),
             ("servicePrincipalId", "servicePrincipalId"),
             ("identifierUris", "applicationIdentifierUris"),
+            ("samlIdentifiers", "applicationSamlIdentifiers"),
             ("replyUrls", "applicationReplyUrls"),
         ):
             if same_application:
                 application.setdefault(target, partial.get(source))
-        reply_url = str(
-            merged.get("replyUrl") or partial.get("replyUrl") or ""
-        ).strip()
-        if not application.get("replyUrls") and reply_url:
-            application["replyUrls"] = [reply_url]
         if application:
             merged["application"] = application
     certificate_value = merged.get("certificate")
@@ -1033,7 +1035,7 @@ def _record_connections(
             "workdayTarget": {
                 "displayName": "",
                 "authenticationType": "Microsoft Entra ID Integrated",
-                "resourceUrl": identifiers.get("workdaySamlEntityId"),
+                "resourceUrl": identifiers.get("connectorResourceUri"),
                 "oauthTokenUrl": endpoints.get("oauthTokenUrl"),
                 "oauthClientId": identifiers.get("oauthClientId"),
                 "soapBaseUrl": endpoints.get("soapBaseUrl"),

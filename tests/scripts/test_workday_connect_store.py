@@ -59,10 +59,7 @@ def test_migrates_legacy_rows_without_using_app_uri_as_saml_id(
     assert state["phases"]["preflight"]["status"] == "complete"
     assert state["phases"]["entra"]["status"] == "active"
     assert state["identifiers"]["entraAppIdUri"] == "api://application-id"
-    assert (
-        state["identifiers"]["workdaySamlEntityId"]
-        == "http://www.workday.com/contoso_prod"
-    )
+    assert "workdaySamlEntityId" not in state["identifiers"]
     assert state["migration"]["source"] == "legacy-workday-da-config"
     assert state["operators"]["entraAdmin"]["username"] == "admin@example.com"
     assert path.with_name("config.pre-v12.json").exists()
@@ -1233,6 +1230,16 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
     identifiers = store.load()["identifiers"]
     if phase_id == "entra" and identifiers.get("entraAppIdUri"):
         evidence["checks"] = {
+            "samlIdentifier": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": identifiers["workdaySamlEntityId"],
+            },
+            "connectorResourceUri": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": identifiers["connectorResourceUri"],
+            },
             "applicationIdUri": {
                 "outcome": "confirmed",
                 "provenance": "administrator-attestation",
@@ -1249,7 +1256,12 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
             store.record_administrator_progress(
                 "entra",
                 substage,
-                valid_fields={"applicationId": identifiers["entraAppId"]},
+                valid_fields={
+                    "applicationId": identifiers["entraAppId"],
+                    "samlIdentifier": identifiers["workdaySamlEntityId"],
+                    "connectorResourceUri": identifiers["connectorResourceUri"],
+                    "entraChecks": evidence["checks"],
+                },
             )
     for action in actions:
         store.complete_action(
@@ -1268,6 +1280,7 @@ def _set_foundation_data(store, *, workday_tenant: str = "contoso") -> None:
             "entraAppObjectId": "app-object-id",
             "entraServicePrincipalId": "service-principal-id",
             "entraAppIdUri": "api://app-id",
+            "connectorResourceUri": f"http://www.workday.com/{workday_tenant}",
             "microsoftEntraIdentifier": (
                 "https://sts.windows.net/tenant-id/"
             ),
@@ -1374,7 +1387,10 @@ def test_promoted_target_reuses_complete_tenant_foundation(
     assert json.loads(store.config_path.read_text(encoding="utf-8")) == resumed
 
 
-def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path):
+@pytest.mark.parametrize(
+    "field", ["applicationIdUri", "samlIdentifier", "connectorResourceUri"]
+)
+def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path, field):
     import workday_connect_model as model
     from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
 
@@ -1390,7 +1406,7 @@ def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path):
     store.capture_tenant_foundation()
     state = store.load()
     for record in state["tenantFoundation"]["phases"]["entra"]["evidence"]:
-        (record.get("checks") or {}).pop("applicationIdUri", None)
+        (record.get("checks") or {}).pop(field, None)
     store.config_path.write_text(json.dumps(state), encoding="utf-8")
     saved = store.config_path.read_bytes()
 
@@ -1686,7 +1702,7 @@ def test_v3_runtime_completion_is_reopened_for_live_topic_proof(
     assert upgraded["migration"]["source"] == "workday-connect-state-v3"
 
 
-def test_v4_migration_captures_complete_tenant_foundation(
+def test_v4_migration_preserves_identifiers_without_inventing_resource_evidence(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
@@ -1747,10 +1763,11 @@ def test_v4_migration_captures_complete_tenant_foundation(
 
     assert upgraded["schemaVersion"] == 12
     assert upgraded["migration"]["source"] == "workday-connect-state-v4"
-    assert upgraded["tenantFoundation"]["scope"] == {
-        "entraTenantId": "tenant-id",
-        "workdayTenant": "contoso",
-    }
+    assert upgraded["tenantFoundation"] is None
+    assert upgraded["identifiers"]["workdaySamlEntityId"] == (
+        "http://www.workday.com/contoso"
+    )
+    assert "connectorResourceUri" not in upgraded["identifiers"]
     assert path.with_name("config.pre-v12.json").exists()
 
 

@@ -159,16 +159,16 @@ same order as the Workday connection form:
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Display name (optional)**                              | Leave blank, or enter a maker-chosen recognizable connection name.                                                                                     |
 | **Authentication type**                                  | `Microsoft Entra ID Integrated`                                                                                                                        |
-| **Microsoft Entra resource URL (Application ID URI) \*** | For the documented HTTP setup, use the saved Workday SAML Service Provider ID, `http://www.workday.com/{workdayTenant}`. Preserve an existing working connection; do not substitute another URI based only on its prefix. |
+| **Microsoft Entra resource URL (Application ID URI) \*** | Use the separately administrator/connector-owner-confirmed `identifiers.connectorResourceUri`. Do not derive it from the tenant or SAML SP ID. Preserve an existing working connection; do not substitute another URI based only on its prefix. |
 | **Workday OAuth token URL \***                           | The exact saved Token Endpoint copied from **View API Client** in Workday.                                                                             |
 | **Workday OAuth client ID \***                           | The saved Workday OAuth client ID copied from **View API Client**, not the Microsoft Entra application ID.                                             |
 | **SOAP base URL \***                                     | The saved SOAP service base ending at `/ccx/service`, without the tenant name.                                                                         |
 | **REST base URL**                                        | The saved REST base ending at `/ccx/api`.                                                                                                              |
 | **Tenant name \***                                       | The saved Workday tenant name.                                                                                                                         |
 
-These values were collected during the Workday administrator phase. Do not ask
+These values were collected during the administrator handoffs. Do not ask
 the maker or administrator to provide them again. If any value is missing,
-return to the affected Workday administrator step rather than guessing.
+return to the affected administrator evidence step rather than guessing.
 
 The resource URL selects the Entra resource used for the SAML token exchange.
 Do not assume HTTP and `api://` values are interchangeable or that every alias
