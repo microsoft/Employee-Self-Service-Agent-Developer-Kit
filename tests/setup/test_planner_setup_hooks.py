@@ -47,7 +47,7 @@ def test_cli_setup_skill_follows_the_da_setup_prompt() -> None:
 
     assert "Read `.github/prompts/setup.prompt.md`" in text
     assert "src/skills/foundation-setup/SKILL.md" in text
-    assert "Do not route to Dataverse foundation or onboarding playbooks" in text
+    assert "Foundation setup owns environment and editable Dev-agent selection" in text
     assert "src/skills/onboarding" not in text
     assert "It never creates a Power Platform environment" in text
     assert (_SOLUTION / ".github" / "prompts" / "setup.prompt.md").is_file()

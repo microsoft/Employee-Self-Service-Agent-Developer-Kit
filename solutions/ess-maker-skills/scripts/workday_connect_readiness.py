@@ -154,8 +154,6 @@ def ensure_migration_baseline(
                         "workday-da:external-prerequisites",
                         "workday-admin",
                     ),
-                    ("workday-da:package-ready", "connections"),
-                    ("workday-da:dataverse-ready", "runtime"),
                     ("workday-da:post-connection", "runtime"),
                     ("workday-da:post-agent-wiring", "runtime"),
                 )

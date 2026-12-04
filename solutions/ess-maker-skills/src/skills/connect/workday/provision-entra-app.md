@@ -69,8 +69,7 @@ The deferred automated path writes entra-discovery.json and runs:
 python scripts/workday_connect.py entra-handoff --discovery-file ".local\connect\workday-da\entra-discovery.json"
 -->
 
-Use this current phase guide and the controller contract only. Do not inspect
-or reuse retired Dataverse-based installation procedures to fill gaps.
+Use this phase guide and the controller contract for the administrator handoff.
 
 Do not render the handoff until the maker confirms that the administrator is
 engaged. Do not add a separate apply approval: the controller does not perform

@@ -115,11 +115,11 @@ def test_connect_profile_uses_promoted_snapshot_without_retargeting_workspace(
     snapshot = tmp_path / "target.json"
     snapshot.write_text(json.dumps(_config_projection(effective)), encoding="utf-8")
     command = _command(
-        tmp_path, effective, "workday-da:package-ready", tmp_path, snapshot,
+        tmp_path, effective, "workday-da:setup-readiness", tmp_path, snapshot,
     )
     assert "--connect-config" not in command
     args = _args(
-        profile="workday-da:package-ready",
+        profile="workday-da:setup-readiness",
         profile_config=command[command.index("--profile-config") + 1],
         validation_realm=command[command.index("--validation-realm") + 1],
         environment_id=state["scope"]["environmentId"],
@@ -300,7 +300,7 @@ def test_explicit_profile_config_fails_closed(
     assert "ERROR:" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", [[], ["--scope", "local"], ["--checkpoint", "WD-DA-PKG-001"]])
+@pytest.mark.parametrize("mode", [[], ["--scope", "local"], ["--checkpoint", "WD-DA-TOPIC-001"]])
 def test_profile_config_is_not_a_standalone_or_checkpoint_override(
     monkeypatch, capsys, mode,
 ) -> None:
@@ -1617,7 +1617,7 @@ def test_client_error_reason_does_not_persist_exception_text() -> None:
 def test_profile_checkpoint_contract_blocks_missing_and_unresolved_rows() -> None:
     profile = registry.ProfileSpec(
         name="workday-da:test",
-        checkpoint_ids=("WD-DA-PKG-001", "TEST-REQUIRED-001"),
+        checkpoint_ids=("TEST-MISSING-001", "TEST-REQUIRED-001"),
         description="test",
     )
     runner = SimpleNamespace(results=[

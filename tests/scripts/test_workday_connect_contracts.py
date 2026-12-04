@@ -2012,6 +2012,10 @@ def test_agent_binding_and_maker_evidence_are_strict():
         }
     )
     state["operators"]["powerPlatformMaker"] = {"username": "maker@example.com"}
+    state["phases"]["connections"]["evidence"] = [{
+        "action": "physical-connections-verified",
+        "connectionIds": {"workday": "verified-workday-connection"},
+    }]
     assert (
         validate_agent_binding_evidence(
             state,
@@ -2025,16 +2029,11 @@ def test_agent_binding_and_maker_evidence_are_strict():
                     "active": 23,
                     "blockingDiagnostics": [],
                 },
-                "flowAttachment": {
+                "connectionBinding": {
                     "outcome": "maker-confirmed",
                     "botId": "bot-id",
-                    "flowNames": [
-                        "ESS Workday Runtime",
-                        "ESS Workday Runtime REST Execution",
-                    ],
-                    "parameterSharingOutcome": (
-                        "enabled-for-exposed-connections"
-                    ),
+                    "connectionId": "verified-workday-connection",
+                    "authenticationMode": "end-user",
                 },
             },
         )["workdayTopics"]["active"]
@@ -2053,22 +2052,27 @@ def test_agent_binding_and_maker_evidence_are_strict():
                 "active": 23,
                 "blockingDiagnostics": [{"errorCode": "NotFound"}],
             },
-            "flowAttachment": {
+            "connectionBinding": {
                 "outcome": "maker-confirmed",
                 "botId": "bot-id",
-                "flowNames": [
-                    "ESS Workday Runtime",
-                    "ESS Workday Runtime REST Execution",
-                ],
-                "parameterSharingOutcome": (
-                    "enabled-for-exposed-connections"
-                ),
+                "connectionId": "verified-workday-connection",
+                "authenticationMode": "end-user",
             },
         },
     )
     assert diagnostic_evidence["workdayTopics"]["blockingDiagnostics"] == [
         {"errorCode": "NotFound"}
     ]
+    for field, value in (
+        ("connectionId", "unverified-connection"),
+        ("authenticationMode", "maker"),
+        ("botId", "different-agent"),
+        ("outcome", "inferred"),
+    ):
+        invalid = deepcopy(diagnostic_evidence)
+        invalid["connectionBinding"][field] = value
+        with pytest.raises(WorkdayConnectContractError):
+            validate_agent_binding_evidence(state, invalid)
 
     with pytest.raises(WorkdayConnectContractError, match="unsupported fields"):
         validate_maker_evidence(

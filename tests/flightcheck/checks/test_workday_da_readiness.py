@@ -10,7 +10,6 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
-import responses
 import requests
 import pytest
 
@@ -18,18 +17,12 @@ from flightcheck.checks import workday_da
 from minimalbot_evaluation import reviewed_workday_topic_schemas
 from tests.conftest import require_validated_mock
 from tests.mocks import agentbuilder_connectivity as ab
-from tests.mocks import dataverse as dv
-from tests.mocks import pp_admin as pp
 
 
 require_validated_mock(ab)
-require_validated_mock(dv)
-require_validated_mock(pp)
 
 SCHEMA = "gptagent_copilotforemployeeselfservicehr"
 BOT_ID = "00000000-0000-0000-0000-000000001111"
-ENV_URL = "https://orgmocktenant.crm.dynamics.com"
-TEAM_ID = "00000000-0000-0000-0000-000000007777"
 FLOW_IDS = {
     "ESS Workday Runtime References":
         "00000000-0000-0000-0000-000000007101",
@@ -49,20 +42,6 @@ def _config() -> dict[str, Any]:
             "botId": BOT_ID,
         }],
     }
-
-
-def _flows(*, inactive: str = "", omit: str = "") -> list[dict[str, Any]]:
-    return [
-        {
-            "workflowid": flow_id,
-            "name": name,
-            "statecode": 0 if name == inactive else 1,
-            "statuscode": 1 if name == inactive else 2,
-            "category": 5,
-        }
-        for name, flow_id in FLOW_IDS.items()
-        if name != omit
-    ]
 
 
 def _component(
@@ -232,11 +211,7 @@ def _runner(**overrides: Any) -> SimpleNamespace:
     values = {
         "config": _config(),
         "agent_slug": "ess-hr",
-        "_all_flows": _flows(),
-        "pp_admin": object(),
-        "env_id": pp.MOCK_ENV_ID,
-        "env_url": ENV_URL,
-        "dv_token": "token",
+        "env_id": ab.MOCK_ENV_ID,
         "agentbuilder": _AgentBuilder(_component_payload()),
     }
     values.update(overrides)
@@ -277,57 +252,6 @@ def test_reviewed_inventory_rejects_wrong_realm_and_arbitrary_suffix(schema, rea
     assert not reviewed_workday_topic_schemas(schema, realm=realm)
 
 
-def test_runtime_flow_catalog_passes_exact_active_inventory(monkeypatch) -> None:
-    monkeypatch.setattr(workday_da, "query_all", lambda *_a, **_k: _flows())
-    row = workday_da._check_runtime_flow_catalog(_runner())[0]
-
-    assert row.status == "Passed"
-    assert "All 3 reviewed Workday runtime flows" in row.result
-    assert set(row.evidence["flows"]) == set(FLOW_IDS)
-    assert row.remediation == ""
-
-
-def test_runtime_flow_catalog_fails_missing_and_inactive_flows(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        workday_da,
-        "query_all",
-        lambda *_a, **_k: _flows(
-            omit="ESS Workday Runtime References",
-            inactive="ESS Workday Runtime",
-        ),
-    )
-
-    row = workday_da._check_runtime_flow_catalog(_runner())[0]
-
-    assert row.status == "Failed"
-    assert "missing: ESS Workday Runtime References" in row.result
-    assert "inactive: ESS Workday Runtime" in row.result
-    assert "activate each flow" in row.remediation
-
-
-def test_runtime_flow_catalog_errors_without_dataverse_access() -> None:
-    row = workday_da._check_runtime_flow_catalog(
-        _runner(env_url=None, dv_token=None)
-    )[0]
-
-    assert row.status == "Error"
-    assert "Dataverse access is unavailable" in row.result
-    assert "Dataverse access" in row.remediation
-
-
-def test_runtime_flow_catalog_errors_on_missing_flow_id(monkeypatch) -> None:
-    flows = _flows()
-    flows[0]["workflowid"] = ""
-    monkeypatch.setattr(workday_da, "query_all", lambda *_a, **_k: flows)
-
-    row = workday_da._check_runtime_flow_catalog(_runner())[0]
-
-    assert row.status == "Error"
-    assert "badly formed hexadecimal UUID" in row.result
-
-
 def test_reviewed_topics_pass_complete_active_inventory() -> None:
     runner = _runner()
 
@@ -342,10 +266,15 @@ def test_reviewed_topics_pass_complete_active_inventory() -> None:
 
 
 @pytest.mark.parametrize("maker_diagnostics", [False, True])
-def test_reviewed_topics_accept_inventory_without_retired_access_check(
-    maker_diagnostics,
+@pytest.mark.parametrize("suffix", [
+    "WorkdaySystemAccessCheck",
+    "WorkdaySystemGetCommonExecution",
+    "WorkdaySystemGetRESTExecution",
+])
+def test_reviewed_topics_accept_inventory_without_retired_system_topics(
+    maker_diagnostics, suffix,
 ):
-    retired_schema = f"{SCHEMA}.topic.WorkdaySystemAccessCheck"
+    retired_schema = f"{SCHEMA}.topic.{suffix}"
     payload = _component_payload(missing=retired_schema)
     runner = _runner(
         maker_diagnostics=maker_diagnostics,
@@ -355,16 +284,20 @@ def test_reviewed_topics_accept_inventory_without_retired_access_check(
     row = workday_da._check_reviewed_workday_topics(runner)[0]
 
     assert row.status == "Passed"
+    assert (
+        "6 of 6 required system topics present"
+        if maker_diagnostics else "All 22 reviewed OOB Workday topics"
+    ) in row.result
     assert retired_schema not in reviewed_workday_topic_schemas(SCHEMA)
-    assert "WorkdaySystemAccessCheck" not in workday_da._REQUIRED_SYSTEM_TOPIC_SUFFIXES
+    assert suffix not in workday_da._REQUIRED_SYSTEM_TOPIC_SUFFIXES
     assert row.remediation == ""
 
 
 @pytest.mark.parametrize("suffix", [
     "WorkdaySystemSetRuntimeTemplateConfigurations",
     "WorkdaySystemGetUserContextV2",
-    "WorkdaySystemGetCommonExecution",
-    "WorkdaySystemGetRESTExecution",
+    "WorkdaySystemReadSOAPExecution",
+    "WorkdaySystemWriteSOAPExecution",
     "WorkdayManagerCheck",
     "WorkdayOnError",
 ])
@@ -636,204 +569,12 @@ def test_runtime_template_wiring_records_dependency_diagnostics() -> None:
     assert len(row.evidence["blockingDiagnostics"]) == 1
 
 
-def test_agent_flow_attachment_is_explicit_manual_contract() -> None:
-    row = workday_da._check_agent_flow_attachment(_runner())[0]
+def test_agent_connector_binding_is_explicit_manual_contract() -> None:
+    row = workday_da._check_agent_connector_binding(_runner())[0]
 
     assert row.status == "Manual"
     assert row.priority == "High"
-    assert set(row.evidence["expectedFlowNames"]) == {
-        "ESS Workday Runtime",
-        "ESS Workday Runtime REST Execution",
-    }
-    assert "Allow permission to share parameters" in row.remediation
-
-
-@responses.activate
-def test_delegated_authorization_passes_exact_team_and_shares(
-    monkeypatch,
-) -> None:
-    runtime = workday_da._load_runtime_contract()
-    by_name = {
-        name.casefold(): [
-            {
-                "workflowid": FLOW_IDS[name],
-                "name": name,
-                "statecode": 1,
-                "statuscode": 2,
-            }
-        ]
-        for name in runtime["flowNames"]
-    }
-    monkeypatch.setattr(
-        workday_da,
-        "_runtime_flow_inventory",
-        lambda _runner: (runtime, by_name),
-    )
-    responses.add(**dv.query(
-        base_url=ENV_URL,
-        entity_set="delegatedauthorizations",
-        records=[dv.delegated_authorization(bot_id=BOT_ID)],
-        select="delegatedauthorizationid,name,providertype,botid",
-        filter_expr=f"botid eq '{BOT_ID}'",
-    ))
-    responses.add(**dv.teams_for_delegated_authorization(
-        base_url=ENV_URL,
-        bot_id=BOT_ID,
-        teams=[dv.delegated_access_team(team_id=TEAM_ID)],
-    ))
-    for flow_name in runtime["agentConnectionFlowNames"]:
-        responses.add(**dv.retrieve_workflow_shared_principals(
-            base_url=ENV_URL,
-            workflow_id=FLOW_IDS[flow_name],
-            accesses=[dv.principal_access(owner_id=TEAM_ID)],
-        ))
-
-    row = workday_da._check_delegated_flow_authorization(_runner())[0]
-
-    assert row.status == "Passed"
-    assert "WriteAccess on all 2 reviewed agent-facing flows" in row.result
-    assert row.evidence["teamId"] == TEAM_ID
-    assert row.remediation == ""
-
-
-@responses.activate
-def test_delegated_authorization_fails_missing_flow_share(
-    monkeypatch,
-) -> None:
-    runtime = workday_da._load_runtime_contract()
-    by_name = {
-        name.casefold(): [
-            {
-                "workflowid": FLOW_IDS[name],
-                "name": name,
-                "statecode": 1,
-                "statuscode": 2,
-            }
-        ]
-        for name in runtime["flowNames"]
-    }
-    monkeypatch.setattr(
-        workday_da,
-        "_runtime_flow_inventory",
-        lambda _runner: (runtime, by_name),
-    )
-    responses.add(**dv.query(
-        base_url=ENV_URL,
-        entity_set="delegatedauthorizations",
-        records=[dv.delegated_authorization(bot_id=BOT_ID)],
-        select="delegatedauthorizationid,name,providertype,botid",
-        filter_expr=f"botid eq '{BOT_ID}'",
-    ))
-    responses.add(**dv.teams_for_delegated_authorization(
-        base_url=ENV_URL,
-        bot_id=BOT_ID,
-        teams=[dv.delegated_access_team(team_id=TEAM_ID)],
-    ))
-    for index, flow_name in enumerate(runtime["agentConnectionFlowNames"]):
-        responses.add(**dv.retrieve_workflow_shared_principals(
-            base_url=ENV_URL,
-            workflow_id=FLOW_IDS[flow_name],
-            accesses=(
-                []
-                if index == 0
-                else [dv.principal_access(owner_id=TEAM_ID)]
-            ),
-        ))
-
-    row = workday_da._check_delegated_flow_authorization(_runner())[0]
-
-    assert row.status == "Failed"
-    assert "missing WriteAccess" in row.result
-    assert "delegated-authorization setup" in row.remediation
-
-
-@responses.activate
-def test_delegated_authorization_errors_on_invalid_team_guid(
-    monkeypatch,
-) -> None:
-    runtime = workday_da._load_runtime_contract()
-    by_name = {
-        name.casefold(): [
-            {
-                "workflowid": FLOW_IDS[name],
-                "name": name,
-                "statecode": 1,
-                "statuscode": 2,
-            }
-        ]
-        for name in runtime["flowNames"]
-    }
-    monkeypatch.setattr(
-        workday_da,
-        "_runtime_flow_inventory",
-        lambda _runner: (runtime, by_name),
-    )
-    responses.add(**dv.query(
-        base_url=ENV_URL,
-        entity_set="delegatedauthorizations",
-        records=[dv.delegated_authorization(bot_id=BOT_ID)],
-        select="delegatedauthorizationid,name,providertype,botid",
-        filter_expr=f"botid eq '{BOT_ID}'",
-    ))
-    responses.add(**dv.teams_for_delegated_authorization(
-        base_url=ENV_URL,
-        bot_id=BOT_ID,
-        teams=[dv.delegated_access_team(team_id="not-a-guid")],
-    ))
-
-    row = workday_da._check_delegated_flow_authorization(_runner())[0]
-
-    assert row.status == "Error"
-    assert "invalid delegated access-team ID" in row.result
-
-
-@responses.activate
-def test_delegated_authorization_errors_on_malformed_principal(
-    monkeypatch,
-) -> None:
-    runtime = workday_da._load_runtime_contract()
-    by_name = {
-        name.casefold(): [
-            {
-                "workflowid": FLOW_IDS[name],
-                "name": name,
-                "statecode": 1,
-                "statuscode": 2,
-            }
-        ]
-        for name in runtime["flowNames"]
-    }
-    monkeypatch.setattr(
-        workday_da,
-        "_runtime_flow_inventory",
-        lambda _runner: (runtime, by_name),
-    )
-    responses.add(**dv.query(
-        base_url=ENV_URL,
-        entity_set="delegatedauthorizations",
-        records=[dv.delegated_authorization(bot_id=BOT_ID)],
-        select="delegatedauthorizationid,name,providertype,botid",
-        filter_expr=f"botid eq '{BOT_ID}'",
-    ))
-    responses.add(**dv.teams_for_delegated_authorization(
-        base_url=ENV_URL,
-        bot_id=BOT_ID,
-        teams=[dv.delegated_access_team(team_id=TEAM_ID)],
-    ))
-    malformed = dv.retrieve_workflow_shared_principals(
-        base_url=ENV_URL,
-        workflow_id=FLOW_IDS[runtime["agentConnectionFlowNames"][0]],
-        accesses=[],
-    )
-    malformed["json"] = {
-        "PrincipalAccesses": [{
-            "Principal": "not-an-object",
-            "AccessMask": "WriteAccess",
-        }]
-    }
-    responses.add(**malformed)
-
-    row = workday_da._check_delegated_flow_authorization(_runner())[0]
-
-    assert row.status == "Error"
-    assert "invalid principal record" in row.result
+    assert row.evidence["expectedConnector"] == "shared_workdaysoap"
+    assert row.evidence["expectedAuthentication"] == "end-user"
+    assert "cannot automatically prove" in row.result
+    assert "end-user authentication" in row.remediation

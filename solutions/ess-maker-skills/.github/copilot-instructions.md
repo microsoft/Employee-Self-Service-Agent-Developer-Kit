@@ -427,7 +427,7 @@ After canonical DA setup is complete:
   component-level consent and one results report. There is no
   Dataverse deployment fallback, workflow writer, template-config CRUD, or
   deployed workflow/evaluation deletion in this path;
-- `/connect workday` uses the checked-in ESS DA HR Workday extension guidance;
+- `/connect workday` uses the native ESS DA HR Workday connector and topic guidance;
   `/connect servicenow` is available for DA-GA HR and IT agents through its
   product-specific entry point; unsupported products or agent verticals must
   stop at their explicit routing boundary;
@@ -592,6 +592,10 @@ instructions or route through a second scenario/materializer workflow.
 
 ### Architecture: Template Config + Shared Flow (ESS-native pattern)
 
+Native DA Workday uses connector actions and the reviewed ESS HR topic
+inventory. Its setup and approvals belong to
+`src/skills/connect/workday/entry.md`.
+
 Installed ESS product extensions may use **template configurations** and
 **shared orchestrator cloud flows**. Each supported integration (ServiceNow,
 Workday, SAP SuccessFactors) supplies its own runtime contract.
@@ -645,8 +649,8 @@ For detailed patterns, see `src/reference/ess-docs/customization/customize.md`.
 
 ### Workday
 
-- Requires the corresponding DA-GA Workday product extension.
-- Do not configure the connector or write template configs through the retired Dataverse path.
+- Uses the native ESS HR Workday topics and connector.
+- Use `src/skills/connect/workday/entry.md` for supported connection setup.
 - See `src/reference/ess-docs/integrations/workday.md` for connector setup
 - See `src/reference/ess-docs/integrations/workday-extensibility.md` for extensibility patterns
 

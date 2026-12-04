@@ -195,6 +195,7 @@ class ProfileSpec:
     name: str
     checkpoint_ids: tuple[str, ...]
     description: str
+    clients: frozenset[str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -459,44 +460,6 @@ _SPECS: list[CheckpointSpec] = [
         requires_dataverse_endpoint=False,
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
-    ),
-    # ---- Workday DA: WD-DA-PKG-001 (connect/workday lifecycle) ----
-    # WD-DA-PKG-001: the Workday extension package for the Declarative Agent
-    # (DA) flavor of ESS is installed in the target env. Queries the
-    # Dataverse `solutions` table for the DA parent (HR/IT) plus its Workday
-    # child package. Fully independent of ESS-SOLN-001 / WD-PKG-001, which
-    # only recognize the CEA solution family.
-    CheckpointSpec(
-        key="WD-DA-PKG-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        priority=Priority.CRITICAL.value,
-        roles=(Role.ESS_MAKER.value,),
-    ),
-    CheckpointSpec(
-        key="WD-DA-FLOW-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        prereqs=("WD-DA-PKG-001",),
-        priority=Priority.CRITICAL.value,
-        roles=(Role.ESS_MAKER.value,),
-    ),
-    CheckpointSpec(
-        key="WD-DA-AUTH-001",
-        category_fn=run_workday_da_checks,
-        category_label="Workday DA",
-        clients=frozenset({DATAVERSE}),
-        requires_config=True,
-        requires_dataverse_endpoint=True,
-        prereqs=("WD-DA-PKG-001", "WD-DA-FLOW-001"),
-        priority=Priority.CRITICAL.value,
-        roles=(Role.POWER_PLATFORM_ADMIN.value,),
     ),
     CheckpointSpec(
         key="WD-DA-TOPIC-001",
@@ -963,22 +926,6 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         ),
     ),
     ProfileSpec(
-        name="workday-da:package-ready",
-        description="Installed Workday package readiness before Connections.",
-        checkpoint_ids=(
-            "WD-DA-PKG-001",
-        ),
-    ),
-    ProfileSpec(
-        name="workday-da:dataverse-ready",
-        description="Runtime package, flow, and connection readiness.",
-        checkpoint_ids=(
-            "WD-DA-PKG-001",
-            "WD-DA-FLOW-001",
-            "DV-CONN-001",
-        ),
-    ),
-    ProfileSpec(
         name="workday-da:external-prerequisites",
         description="External prerequisites owned by Entra and Workday admins.",
         checkpoint_ids=(
@@ -997,20 +944,18 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
     ),
     ProfileSpec(
         name="workday-da:post-runtime",
-        description="Post-runtime Workday flow validation.",
+        clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
+        description="Post-runtime native Workday connector validation.",
         checkpoint_ids=(
-            "WD-DA-FLOW-001",
+            "WD-CONN-012",
         ),
     ),
     ProfileSpec(
         name="workday-da:post-connection",
+        clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
         description="Connection-reference and Workday endpoint validation.",
         checkpoint_ids=(
-            "WD-DA-PKG-001",
-            "WD-DA-FLOW-001",
             "WD-CONN-012",
-            "WD-DA-AUTH-001",
-            "DV-CONN-001",
             "WD-REST-001",
         ),
     ),
@@ -1026,12 +971,11 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
     ),
     ProfileSpec(
         name="workday-da:final",
+        clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
         description="Full DA Workday Connect final readiness profile.",
         checkpoint_ids=(
             resolve_setup_checkpoint("agent-access"),
             resolve_setup_checkpoint("agent-content"),
-            "WD-DA-PKG-001",
-            "WD-DA-FLOW-001",
             # Role-aware execution will trigger these live Entra API checks later.
             # For now, Workday Connect uses a guided Entra administrator handoff.
             # "WD-ENTRA-SCOPE-001",
@@ -1044,8 +988,6 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
             "WD-API-CLIENT-001",
             "WD-TENANT-001",
             "WD-CONN-012",
-            "WD-DA-AUTH-001",
-            "DV-CONN-001",
             "WD-REST-001",
             "WD-REST-002",
             "WD-DA-TOPIC-001",
@@ -1343,6 +1285,10 @@ def profile_requirements(profile_name: str) -> ResolvedPlan:
 
     unique.sort(key=lambda pair: _order_index(pair[0]))
 
+    if profile.clients is not None:
+        clients = profile.clients
+        requires_dataverse_endpoint = DATAVERSE in clients
+
     return ResolvedPlan(
         target=profile.name,
         spec=_resolve_or_raise(profile.checkpoint_ids[0]),
@@ -1481,7 +1427,7 @@ def validate_registry() -> None:
         if missing_final_members or unexpected_final_members:
             raise RegistryError(
                 "The workday-da:final profile must exactly match the union "
-                "of every Workday DA boundary profile. Missing: "
+                "of every native Workday DA boundary profile. Missing: "
                 + (", ".join(sorted(missing_final_members)) or "(none)")
                 + "; unexpected: "
                 + (", ".join(sorted(unexpected_final_members)) or "(none)")

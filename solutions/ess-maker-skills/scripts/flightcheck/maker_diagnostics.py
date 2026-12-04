@@ -27,8 +27,8 @@ from .checks.environment import _env004_workday_configured
 from .checks.local_files import run_da_local_file_checks
 from .checks.maker_integrations import run_optional_integration_checks
 from .checks.native_agent import run_native_agent_checks
-from .checks.workday_da import _check_agent_flow_attachment, run_workday_da_checks
-from .checks.workday_extension import _check_dv_connection, _check_user_context_redirect
+from .checks.workday_da import _check_agent_connector_binding, run_workday_da_checks
+from .checks.workday_extension import _check_user_context_redirect
 from .runner import (
     BLOCK_REASON_CHECKPOINT_CONTRACT, CheckResult, FlightCheckRunner, Priority,
     Role, RunResult, Status, maker_diagnostic_outcome,
@@ -295,42 +295,7 @@ def _check_workday(runner):
         return []
     if not getattr(runner, "_da_native_snapshot", None):
         return []
-    try:
-        cached = getattr(runner, "_da_dependency_dataverse", None)
-        if cached:
-            env_url, token, pp_admin = cached
-        else:
-            access = _Access(runner)
-            env_url, token = access.dataverse()
-            pp_admin = access.pp
-        runner.env_url, runner.dv_token, runner.pp_admin = env_url, token, pp_admin
-    except (ValueError, RuntimeError, requests.RequestException) as exc:
-        if getattr(runner, "da_strict_errors", False):
-            raise
-        return [_result(
-            "WD-DA-PKG-001", Status.BLOCKED.value, "Workday setup",
-            f"The selected environment's Workday setup could not be inspected: {type(exc).__name__}: {exc}",
-            "Ask the environment owner to confirm access to its linked Dataverse environment, then rerun. "
-            "This result does not establish that the Workday package is missing.",
-        )]
-    rows = run_workday_da_checks(runner, include_manual=False)
-    try:
-        if runner.should_execute("DV-CONN-001"):
-            rows.extend(_check_dv_connection(runner))
-    except (ValueError, RuntimeError, PermissionError, requests.RequestException) as exc:
-        response = getattr(exc, "response", None)
-        code = 403 if isinstance(exc, PermissionError) else (
-            response.status_code if response is not None else None
-        )
-        strict = getattr(runner, "da_strict_errors", False)
-        rows.append(_result(
-            "DV-CONN-001", ("Manual" if code == 403 else "Error") if strict else "Blocked",
-            "Workday runtime Dataverse reference",
-            f"The runtime reference could not be inspected: {type(exc).__name__}: {exc}",
-            "Ask the environment owner to verify read access to connection references, then rerun.",
-            evidence={"httpStatus": code, "readLimitation": type(exc).__name__},
-        ))
-    return rows
+    return run_workday_da_checks(runner, include_manual=False)
 
 
 def _check_workday_redirect(runner):
@@ -373,7 +338,7 @@ def _check_manual_verification(runner):
         or not getattr(runner, "maker_workday_extension", False)
     ):
         return []
-    rows = _check_agent_flow_attachment(runner)
+    rows = _check_agent_connector_binding(runner)
     for row in rows:
         if row.status == Status.MANUAL.value:
             row.category = "Manual verification"

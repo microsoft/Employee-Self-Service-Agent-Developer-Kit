@@ -23,7 +23,7 @@ def test_default_state_has_six_primary_phases() -> None:
     ]
     assert model.next_phase_id(state) == "preflight"
     assert state["status"] == "in-progress"
-    assert state["schemaVersion"] == 12
+    assert state["schemaVersion"] == model.STATE_SCHEMA_VERSION
     assert state["activeTargetRealm"] == "dev"
     assert list(state["targets"]) == ["dev", "test", "prod"]
     assert state["targets"]["dev"]["deploymentStatus"] == (
@@ -236,8 +236,9 @@ def test_runtime_summary_enables_topics_only_in_development(realm) -> None:
     else:
         assert "enable the Workday topics" not in description
         assert "verify the promoted Workday topic state without changing it" in description
-    assert "Preview and approve" in description
-    assert "Bind connections" in description
+    assert "native Workday connector" in description
+    assert "activate required flows" not in description
+    assert "authentication" in description
 
 
 def test_pending_current_phase_and_following_phases_are_pending() -> None:

@@ -295,7 +295,7 @@ _WORKDAY_SLOTS: dict[tuple[int, str], _Slot] = {
     (3, "environment-maker"): _Slot(
         task_id="workday-preflight",
         title="Confirm Workday readiness for the ESS HR agent",
-        how="Start /connect-workday to confirm the agent, environment, and maker account, verify Dataverse access, and choose the supported Workday package before anything changes",
+        how="Start /connect-workday to confirm the supported agent, environment, and maker account, and run the native readiness checks before anything changes",
         produces=("workdayPreflight",),
         consumes=("primaryEnvironment", "essAgent"),
         command="/connect-workday",
@@ -317,7 +317,7 @@ _WORKDAY_SLOTS: dict[tuple[int, str], _Slot] = {
     (6, "environment-maker"): _Slot(
         task_id="workday-connect",
         title="Connect the ESS HR agent to Workday",
-        how="Continue /connect-workday to install the Workday package, create the Workday and Dataverse connections, apply the runtime configuration and Workday topics, and smoke-test a read-only scenario in the Test pane without publishing. A promoted Test or Prod environment reuses the Entra and Workday configuration and repeats only this task",
+        how="Continue /connect-workday to select or create the native Workday connection, confirm end-user authentication, apply the runtime configuration and Workday topics, and smoke-test a read-only scenario in the Test pane without publishing. A promoted Test or Prod environment reuses the Entra and Workday configuration and repeats only this task",
         produces=("workdayConnection",),
         consumes=("primaryEnvironment", "essAgent", "workdayEntraApp", "workdayTenantConfig"),
         command="/connect-workday",

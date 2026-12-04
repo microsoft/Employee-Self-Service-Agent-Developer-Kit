@@ -225,7 +225,7 @@ def _agent_context(state: Mapping[str, Any]) -> dict[str, str]:
     return {
         "realm": _text(scope.get("validationRealm")) or "dev",
         "environmentId": _text(scope.get("environmentId")),
-        "environmentUrl": _text(scope.get("dataverseUrl")),
+        "environmentUrl": "",
         "tenantId": _text(scope.get("entraTenantId")),
         "agentSlug": _text(agent.get("slug")),
         "agentSchemaName": _text(agent.get("schemaName")),
@@ -247,7 +247,7 @@ def _config_projection(state: Mapping[str, Any]) -> dict[str, Any]:
         "releaseLine": "da",
         "realm": scope.get("validationRealm") or "dev",
         "tenantId": scope.get("entraTenantId"),
-        "dataverseEndpoint": scope.get("dataverseUrl"),
+        "powerPlatformApiEndpoint": scope.get("environmentUrl"),
         "makerUsername": maker.get("username"),
         "activeAgent": agent.get("slug") if isinstance(agent, Mapping) else None,
         "agents": [dict(agent)] if isinstance(agent, Mapping) and agent else [],

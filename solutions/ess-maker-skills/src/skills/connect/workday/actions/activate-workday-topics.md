@@ -7,8 +7,8 @@ do not run this action, change topic enabled/disabled states, or show the
 the Runtime guide's read-only verification of the promoted state instead.
 Stop if the active realm is unresolved; never assume Development.
 
-Run this action only after the reviewed Workday flows are connected to the
-agent and **Allow permission to share parameters** is enabled.
+Run this action only after the native Workday connection is verified and
+bound to the selected agent with end-user authentication.
 
 Every **Message** block is the exact text to show the user. Copy it verbatim.
 
@@ -19,17 +19,14 @@ Every **Message** block is the exact text to show the user. Copy it verbatim.
 Read `workspace/agents/{AGENT_SLUG}/.component-map.json`. This map is the
 materialized workspace projection of the source `agent.yml`.
 
-Resolve the repository-reviewed ESS HR Workday inventory. The resolver must
-match all 22 exact schema names in the checked-in contract, including the two
-topics whose schema names do not begin with `Workday`:
-
-- `{AGENT_SCHEMA}.topic.EmployeeUpdatePhoneNumber`
-- `{AGENT_SCHEMA}.topic.GetReferenceData`
+Use `reviewed_workday_topic_schemas` in `scripts/minimalbot_evaluation.py` as
+the authoritative inventory for `{AGENT_SCHEMA}`. Resolve every returned
+schema against the selected agent's component map.
 
 For every reviewed entry:
 
 - `componentKind` must be `DialogComponent`;
-- the exact schema name must be in the reviewed 22-topic HR inventory;
+- the exact schema name must be in the authoritative inventory;
 - `displayName` must start with `Workday`;
 - the mapped path starts with `topics/` and ends with `.mcs.yml`;
 - the mapped file exists beneath the selected agent directory.
@@ -38,14 +35,12 @@ Reject unsafe paths, duplicate component IDs, missing schema names, any missing
 reviewed schema, or an empty result. `push.py --activate` independently
 enforces the same exact mapped set and rejects omitted Workday topics or any
 selected non-Workday dialog; these instructions are not the only safety
-boundary. Do not derive the set from a broad display-name search. The two
-disabled employee/manager handoff topics are not in the reviewed inventory and
-must remain excluded. For the current ESS HR template this resolves all 22
-active-contract Workday dialog topics, including business and supporting
-system topics.
+boundary. Select the complete authoritative inventory rather than deriving
+the set from a broad display-name search.
 
-Sort the mapped paths and build `{WORKDAY_TOPIC_ARGS}` as one exact
-`--only "{path}"` argument per selected topic.
+Set `{WORKDAY_TOPIC_COUNT}` to the inventory size. Sort the mapped paths and
+build `{WORKDAY_TOPIC_ARGS}` as one exact `--only "{path}"` argument per
+selected topic.
 
 ---
 
@@ -67,7 +62,6 @@ activation approval never approves topic-content edits.
 
 The Workday connections are ready. I can enable the
 **{WORKDAY_TOPIC_COUNT}** Workday topics included with this agent.
-Their existing content will stay unchanged.
 
 **End message.**
 
@@ -104,9 +98,8 @@ python scripts/push.py {WORKDAY_TOPIC_ARGS} --activate --yes --preferred-usernam
 native MinimalBot components endpoint, preserves the dialog body, sets both
 `state` and `status` to `Active`, and rereads every component. Continue when the
 command reports that all `{WORKDAY_TOPIC_COUNT}` topics were verified Active.
-The command may also report dependency diagnostics such as
-`CloudFlow NotFound`; preserve those diagnostics for support correlation, but
-do not treat them as an activation failure or proof of a broken package.
+Retain any returned dependency diagnostics with the live verification evidence,
+following the diagnostic-handling contract in `SKILL.md`.
 
 **Message:**
 

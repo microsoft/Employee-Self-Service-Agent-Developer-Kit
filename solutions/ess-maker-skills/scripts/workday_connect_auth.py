@@ -18,19 +18,9 @@ def authentication_plan() -> list[dict[str, Any]]:
     """Describe credential stores used by the current connect lifecycle."""
     return [
         {
-            "store": "pac",
-            "role": "Power Platform Environment Maker",
-            "purpose": "Install the Workday package and inspect connections as a fallback",
-        },
-        {
             "store": "agentbuilder-msal",
             "role": "Power Platform Environment Maker",
-            "purpose": "Inspect connections through the read-only Power Platform API",
-        },
-        {
-            "store": "dataverse-msal",
-            "role": "Power Platform Environment Maker",
-            "purpose": "Verify and configure Workday runtime resources",
+            "purpose": "Verify the native agent and inspect Power Platform connections",
         },
         {
             "store": "workday-connector",
@@ -48,7 +38,7 @@ def token_identity(access_token: str) -> dict[str, str]:
         claims = json.loads(base64.urlsafe_b64decode(payload))
     except (IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise WorkdayConnectIdentityError(
-            "The authenticated Dataverse token did not contain readable "
+            "The authenticated Microsoft token did not contain readable "
             "identity claims."
         ) from exc
     username = str(
@@ -60,7 +50,7 @@ def token_identity(access_token: str) -> dict[str, str]:
     tenant_id = str(claims.get("tid") or "").strip()
     if not username or not tenant_id:
         raise WorkdayConnectIdentityError(
-            "The authenticated Dataverse token did not identify both the "
+            "The authenticated Microsoft token did not identify both the "
             "account and Microsoft Entra tenant."
         )
     return {"username": username, "tenantId": tenant_id}
@@ -76,7 +66,7 @@ def require_identity(
         identity["username"].casefold() != preferred_username.casefold()
     ):
         raise WorkdayConnectIdentityError(
-            "Dataverse authentication used a different account from the "
+            "Microsoft authentication used a different account from the "
             "selected Environment Maker."
         )
     return identity

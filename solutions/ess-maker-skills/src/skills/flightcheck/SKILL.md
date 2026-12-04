@@ -129,7 +129,7 @@ Workday and ServiceNow are optional. Report enabled, disabled, configured
 without active use, not configured and uncertain discovery distinctly.
 Check enabled integrations' exact bindings and any invoked ServiceNow flows;
 do not require legacy ServiceNow templates for native direct connector actions.
-Run OOB Workday package/runtime checks only for enabled reviewed OOB topics,
+Run native Workday connector/topic checks only for enabled reviewed OOB topics,
 not an arbitrary custom Workday connector. Disabled or unconfigured integrations
 do not create defects or compulsory manual reviews.
 They do not collect release approvals or submitted employee test evidence.
@@ -418,9 +418,11 @@ of things you CAN fix automatically vs. things that need manual action.
 **Auto-fixable** (offer to do these right now):
 - Compile errors in topics → run `/scan` skill
 - Missing Workday connection → run `/connect` skill
-- Workday env vars not set → run `/connect workday` skill
+- Workday native connector/topic settings incomplete → run `/connect workday` skill
 - Workday connections in Error state → run `/connect workday` skill
-- Disabled Workday/ServiceNow flows → enable via Dataverse MCP
+- Disabled Workday flows in a verified legacy flow-backed deployment →
+  enable via Dataverse MCP.
+- Disabled ServiceNow flows → enable via Dataverse MCP
 
 **Needs manual action** (the Remediation column already contains direct links):
 - License issues → links to M365 admin center
@@ -479,7 +481,8 @@ Then use `vscode_askQuestions` to ask:
 appropriate skill file:
 - Connection issues → read `src/skills/connect/SKILL.md` and follow it
 - Compile errors → read `src/skills/cleanup/SKILL.md` and follow it
-- Flow enablement → use Dataverse MCP to update flow state
+- Flow enablement → use Dataverse MCP to update flow state; for Workday,
+  only when the selected deployment actually invokes those flows.
 
 After all auto-fixes complete, re-run flightcheck (reuse the **same** scope and
 the **same** target flag(s) the user chose in Step 1.5, if any):
@@ -513,6 +516,10 @@ Run `/flightcheck` again after making changes.
 **End of output. Stop here. Do not add commentary after this.**
 
 ### 3d — WD-RUN-001 Workday user-assisted run (only when WD-RUN-001 is NotConfigured)
+
+For native Workday, use the selected agent's read-only Test-pane scenario in
+`/connect workday`. The flow-history walkthrough below applies only to a
+verified legacy flow-backed Workday deployment with exact invoked flow IDs.
 
 WD-RUN-001 grades a **real, fresh** end-to-end Workday run — the full
 `Copilot → Workday → response back to Copilot` path, not just `Flow → Workday`.

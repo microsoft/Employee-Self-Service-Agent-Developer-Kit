@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import copy
+import json
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from agentbuilder import derive_environment_host
 from workday_connect_model import (
     ADMINISTRATOR_PHASES,
     LEGACY_PHASE_ROWS,
@@ -183,6 +185,7 @@ def _finalize_state(state: dict[str, Any]) -> dict[str, Any]:
         else "state-migration"
     )
     initialize_target_registry(state, provenance=provenance)
+    _require_native_runtime_reverification(state)
     return validate_state(state)
 
 
@@ -706,6 +709,68 @@ def _upgrade_v11_state(document: Mapping[str, Any]) -> dict[str, Any]:
     normalize_lifecycle_history(state)
     state["updatedAt"] = utc_now()
     synchronize_active_target(state)
+    _require_native_runtime_reverification(state)
+    return validate_state(state)
+
+
+def _require_native_runtime_reverification(state: dict[str, Any]) -> None:
+    """Preserve administrator work, but never accept old flow evidence as native binding."""
+    for container in [state, *(state.get("targets") or {}).values()]:
+        if not isinstance(container, dict) or not isinstance(container.get("phases"), dict):
+            continue
+        maker_blocker = copy.deepcopy(
+            (container["phases"].get("maker-validation") or {}).get("blocker")
+        )
+        invalidate_from_phase(container, "connections")
+        retired_markers = (
+            "dataverse", "verify-package", "wd-da-pkg", "wd-da-flow",
+            "wd-da-auth", "dv-conn", "package-ready", "flow-attachment",
+        )
+        if maker_blocker and not any(
+            marker in json.dumps(maker_blocker).casefold() for marker in retired_markers
+        ):
+            maker_phase = container["phases"]["maker-validation"]
+            maker_phase["status"] = "blocked"
+            maker_phase["blocker"] = maker_blocker
+        container["status"] = "in-progress"
+        if container is not state:
+            container["deploymentStatus"] = "needs-configuration"
+        for phase in container["phases"].values():
+            profiles = phase.get("validationProfiles") or {}
+            for name in ("workday-da:package-ready", "workday-da:dataverse-ready"):
+                profiles.pop(name, None)
+        scope = container.get("scope") or {}
+        scope.pop("dataverseUrl", None)
+        scope.pop("packageFlavor", None)
+        if scope.get("environmentId"):
+            # Migration derives the address only; live checks must verify access.
+            scope["environmentUrl"] = derive_environment_host(
+                scope["environmentId"], scope.get("ring") or "prod",
+                resolver=lambda *_args: None,
+            )
+            if isinstance(container.get("identity"), dict):
+                container["identity"]["environmentUrl"] = scope["environmentUrl"]
+        maker = (container.get("operators") or {}).get("powerPlatformMaker") or {}
+        stores = maker.get("credentialStores") or {}
+        stores.pop("dataverse-msal", None)
+        stores.pop("pac", None)
+    state["status"] = "in-progress"
+    migration = dict(state.get("migration") or {})
+    migration.update({
+        "nativeRuntimeReverificationRequired": True,
+        "flightcheckBaselineRequired": False,
+        "flightcheckBaselineOutcome": "native-connector-verification-required",
+        "legacyReady": False,
+    })
+    state["migration"] = migration
+    synchronize_active_target(state)
+
+
+def _upgrade_v12_state(document: Mapping[str, Any]) -> dict[str, Any]:
+    state = copy.deepcopy(dict(document))
+    state["schemaVersion"] = STATE_SCHEMA_VERSION
+    _require_native_runtime_reverification(state)
+    state["updatedAt"] = utc_now()
     return validate_state(state)
 
 
@@ -720,6 +785,7 @@ _UPGRADES: dict[int, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     9: _upgrade_v9_state,
     10: _upgrade_v10_state,
     11: _upgrade_v11_state,
+    12: _upgrade_v12_state,
 }
 
 
