@@ -267,8 +267,8 @@ def test_servicenow_connect_entry_has_custom_claim_and_knowledge_messages() -> N
         # S4 E: claim name omitted, two names, name without completion.
         "Next, we need the **exact claim name** your Entra administrator "
         "configured for ServiceNow to use.",
-        "Ask your Entra administrator for that name, or paste the rest of "
-        "their non-sensitive reply. You don't need to resend the Client ID.",
+        "Ask your Entra administrator for that name, then answer the question "
+        "below. You don't need to resend the Client ID.",
         "The reply contains two claim names, and we can't tell which one the "
         "app emits for this setup.",
         "We have the claim name `{CLAIM_NAME}`. Ask your Entra administrator "
@@ -289,7 +289,7 @@ def test_servicenow_connect_entry_has_custom_claim_and_knowledge_messages() -> N
         "`{ENTRA_CLAIM}`, while ServiceNow reported `{SERVICENOW_CLAIM}`.",
         "We're waiting for your Entra administrator's confirmation of the "
         "configured claim.",
-        "Then, bring back your Entra administrator's confirmation that the "
+        "Then, we'll ask for your Entra administrator's confirmation that the "
         "custom-claim setup is complete and its exact configured name.",
         "The connection's **Resource URI** is set to `{CLAIM_NAME}`. That "
         "field needs the Entra app's **Client ID**, not the claim name.",
@@ -496,9 +496,9 @@ def test_servicenow_connect_entry_has_flow_clarification_messages() -> None:
         "{ENVIRONMENT_NAME}**.",
         "We're rechecking your permission to configure this agent before we "
         "continue. Next, we'll need your ServiceNow administrator's reply.",
-        "Paste their non-sensitive saved-configuration confirmation, User "
-        "Claim, and User Field—or send those items individually. Don't "
-        "include employee identifiers or secrets.",
+        "Answer the questions below with their non-sensitive "
+        "saved-configuration confirmation, User Claim, and User Field. "
+        "Don't include employee identifiers or secrets.",
         "means they want to continue; never ask a Yes/No question to "
         "confirm it.",
         "The reply contains more than one Client ID. Ask your Entra "
@@ -840,7 +840,8 @@ def test_da_servicenow_skill_uses_shared_lifecycle_and_maker_actions() -> None:
     assert "Show my open HR cases" in test
     assert "record `--result untested`" in test
     assert "--prompt-category list-my-open-hr-cases" in test
-    assert "--failure-category" not in test
+    assert "Maker shares a Test pane screenshot or text" in test
+    assert "--failure-note" in test
     assert "decides pass, fail, or untested" in " ".join(test.split())
     assert "Do not require a non-empty" not in test
     assert "automatically treat" not in test
@@ -1150,8 +1151,8 @@ def test_da_servicenow_itsm_skill_uses_isolated_shared_lifecycle() -> None:
     assert "agent-chooser" in chooser
     assert "must not run a remote collection listing" in chooser
     assert "status: agent-link-required" in chooser
-    assert "focused freeform question" in chooser
-    assert "pastes the full\nCopilot Studio link" in chooser
+    assert "focused freeform input card" in chooser
+    assert "enters the full\nCopilot Studio link" in chooser
     assert "Never persist the choice to `.local/config.json`" in chooser
     assert "servicenow-da-hrsd" in chooser
     assert "servicenow-da-itsm" in chooser
@@ -1192,7 +1193,8 @@ def test_da_servicenow_itsm_skill_uses_isolated_shared_lifecycle() -> None:
     assert "empty result or an error" not in test
     assert "`--result empty`" in test
     assert "`--result untested`" in test
-    assert "--failure-category" not in test
+    assert "Maker shares a Test pane screenshot or text" in test
+    assert "--failure-note" in test
     assert "decides pass, fail, or untested" in " ".join(test.split())
     assert "Do not require a non-empty" not in test
     assert "automatically treat" not in test
@@ -1431,7 +1433,7 @@ def test_plugin_not_active_reply_is_only_the_two_waiting_sentences() -> None:
     assert "show only this fixed waiting text" in no_branch
     assert "direct link and identifiers" not in no_branch
     assert "HR setup is waiting for your ServiceNow administrator" in no_branch
-    assert "Bring back that confirmation when it's ready" in no_branch
+    assert "When you have that confirmation" in no_branch
 
 
 @pytest.mark.parametrize("profile", ["hrsd", "itsm"])
@@ -1686,3 +1688,23 @@ def test_test_failure_handoff_is_routed_in_docs() -> None:
         text = " ".join(path.read_text(encoding="utf-8").split())
         assert "test-failure-handoff" in text, path.name
         assert "shared identity failure" in text, path.name
+        assert "after a recorded" in text, path.name
+        assert "Request did not return the expected results" not in text
+
+
+def test_test_no_branch_skips_the_card_when_evidence_shows_the_failure() -> None:
+    root = _SOLUTION / "src" / "skills" / "connect"
+    texts = {
+        profile: " ".join(
+            (root / profile / "actions" / "test-connection.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        for profile in ("servicenow-da-hrsd", "servicenow-da-itsm")
+    }
+    for profile, text in texts.items():
+        assert "skip the typed card and record `--result fail` directly" in text, (
+            profile
+        )
+        assert "Ask this card at most once per failure" in text, profile
+        assert "do not ask a second question about the failure" not in text

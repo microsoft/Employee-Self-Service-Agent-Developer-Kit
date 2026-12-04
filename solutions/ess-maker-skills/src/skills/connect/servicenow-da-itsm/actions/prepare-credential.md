@@ -1,4 +1,4 @@
-# Create and connect ServiceNow
+# Connect ServiceNow to this agent
 
 Treat connection creation and agent binding as one maker-visible step with one
 pause boundary. The maker creates the connection from the agent's own
@@ -177,8 +177,8 @@ Ask the candidates one at a time:
 1. Ask the first candidate's question (pass it through `adapt-question`).
 2. **Yes**: run `resolve-credential --selection-key <that candidate's selectionKey>`.
 3. **No**: ask the next `followUpQuestions` entry. After the last **No**,
-   return `ACTION_RESULT = "waiting"` and ask in plain chat which connection
-   to use or whether to create a new one; do not run a command.
+   return `ACTION_RESULT = "waiting"` and ask the returned input card (the
+   connection to use, or a new one); do not run a command.
 
 <!-- visible-handoff-question:v1-select-credential -->
 ```json

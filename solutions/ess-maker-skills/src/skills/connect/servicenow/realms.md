@@ -138,7 +138,7 @@ publish, or give deployment instructions.
 
 If the maker asks to check ServiceNow after promotion but does not say Test or
 Production, and the controller's `activeTargetRealm` does not settle it, ask
-with `ask_user` (card title = a short topic, message = the question, Yes/No only; put any explanation
+with `ask_user` (card title = the question sentence, Yes/No only; put any explanation
 in the chat message). Never infer the destination from conversation text. If the
 agent is also unknown, ask for that next, and do not ask again for context that
 is already established.
@@ -321,7 +321,7 @@ run `check-realm --realm {test|prod}` again; the controller text asks the maker
 to return once the supported destination repair is complete. The same steps follow the
 untested variant of the pause. When the administrator-confirmed values are
 missing, the block appends "How to provide what's missing" (the values come
-from the administrators; paste their reply, never a secret).
+from the administrators; the maker answers the question card, never with a secret).
 
 ### Runtime problems
 
@@ -416,8 +416,8 @@ Do not treat an inconclusive result as denied or as success.
 > For example, use **"Show my open {HR cases|IT tickets},"** if you have open
 > ones. Use the agent in {Environment}, not the Dev agent.
 >
-> Return here and tell us what happened and whether it matched what you
-> expected. You don't need to paste case contents or employee identifiers.
+> When you've run it, answer the question below. You don't need to share case
+> contents or employee identifiers.
 >
 > You can also finish without testing; this integration in {Environment} will
 > remain untested.
@@ -437,9 +437,9 @@ recorded; the command records nothing. It says:
 
 > We're waiting for your real-data request in **{Agent} in {Environment}**.
 >
-> When you return, tell us what happened and whether it matched what you
-> expected. Don't include case contents, employee identifiers, tokens, or other
-> secrets. The completed setup information stays in place.
+> When you return, answer the question below about what happened. Don't include
+> case contents, employee identifiers, tokens, or other secrets. The completed
+> setup information stays in place.
 
 **Finish without testing (untested)**
 
@@ -517,7 +517,7 @@ replies from this guide.
   > That's a {Dev|Test} result; we still need a result from **{Environment}**.
   >
   > Open **{Agent} in {Environment}** and run the request in that agent's
-  > **Test pane**. Then tell us whether it returns the expected data.
+  > **Test pane**. Then answer the question below.
 - **Expected empty result.** Record it with `record-realm-test --result fail
   --failure-category empty-result`. The controller's checklist block already
   ends with the text below; send `chatMessage` verbatim and add nothing,
@@ -537,7 +537,7 @@ replies from this guide.
   > whether the agent can retrieve your HR data.
   >
   > Try a supported request for ServiceNow data you know exists for your
-  > account, then tell us whether the result matches. You can also finish
+  > account, then answer the question below. You can also finish
   > without testing.
 
   In the IT agent it says "your IT data" instead of "your HR data".
@@ -609,7 +609,7 @@ replies from this guide.
   > review the mapping with your Entra administrator, including its existing
   > uses.
   >
-  > Bring back their non-sensitive confirmation of the completed setup and exact
+  > Get their non-sensitive confirmation of the completed setup and exact
   > mapping. We'll recheck the affected setup before you repeat the request in
   > the destination agent's Test pane.
   >
@@ -657,8 +657,8 @@ replies from this guide.
   > Ask your ServiceNow administrator to review the access for the account used
   > in this request. This skill doesn't check or assign those roles.
   >
-  > Bring back their non-sensitive reply after any required access work is
-  > complete. We'll recheck the applicable setup before you repeat the request in
+  > When any required access work is complete, answer the question below with their
+  > non-sensitive reply. We'll recheck the applicable setup before you repeat the request in
   > the destination agent's Test pane.
 - **Maker returns after leaving mid-validation.** Say:
 

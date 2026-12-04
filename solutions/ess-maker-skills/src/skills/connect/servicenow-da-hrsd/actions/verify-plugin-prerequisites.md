@@ -44,15 +44,18 @@ current-task reply first. After the target lines it has a short plain-text
 lead-in, then a Ready-to-send fenced block, which is the message the
 Maker forwards to the ServiceNow administrator (instance URL, the Plugins
 path, and what to send back); it is already in the controller text, so render
-it verbatim. The native question carries only the required
-evidence summary and completion decision:
+it verbatim. The native question is the Yes/No card the controller returns
+in `question` (it arrives as `pendingCard`); ask that card verbatim. Its title is
+the question sentence and the card shows no other body, so the evidence lines
+above stay in chat. Never end
+the turn with a plain-chat request to reply or paste a confirmation:
 
 <!-- visible-handoff-question:v1 -->
 ```json
 [
   {
     "topic": "Plugin check",
-    "header": "Has your ServiceNow administrator confirmed all of this is present?",
+    "header": "Has your ServiceNow Administrator confirmed that the instance supports the HR scenarios?",
     "question": "Your ServiceNow administrator should see **Human Resources Scoped App: Core** (`com.sn_hr_core`) listed as Installed, with the message `Your application is installed and ready for you to use on your instance`.",
     "options": [
       { "label": "Yes" },
@@ -75,7 +78,7 @@ Leave the selection unset.
   ```text
   HR setup is waiting for your ServiceNow administrator to confirm that the HR Service Delivery Core plugin is installed and active.
 
-  Bring back that confirmation when it's ready, and we'll continue with the Entra handoff. You won't need to restart.
+  When you have that confirmation, we'll continue with the Entra handoff. You won't need to restart.
   ```
 
 After **Yes**, record the single phase handoff:

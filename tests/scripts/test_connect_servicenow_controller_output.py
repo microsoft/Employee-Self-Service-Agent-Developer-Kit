@@ -83,7 +83,7 @@ def test_wait_cue_message_ends_turn_without_next_command(
     assert "afterReply" in out
 
 
-def test_pending_card_title_is_the_topic_and_message_is_the_question() -> None:
+def test_pending_card_title_is_the_question_sentence() -> None:
     out = _output(
         {
             "status": "input-required",
@@ -100,9 +100,7 @@ def test_pending_card_title_is_the_topic_and_message_is_the_question() -> None:
     assert card["message"] == "Should we continue with ESS IT?"
     field = next(iter(card["requestedSchema"]["properties"].values()))
     assert "description" not in field
-    assert field["title"] == "Agent choice"
-    assert field["title"] != card["message"]
-    assert field["title"] not in {"Selection", "Input"}
+    assert field["title"] == "Should we continue with ESS IT?"
     assert out["endTurn"] is False
     assert "pendingCard" in out["nextCommand"]
 
@@ -158,5 +156,62 @@ def test_agent_rules_pin_wait_and_card_behaviour() -> None:
     rules = " ".join(snow.AGENT_RULES)
     assert "endTurn is true" in rules
     assert "nextCommand" in rules
-    assert "card title is a short topic" in rules
-    assert "message line is the question" in rules
+    assert "card title is the question itself" in rules
+    assert "typed input card has no options" in rules
+
+
+def test_typed_input_card_has_no_options_and_does_not_end_the_turn() -> None:
+    question = snow._native_question(
+        topic="Claim name",
+        header="What claim name did your Entra administrator provide?",
+        question="What claim name did your Entra administrator provide?",
+        allow_freeform_input=True,
+        as_card=True,
+    )
+    out = _output({"status": "input-required", "question": question})
+    card = out["pendingCard"]["askUserArguments"]
+    field = next(iter(card["requestedSchema"]["properties"].values()))
+    assert out["endTurn"] is False
+    assert field["type"] == "string"
+    assert "oneOf" not in field
+    assert field["title"] == question["header"]
+    assert card["message"] == question["header"]
+
+
+def test_free_text_question_without_card_flag_stays_plain_chat() -> None:
+    question = snow._native_question(
+        topic="Agent link",
+        header="Paste the link to the agent.",
+        question="Paste the link to the agent.",
+        allow_freeform_input=True,
+    )
+    out = _output({"status": "input-required", "question": question})
+    assert out["endTurn"] is True
+    assert "pendingCard" not in out
+
+
+def test_card_flag_requires_free_text() -> None:
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow._native_question(
+            topic="Choice",
+            header="Pick one?",
+            question="Pick one?",
+            option_labels=["Yes", "No"],
+            as_card=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("label", "status", "moved_on", "expected"),
+    [
+        (None, None, True, "All milestones completed!"),
+        ("Set the employee portal URL", "in-progress", True, "Moving on to Set the employee portal URL"),
+        ("Set the employee portal URL", "needs-attention", True, "Set the employee portal URL needs attention"),
+        ("Set the employee portal URL", "rechecking", True, "Checking Set the employee portal URL again"),
+        ("Set the employee portal URL", "in-progress", False, snow._SETUP_LEAD),
+    ],
+)
+def test_setup_lead_variants(
+    label: str | None, status: str, moved_on: bool, expected: str
+) -> None:
+    assert snow._setup_lead(label, status, moved_on=moved_on) == expected

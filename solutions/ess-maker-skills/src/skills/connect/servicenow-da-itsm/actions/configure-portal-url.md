@@ -5,11 +5,12 @@ origin is already known from preflight, but only the administrator can confirm
 whether the employee portal is that exact root URL or uses a separate path.
 Never infer `/sp`, `/esc`, or any other example.
 
-The URL question is plain chat text built by the controller: the current-task
-message (shown verbatim by the caller) already asked "What is the full HTTPS
-base URL ..." and the turn ended. This document runs after the Maker's typed
-reply. Never show the URL question as a question card or form, never reword
-or repeat the controller message, and never ask for credentials.
+The URL question is a typed input card built by the controller: the current-task
+message (shown verbatim by the caller) is the chat lead-in, and the question
+"What is the full HTTPS base URL ..." arrives as `pendingCard` with the question
+sentence as its title and no options. This document runs after the Maker's typed
+reply in that card. Never reword or repeat the controller message, never add
+body text to the card, and never ask for credentials.
 
 Treat the Maker's reply as the administrator-confirmed value. Accept it as
 free-form text: a bare URL, a sentence that contains a URL, or a URL with a
@@ -35,11 +36,11 @@ AgentBuilder or Connectivity:
 python scripts/connect_servicenow_da.py --provider servicenow-da-itsm --agent-slug {SELECTED_AGENT_SLUG} portal-reuse-handoff
 ```
 
-- `none`: ask the plain-text URL question again in your own words, without a
-  card, and wait for the reply.
+- `none`: ask the same typed input card again (same title, no body) and wait
+  for the reply.
 - `already-recorded` with an accepted record: use its exact `portalUrl`
   without asking the Maker again, then run the guarded `set-portal-url` command
-  below. A declined record continues to the plain-text URL question.
+  below. A declined record continues to the typed URL input card.
 - `question-required`: send the returned `chatMessage`, then ask the returned
   `pendingCard` (title: "Reuse the saved employee portal URL <URL>?"; options
   are only Yes/No). Several saved URLs are asked one at a time; never show a
@@ -53,7 +54,7 @@ python scripts/connect_servicenow_da.py --provider servicenow-da-itsm --agent-sl
     saved URL.
   - **No** with `nextSourceKey` null (the last candidate): run
     `record-portal-reuse --source-key <internal-source-key> --decision decline`
-    and continue to the plain-text URL question.
+    and continue to the typed URL input card.
 
 Candidate discovery and decision recording do not complete the phase or copy
 the source topic ID, binding, phase result, or readback. The current agent must
@@ -84,8 +85,7 @@ python scripts/connect_servicenow_da.py --provider servicenow-da-itsm --agent-sl
 Send the returned `chatMessage` as plain chat text, then ask the returned
 `pendingCard` (title: "Is **{NORMALIZED_PORTAL_URL}** the employee portal
 URL?", options "Yes" and "No") with no free-form input and no extra body.
-- **No**: save nothing and ask the plain-text URL question again, without a
-  card.
+- **No**: save nothing and ask the typed URL input card again.
 - **Yes**: show the returned `savedMessage` verbatim
   ("We'll save that portal URL."). Do not announce topic changes in this step;
   topics were handled in the earlier Topics step. Then run:
