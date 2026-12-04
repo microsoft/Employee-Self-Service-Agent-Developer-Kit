@@ -122,6 +122,7 @@ Then use the compact completion confirmation below:
 ```json
 [
   {
+    "topic": "Portal URL",
     "header": "Is `{PORTAL_URL}` now saved in the target topic?",
     "question": "We couldn't update the portal URL automatically, so it needs to be set in Copilot Studio.\n\nYou don't need to publish. Answering Yes triggers one fresh read-only verification.",
     "options": [

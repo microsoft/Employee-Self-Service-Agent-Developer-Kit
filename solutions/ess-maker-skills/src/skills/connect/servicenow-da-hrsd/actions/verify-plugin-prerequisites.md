@@ -51,6 +51,7 @@ evidence summary and completion decision:
 ```json
 [
   {
+    "topic": "Plugin check",
     "header": "Has your ServiceNow administrator confirmed all of this is present?",
     "question": "Your ServiceNow administrator should see **Human Resources Scoped App: Core** (`com.sn_hr_core`) listed as Installed, with the message `Your application is installed and ready for you to use on your instance`.",
     "options": [

@@ -4,6 +4,8 @@
 """Shared planning and real CLI regressions using approved API fixtures."""
 
 import base64
+import csv
+import importlib
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -15,6 +17,7 @@ import pytest
 import responses
 
 from flightcheck import cli, registry
+from flightcheck import da_checks, maker_report
 from flightcheck.da_checks import DAValidation
 from flightcheck.da_execution import DAExecutor, plan_da_checks
 from flightcheck.runner import CheckResult
@@ -28,6 +31,10 @@ from tests.mocks import graph_profile
 from tests.mocks import azure_arm as arm_mock
 from tests.mocks import powerplatform as platform_mock
 from tests.mocks import pp_admin as admin_mock
+from tests.mocks import agentbuilder_connectivity as native_mock
+import setup_existing_da
+import workday_connect_readiness_policy as connect_policy
+from agentbuilder import derive_environment_host
 
 
 def _run_cli(ws, monkeypatch, http, options, output="report"):
@@ -53,6 +60,130 @@ def _run_cli(ws, monkeypatch, http, options, output="report"):
 
 def _row(payload, key):
     return next(row for row in payload["results"] if row["checkpoint_id"] == key)
+
+
+@pytest.mark.parametrize("invalid", ["missing", "duplicate", "not-executable", "family", "empty-id"])
+def test_setup_key_resolution_rejects_invalid_bindings(tmp_path, monkeypatch, invalid):
+    row = {
+        "checkpoint": "TEST-001", "setup_key": "agent-access",
+        "kind": "fixed", "disposition": "execute",
+    }
+    rows = [row]
+    if invalid == "missing":
+        rows = []
+    elif invalid == "duplicate":
+        rows.append({**row, "checkpoint": "TEST-002"})
+    elif invalid == "not-executable":
+        row["disposition"] = "replaced"
+    elif invalid == "empty-id":
+        row["checkpoint"] = ""
+    else:
+        row["kind"] = "dynamic"
+    path = tmp_path / "inventory.csv"
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(row))
+        writer.writeheader()
+        writer.writerows(rows)
+    monkeypatch.setattr(da_checks, "INVENTORY_PATH", path)
+    with pytest.raises(ValueError, match="setup key"):
+        da_checks.resolve_setup_checkpoint("agent-access")
+
+
+@pytest.fixture
+def renamed_setup_inventory(tmp_path, monkeypatch):
+    with da_checks.INVENTORY_PATH.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        fields = reader.fieldnames
+        rows = list(reader)
+    renamed = {}
+    for row in rows:
+        if row["setup_key"]:
+            checkpoint = f"RENAMED-SETUP-{len(renamed) + 1:03d}"
+            renamed[row["setup_key"]] = checkpoint
+            row["checkpoint"] = checkpoint
+    path = tmp_path / "renamed-inventory.csv"
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    modules = (setup_existing_da, registry, maker_report, connect_policy)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(da_checks, "INVENTORY_PATH", path)
+            for module in modules:
+                importlib.reload(module)
+            yield renamed
+    finally:
+        for module in modules:
+            importlib.reload(module)
+
+
+def test_inventory_renames_propagate_through_cli_producers_and_setup(
+    setup_workspace, monkeypatch, renamed_setup_inventory,
+):
+    require_validated_mock(native_mock)
+    ws = setup_workspace
+    selected = ws.config["agents"][0]
+    schema = "gptagent_copilotforemployeeselfserviceit"
+    selected["schemaName"] = schema
+    ws.content["bot"].update(schemaName=schema, displayName="Employee Self-Service IT")
+    ws.content["connectionReferenceChanges"] = [
+        native_mock.connection_reference_change(
+            connector="shared_alchemy", connection_id="mock-self-help-connection",
+        ),
+    ]
+    connection = {
+        "setupSource": "existing-dev",
+        "environment": {
+            "id": ws.config["environmentId"], "tenantId": TENANT_ID,
+            "powerPlatformApiEndpoint": derive_environment_host(ws.config["environmentId"], "prod"),
+            "ring": "prod", "apiVersion": setup_existing_da.DEFAULT_API_VERSION,
+        },
+        "agent": {
+            "id": selected["botId"], "name": ws.content["bot"]["displayName"],
+            "schemaName": schema, "workspaceSlug": "hr",
+        },
+    }
+    progress = setup_existing_da._build_canonical_setup_progress(
+        connection, None, reopen_flightchecks=True,
+    )
+    setup_existing_da._store_canonical_agent_state(ws.root, None, connection, progress)
+    for key, checkpoint in renamed_setup_inventory.items():
+        assert registry.REGISTRY[checkpoint].da.setup_key == key
+        with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+            _register_native(http, ws)
+            payload, code = _run_cli(
+                ws, monkeypatch, http, ["--setup-check", key], output=key,
+            )
+            assert not any("/connectivity/" in call.request.url for call in http.calls)
+        assert code == 0
+        assert payload["coverage"]["requested"] == [checkpoint]
+        assert _row(payload, checkpoint)["status"] == "Passed"
+        assert not any(
+            row["checkpoint_id"] in {"DA-AGENT-001", "DA-CONTENT-001"}
+            for row in payload["results"]
+        )
+        assert setup_existing_da.main([
+            "maintain-flightcheck", "--setup-check", key,
+            "--agent-id", selected["botId"], "--results", f"{key}/results.json",
+            "--kit-root", str(ws.root),
+        ]) == 0
+        state = setup_existing_da._load_canonical_setup_state(ws.root)
+        step = setup_existing_da.SETUP_FLIGHTCHECK_KEYS[key]
+        assert state["agents"][selected["botId"]]["steps"][step]["state"] == "done"
+    assert state["agents"][selected["botId"]]["steps"]["SETUP-05"]["mode"] == "skipped"
+
+
+@pytest.mark.parametrize("profile", ["workday-da:setup-readiness", "workday-da:final"])
+def test_inventory_renames_propagate_to_connect_readiness(
+    renamed_setup_inventory, profile,
+):
+    policy = connect_policy.PROFILE_POLICIES[profile]
+    assert policy.checkpoints == registry.resolve_profile(profile).checkpoint_ids
+    for checkpoint in renamed_setup_inventory.values():
+        assert checkpoint in policy.checkpoints
+        assert connect_policy.CHECKPOINT_PHASES[checkpoint] == "preflight"
+        assert connect_policy.checkpoint_phase(checkpoint, "runtime") == "preflight"
 
 
 @pytest.mark.parametrize("access", ["tenant", "own", "neither", "consent"])

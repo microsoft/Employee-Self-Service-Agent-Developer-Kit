@@ -2635,20 +2635,23 @@ def test_generated_question_families_have_distinct_headers_and_bodies() -> None:
         assert adapted["askUserArguments"]["requestedSchema"]["required"] == [
             "response"
         ], family
+        assert field["title"] == question["topic"], family
+        assert field["title"] != question["header"], family
+        assert field["title"] not in {"Selection", "Input"}, family
+        assert 1 <= len(field["title"].split()) <= 4, family
         if options:
-            assert field["title"] == "Selection", family
             assert [item["title"] for item in field["oneOf"]] == [
                 option["label"] for option in options
             ], family
             assert adapted["knownHostLimitation"], family
         else:
-            assert field["title"] == "Input", family
             assert "oneOf" not in field, family
             assert adapted["knownHostLimitation"] is None, family
 
 
 def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
     selection = {
+        "topic": "Agent choice",
         "header": "Choose agent",
         "question": "Which prepared agent should be used?",
         "options": [
@@ -2672,7 +2675,7 @@ def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
     assert adapted["askUserArguments"]["message"] == "Choose agent"
     assert field == {
         "type": "string",
-        "title": "Selection",
+        "title": "Agent choice",
         "oneOf": [
             {
                 "const": "prepared:hr",
@@ -2688,6 +2691,7 @@ def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
     assert "no freeform-control field" in adapted["knownHostLimitation"]
 
     freeform = {
+        "topic": "ServiceNow instance",
         "header": "ServiceNow instance URL",
         "question": "Enter the public ServiceNow HTTPS root URL.",
         "allowFreeformInput": True,
@@ -2699,7 +2703,7 @@ def test_ask_user_adapter_preserves_selection_values_and_freeform() -> None:
             "properties": {
                 "response": {
                     "type": "string",
-                    "title": "Input",
+                    "title": "ServiceNow instance",
                 }
             },
             "required": ["response"],
@@ -2713,6 +2717,7 @@ def test_adapt_question_cli_reads_canonical_json_from_stdin(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     question = snow._native_question(
+        topic="Admin availability",
         header="HR prerequisite",
         question="Is your ServiceNow administrator available to complete this step?",
         option_labels=[
@@ -2738,7 +2743,7 @@ def test_adapt_question_cli_reads_canonical_json_from_stdin(
     field = result["askUserArguments"]["requestedSchema"]["properties"][
         "response"
     ]
-    assert field["title"] == "Selection"
+    assert field["title"] == "Admin availability"
     assert "description" not in field
     assert [item["title"] for item in field["oneOf"]] == [
         option["label"] for option in question["options"]
@@ -7703,7 +7708,8 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         "Is your Microsoft Entra administrator available to complete this "
         "step?"
     )
-    assert gated_field["title"] == "Selection"
+    assert gated_field["title"] == "Admin availability"
+    assert gated_field["title"] != gated_arguments["message"]
     assert "description" not in gated_field
     assert [option["title"] for option in gated_field["oneOf"]] == [
         "Yes",
@@ -7749,7 +7755,8 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         field = arguments["requestedSchema"]["properties"]["response"]
         assert arguments["message"] == canonical["header"]
         assert "description" not in field
-        assert field["title"] in {"Selection", "Input"}
+        assert field["title"] == canonical["topic"]
+        assert field["title"] != canonical["header"]
         assert arguments["requestedSchema"]["required"] == ["response"]
 
     with snow.product_profile_context(profile_key):
@@ -12799,6 +12806,7 @@ def test_topic_action_handoff_returns_complete_it_question(
     assert result["inventory"]["active"] == 13
     assert result["inventory"]["inactive"] == 2
     assert set(result["question"]) == {
+        "topic",
         "header",
         "question",
         "options",
@@ -14504,6 +14512,7 @@ def test_business_group_question_is_just_in_time_after_preflight(
     assert availability["currentGroup"]["role"] == expected_role
     expected_questions = {
         "hr-prerequisite": {
+            "topic": "Admin availability",
             "header": "Is your ServiceNow administrator available to complete this step?",
             "question": "HR prerequisite",
             "options": [
@@ -14513,6 +14522,7 @@ def test_business_group_question_is_just_in_time_after_preflight(
             "allowFreeformInput": False,
         },
         "entra-identity": {
+            "topic": "Admin availability",
             "header": "Is your Microsoft Entra administrator available to complete this step?",
             "question": "Entra identity",
             "options": [
@@ -14913,6 +14923,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             "ServiceNow admin / security_admin"
         )
         assert sso["question"] == {
+            "topic": "Admin availability",
             "header": (
                 "Is your ServiceNow administrator available to complete "
                 "this step?"
@@ -14962,6 +14973,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         _, maker = gate(verified_admin)
         assert maker["currentGroup"]["id"] == "maker-configuration"
         assert maker["question"] == {
+            "topic": "Maker availability",
             "header": (
                 "Are you available, with the ESS Maker / Agent Developer "
                 "role, to complete this step?"
@@ -14986,6 +14998,22 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         resource_index = maker_guidance.index("Resource URI")
         instance_index = maker_guidance.index("Instance name")
         assert auth_index < resource_index < instance_index
+
+        wrapped = snow._with_agent_rules(maker_yes, "resume-handoff", None)
+        completion_title = (
+            "Did you create the connection, and does Copilot Studio show it "
+            "as Connected for this agent?"
+        )
+        card = wrapped["pendingCard"]["askUserArguments"]
+        field = card["requestedSchema"]["properties"]["response"]
+        assert card["message"] == completion_title
+        assert field["title"] == "Connection check"
+        assert [item["title"] for item in field["oneOf"]] == ["Yes", "No"]
+        assert wrapped["endTurn"] is False
+        assert "prepare-credential.md" in wrapped["nextCommand"]
+        assert "Return here and tell us which connection you used" in (
+            wrapped["chatMessage"]
+        )
 
         for phase_id in (
             "credential",
@@ -15697,6 +15725,7 @@ def test_agent_chooser_offers_link_when_no_agent_is_prepared(
     assert result["branch"] == "explicit-agent-link"
     link_question = result
     assert link_question["question"] == {
+        "topic": "Agent link",
         "header": "What is the Copilot Studio link for the agent?",
         "question": (
             "Paste the full Copilot Studio link for the existing agent you "
@@ -20440,6 +20469,7 @@ def test_typed_questions_are_plain_chat_and_end_the_turn() -> None:
 
 def test_yes_no_cards_stay_cards_and_typed_questions_do_not_become_cards() -> None:
     yes_no = {
+        "topic": "Agent choice",
         "header": "Connect the agent to ServiceNow?",
         "question": "Connect the agent to ServiceNow?",
         "options": [{"label": "Yes"}, {"label": "No"}],
