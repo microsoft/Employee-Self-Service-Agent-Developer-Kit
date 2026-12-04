@@ -396,9 +396,33 @@ def _merge_entra_verification(
 ) -> dict[str, Any]:
     scope = state.get("scope") or {}
     expected_tenant_id = str(scope.get("entraTenantId") or "").strip()
-    partial = dict(
-        state["phases"]["entra"]["administrator"]["partialEvidence"]
-    )
+    administrator = state["phases"]["entra"]["administrator"]
+    partial = dict(administrator["partialEvidence"])
+    retained_checks = partial.get("entraChecks")
+    if isinstance(retained_checks, Mapping):
+        retained_checks = dict(retained_checks)
+        for field in ("samlIdentifier", "connectorResourceUri"):
+            check = retained_checks.get(field) or {}
+            if (
+                {field, "entraChecks"} & set(administrator["invalidFields"])
+                or not partial.get(field)
+                or partial[field] != check.get("observedValue")
+            ):
+                retained_checks.pop(field, None)
+        partial["entraChecks"] = retained_checks
+    supplied_application = verification.get("application")
+    if (
+        isinstance(supplied_application, Mapping)
+        and "replyUrls" in supplied_application
+        and "replyUrl" not in verification
+    ):
+        partial.pop("replyUrl", None)
+    if (
+        isinstance(supplied_application, Mapping)
+        and supplied_application.get("appId")
+        and supplied_application["appId"] != partial.get("applicationId")
+    ):
+        partial = {}
     merged = dict(verification)
     merged.setdefault(
         "tenantId",
@@ -429,21 +453,13 @@ def _merge_entra_verification(
             ("objectId", "applicationObjectId"),
             ("servicePrincipalId", "servicePrincipalId"),
             ("identifierUris", "applicationIdentifierUris"),
+            ("samlIdentifiers", "applicationSamlIdentifiers"),
             ("replyUrls", "applicationReplyUrls"),
         ):
             application.setdefault(target, partial.get(source))
         app_id = str(application.get("appId") or "").strip()
-        workday_tenant = str(scope.get("workdayTenant") or "").strip()
-        if not application.get("identifierUris") and app_id and workday_tenant:
-            application["identifierUris"] = [
-                workday_saml_entity_id(workday_tenant),
-                f"api://{app_id}",
-            ]
-        reply_url = str(
-            merged.get("replyUrl") or partial.get("replyUrl") or ""
-        ).strip()
-        if not application.get("replyUrls") and reply_url:
-            application["replyUrls"] = [reply_url]
+        if not application.get("identifierUris") and app_id:
+            application["identifierUris"] = [f"api://{app_id}"]
         if application:
             merged["application"] = application
     certificate_value = merged.get("certificate")
@@ -465,6 +481,11 @@ def _merge_entra_verification(
         ("checks", "entraChecks"),
     ):
         merged.setdefault(key, partial.get(partial_key))
+    if isinstance(verification.get("checks"), Mapping):
+        merged["checks"] = {
+            **(partial.get("entraChecks") or {}),
+            **verification["checks"],
+        }
     if expected_tenant_id:
         merged.setdefault(
             "microsoftEntraIdentifier",
@@ -1010,7 +1031,7 @@ def _record_connections(
             "workdayTarget": {
                 "displayName": "",
                 "authenticationType": "Microsoft Entra ID Integrated",
-                "resourceUrl": identifiers.get("workdaySamlEntityId"),
+                "resourceUrl": identifiers.get("connectorResourceUri"),
                 "oauthTokenUrl": endpoints.get("oauthTokenUrl"),
                 "oauthClientId": identifiers.get("oauthClientId"),
                 "soapBaseUrl": endpoints.get("soapBaseUrl"),

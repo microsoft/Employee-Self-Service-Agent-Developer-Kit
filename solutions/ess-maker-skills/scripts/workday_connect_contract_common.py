@@ -335,6 +335,26 @@ def _administrator_attestation(
     return result
 
 
+def _connector_resource_uri(value: Any) -> str:
+    text = _safe_nonsecret_text(value, "Connector resource URI")
+    parsed = urlparse(text)
+    if (
+        parsed.scheme.casefold() not in {"http", "https", "api"}
+        or not parsed.netloc
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(character.isspace() for character in text)
+    ):
+        raise WorkdayConnectContractError(
+            "Connector resource URI must be an absolute HTTP, HTTPS, or api URI "
+            "without credentials, query parameters, or fragments."
+        )
+    return text
+
+
 def _certificate_thumbprint(value: Any, label: str) -> str:
     normalized = re.sub(r"[\s:]", "", str(value or ""))
     if not re.fullmatch(r"[0-9A-Fa-f]{4,128}", normalized):

@@ -10,6 +10,7 @@ from typing import Any, Mapping
 
 from workday_connect_model import (
     ADMINISTRATOR_PARTIAL_FIELDS,
+    ENTRA_OBSERVED_IDENTIFIERS,
     LIFECYCLE_BLOCKER_CATEGORIES,
     PHASE_BY_ID,
     PHASE_DEFINITIONS,
@@ -27,9 +28,11 @@ _FOUNDATION_ENTRA_IDENTIFIER_KEYS = (
     "entraAppObjectId",
     "entraServicePrincipalId",
     "entraAppIdUri",
+    "connectorResourceUri",
     "microsoftEntraIdentifier",
     "entraLoginUrl",
     "replyUrl",
+    "replyUrls",
     "workdaySamlEntityId",
     "scopeGuid",
     "signingCertificate",
@@ -307,6 +310,114 @@ def tenant_foundation_from_state(
     }
 
 
+def has_confirmed_entra_value(
+    container: Mapping[str, Any],
+    identifiers: Mapping[str, Any],
+    field: str,
+    identifier: str,
+) -> bool:
+    phase = (container.get("phases") or {}).get("entra") or {}
+    partial = (phase.get("administrator") or {}).get("partialEvidence") or {}
+    if partial.get("applicationId") != identifiers.get("entraAppId"):
+        return False
+    administrator = phase.get("administrator") or {}
+    if {field, "entraChecks"} & set(administrator.get("invalidFields") or []):
+        return False
+    if (
+        partial.get(field) != identifiers.get(identifier)
+        or (partial.get("entraChecks") or {}).get(field, {}).get("observedValue")
+        != identifiers.get(identifier)
+    ):
+        return False
+    for record in phase.get("evidence") or []:
+        if record.get("action") != "administrator-configuration-verified":
+            continue
+        check = (record.get("checks") or {}).get(field) or {}
+        if (
+            bool(identifiers.get(identifier))
+            and check.get("observedValue") == identifiers.get(identifier)
+            and (
+                str(check.get("provenance") or "").casefold(),
+                str(check.get("outcome") or "").casefold(),
+            )
+            in {
+                ("administrator-attestation", "confirmed"),
+                ("microsoft-graph", "verified"),
+            }
+        ):
+            return True
+    return False
+
+
+def has_confirmed_saml_identifiers(
+    container: Mapping[str, Any], identifiers: Mapping[str, Any]
+) -> bool:
+    return all(
+        has_confirmed_entra_value(container, identifiers, field, identifier)
+        for field, identifier in ENTRA_OBSERVED_IDENTIFIERS.items()
+    )
+
+
+def reopen_unconfirmed_saml_value(
+    container: dict[str, Any],
+    identifiers: Mapping[str, Any],
+    *,
+    field: str,
+    identifier: str,
+) -> None:
+    phase = (container.get("phases") or {}).get("entra")
+    if (
+        not isinstance(phase, dict)
+        or phase.get("status") != PhaseStatus.COMPLETE.value
+        or not (identifiers.get(identifier) or identifiers.get("entraAppId"))
+        or has_confirmed_entra_value(container, identifiers, field, identifier)
+    ):
+        return
+    administrator = phase["administrator"]
+    administrator["partialEvidence"] = {
+        **legacy_administrator_partial_evidence(
+            {**container, "identifiers": identifiers}, "entra"
+        ),
+        **administrator["partialEvidence"],
+    }
+    partial = administrator["partialEvidence"]
+    phase["evidence"].append({
+        "action": f"legacy-{field}-unconfirmed",
+        "provenance": "legacy-unconfirmed",
+        "savedValue": identifiers.get(identifier),
+        "previousCheck": copy.deepcopy(
+            (partial.get("entraChecks") or {}).get(field)
+        ),
+    })
+    partial.pop(field, None)
+    if isinstance(partial.get("entraChecks"), dict):
+        partial["entraChecks"].pop(field, None)
+    administrator["invalidFields"] = list(
+        dict.fromkeys([*administrator["invalidFields"], field])
+    )
+    administrator["substage"] = "collecting-evidence"
+    phase["status"] = PhaseStatus.ACTIVE.value
+    phase["validationProfiles"] = {}
+    for phase_id, downstream in container["phases"].items():
+        if phase_id in {"preflight", "entra"}:
+            continue
+        if downstream["status"] == PhaseStatus.COMPLETE.value:
+            downstream["status"] = PhaseStatus.ACTIVE.value
+            if downstream.get("administrator"):
+                admin = downstream["administrator"]
+                admin["partialEvidence"] = {
+                    **legacy_administrator_partial_evidence(
+                        {**container, "identifiers": identifiers}, phase_id
+                    ),
+                    **admin["partialEvidence"],
+                }
+                admin["substage"] = "collecting-evidence"
+        downstream["validationProfiles"] = {}
+    container["status"] = "in-progress"
+    if "deploymentStatus" in container:
+        container["deploymentStatus"] = "partially-configured"
+
+
 def _normalized_foundation_value(value: Any) -> Any:
     if isinstance(value, str):
         return value.strip().casefold()
@@ -350,6 +461,10 @@ def foundation_matches_current_entra(
             ):
                 return False
             continue
+        if key in {"workdaySamlEntityId", "connectorResourceUri", "replyUrl", "replyUrls"}:
+            if identifiers.get(key) != foundation_identifiers.get(key):
+                return False
+            continue
         if _normalized_foundation_value(identifiers.get(key)) != (
             _normalized_foundation_value(foundation_identifiers.get(key))
         ):
@@ -377,8 +492,10 @@ def legacy_administrator_partial_evidence(
         checks = administrator_evidence.get("checks") or {}
         certificate = identifiers.get("signingCertificate") or {}
         candidates = {
+            "entraChecks": checks,
             "applicationId": identifiers.get("entraAppId"),
             "replyUrl": identifiers.get("replyUrl"),
+            "applicationReplyUrls": identifiers.get("replyUrls"),
             "microsoftEntraIdentifier": identifiers.get("microsoftEntraIdentifier"),
             "loginUrl": identifiers.get("entraLoginUrl"),
             "nameIdSource": (
@@ -405,6 +522,10 @@ def legacy_administrator_partial_evidence(
                 certificate.get("validTo") if isinstance(certificate, Mapping) else None
             ),
         }
+        for field in ENTRA_OBSERVED_IDENTIFIERS:
+            observed = checks.get(field) if isinstance(checks, Mapping) else None
+            if isinstance(observed, Mapping):
+                candidates[field] = observed.get("observedValue")
     else:
         administrator_evidence = (
             evidence_by_action.get("administrator-response-validated") or {}

@@ -689,7 +689,8 @@ def test_connections_are_proven_before_runtime_apply() -> None:
         "**Microsoft Entra resource URL (Application ID URI) \\***"
         in text
     )
-    assert "Do not use the Entra application ID URI beginning with `api://`" in text
+    assert "`identifiers.connectorResourceUri`" in text
+    assert "Do not derive it from the tenant or SAML SP ID" in text
     assert "**Workday OAuth token URL \\***" in text
     assert "**Workday OAuth client ID \\***" in text
     assert "**SOAP base URL \\***" in text

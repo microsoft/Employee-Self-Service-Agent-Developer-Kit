@@ -198,11 +198,14 @@ This applies to all three federation guides below.
 
 3. **Configure tenant security.** Return to **Edit Tenant Setup - Security**.
    Enable **OAuth 2.0 Clients Enabled** and **SAML**. In SAML Setup, set the
-   exact Service Provider ID to
-   `http://www.workday.com/{workdayTenant}`. Do not use
-   `api://{entraAppId}` in that Workday field. Set the identity-provider SSO
-   service URL to the packet's exact **Login URL** and the sign-on redirect URL
-   to the packet's exact **Reply URL**.
+   Service Provider ID only for new setup; for existing SSO, record and
+   confirm the actual value against the administrator-confirmed Entra
+   Identifier in the packet. Never require a tenant-derived value or replace
+   healthy SSO to satisfy ADK. This field's role does not establish which
+   resource-URI aliases the connector supports. Confirm the identity-provider
+   SSO service URL matches the packet's exact **Login URL**. Preserve the
+   browser sign-on redirect; it need not equal an Entra Reply URL for the
+   connector's SAML-bearer path.
 4. **Reuse or register the employee API client.** First inspect the approved
    signed-in employee API client, if one exists. Reuse it only when its client
    **Client Grant Type** is **SAML Bearer**, its functional areas are exactly **Core
@@ -262,8 +265,9 @@ This applies to all three federation guides below.
 4. **Create the separate Microsoft Entra row.** Add a SAML identity-provider
    row with the packet's exact expected Microsoft Entra Issuer, select the new
    Entra-derived public key, set the exact Workday Service Provider ID, set the
-   identity-provider SSO service URL to the packet's **Login URL**, and set the
-   sign-on redirect URL to the packet's **Reply URL**. Do not copy the existing
+   identity-provider SSO service URL to the packet's **Login URL**. Configure
+   browser sign-on separately using the approved browser SSO configuration,
+   not an equality rule against Entra's Reply URLs. Do not copy the existing
    provider's Issuer, endpoints, or certificate.
 5. **Apply only the approved routing change.** For coexistence, assign the new
    Microsoft Entra row only to the approved target employee environment and
@@ -293,8 +297,9 @@ This applies to all three federation guides below.
     authentication-policy changes through the customer's approved process
     without changing routing for out-of-scope users.
 11. **Confirm final Entra-row values.** Verify the new Microsoft Entra row's
-    Issuer, Service Provider ID, identity-provider SSO URL, redirect URL,
+    Issuer, Service Provider ID, identity-provider SSO URL,
     selected certificate, and certificate expiration exactly match the packet.
+    Record and preserve the browser redirect separately.
 
 ### New Microsoft Entra federation handoff
 
@@ -313,8 +318,9 @@ This applies to all three federation guides below.
    Microsoft Entra issuer, select the newly created public key in **X509
    Certificate**, and set **Service Provider ID** to the packet's exact Workday
    Service Provider ID. Set the identity-provider SSO service URL to the
-   packet's exact **Login URL** and the sign-on redirect URL to the packet's
-   exact **Reply URL**. Confirm that the selected certificate dates exactly
+   packet's exact **Login URL**. Configure browser sign-on separately; do not
+   require its redirect to equal an Entra Reply URL for bearer setup.
+   Confirm that the selected certificate dates exactly
    match the packet's verified Entra certificate dates.
 4. **Configure tenant security.** Enable **OAuth 2.0 Clients Enabled** and
    **SAML**, save the tenant-security changes, and confirm that the new row is
@@ -342,8 +348,8 @@ This applies to all three federation guides below.
    run **Activate All Pending Authentication Policy Changes** before reporting
    the policy as activated.
 9. Confirm whether the enabled row's Issuer, Service Provider ID,
-    identity-provider SSO service URL, and sign-on redirect URL match the
-    expected values.
+    and identity-provider SSO service URL match the expected values. Record
+    the actual SP ID and existing browser redirect separately, without rewriting.
 
 Do not append these tasks to the shareable workbook handoff. The workbook
 already tells the administrator what to return and where to find it, so do not
@@ -374,8 +380,10 @@ The completed workbook must contain all required evidence below. Do not ask
 for these values as a sequence of separate chat or form questions:
 
 - confirmation that the enabled Microsoft Entra SAML row's Issuer, Service
-  Provider ID, identity-provider SSO service URL, and sign-on redirect URL
+  Provider ID, and identity-provider SSO service URL
   exactly match the expected values;
+- the actual Workday SP ID, not a value copied or derived by the kit;
+- the browser sign-on redirect if configured, independently of Entra Reply URLs;
 - confirmation that the Entra-derived certificate is selected;
 - confirmation that its displayed expiration date exactly matches the
   verified Entra expiration date;
@@ -406,9 +414,9 @@ comparison references for the workbook:
 [
   {
     "header": "SAML row settings",
-    "question": "In Workday, open Edit Tenant Setup - Security -> SAML Setup. On the enabled Microsoft Entra identity-provider row, do Issuer, Service Provider ID, identity-provider SSO service URL, and sign-on redirect URL exactly match {EXPECTED_ENTRA_ISSUER}, {EXPECTED_SERVICE_PROVIDER_ID}, {EXPECTED_ENTRA_LOGIN_URL}, and {EXPECTED_ENTRA_REPLY_URL}?",
+    "question": "In Workday, open Edit Tenant Setup - Security -> SAML Setup. On the enabled Microsoft Entra row, do Issuer, Service Provider ID, and identity-provider SSO service URL exactly match {EXPECTED_ENTRA_ISSUER}, {EXPECTED_SERVICE_PROVIDER_ID}, and {EXPECTED_ENTRA_LOGIN_URL}? Preserve the browser redirect; it need not equal an Entra Reply URL.",
     "options": [
-      { "label": "Yes, all four values match exactly" },
+      { "label": "Yes, issuer, SP ID, and SSO URL match exactly" },
       { "label": "No, one or more values are different" },
       { "label": "I'm not sure" }
     ],
@@ -525,14 +533,15 @@ in a common numeric or month-name format; the controller ignores any supplied
 time component.
 
 - an applicable Microsoft Entra branch plus
-  **Yes, all four values match exactly** ->
+  **Yes, issuer, SP ID, and SSO URL match exactly** ->
   `identityProviderOutcome: verified-entra-issuer`,
-  `enabledServiceProviderId: {EXPECTED_SERVICE_PROVIDER_ID}`,
-  `identityProviderSsoServiceUrl: {EXPECTED_ENTRA_LOGIN_URL}`, and
-  `signOnRedirectUrl: {EXPECTED_ENTRA_REPLY_URL}`;
-- a different or uncertain Issuer, Service Provider ID, SSO service URL, or
-  sign-on redirect URL -> stop for administrator remediation instead of
-  submitting successful evidence;
+  `identityProviderSsoServiceUrl: {EXPECTED_ENTRA_LOGIN_URL}`;
+- record `enabledServiceProviderId` from the actual Workday SP ID worksheet
+  cell, and `signOnRedirectUrl` from the independent browser redirect cell if
+  configured; never synthesize either from an Entra reference;
+- a different or uncertain Issuer, Service Provider ID, or SSO service URL ->
+  stop for administrator investigation rather than submitting successful
+  evidence. A different browser redirect alone is not a bearer-path blocker;
 - **The certificate transferred from the completed Entra handoff** ->
   `certificateSelectionOutcome: entra-signing-certificate-selected`;
 - matching certificate expiration date ->
@@ -631,14 +640,14 @@ For example:
 ```json
 {
   "identityProviderOutcome": "verified-entra-issuer",
-  "enabledServiceProviderId": "http://www.workday.com/{workdayTenant}",
+  "enabledServiceProviderId": "{ACTUAL_ADMINISTRATOR_VERIFIED_WORKDAY_SP_ID}",
   "certificateSelectionOutcome": "entra-signing-certificate-selected",
   "certificateValidityOutcome": "matches-verified-entra-certificate",
   "oauthClientId": "{non-secret Workday OAuth client ID}",
   "clientGrantType": "saml-bearer",
   "includeWorkdayOwnedScope": "yes",
   "identityProviderSsoServiceUrl": "{EXPECTED_ENTRA_LOGIN_URL}",
-  "signOnRedirectUrl": "{EXPECTED_ENTRA_REPLY_URL}",
+  "signOnRedirectUrl": "{EXISTING_HTTPS_BROWSER_SIGN_ON_REDIRECT}",
   "oauthTokenUrl": "https://{workday-host}/ccx/oauth2/{tenant}/token",
   "restBaseUrl": "https://{workday-host}/ccx/api",
   "soapBaseUrl": "https://{workday-host}/ccx/service",
@@ -654,6 +663,9 @@ For example:
   ]
 }
 ```
+
+Omit `signOnRedirectUrl` when no browser redirect is configured. Do not copy
+an Entra Reply URL into this field to satisfy SAML-bearer setup.
 
 The controller validates the verified Entra issuer, Service Provider ID, HTTPS
 endpoints, exact REST base suffix, certificate selection, and certificate-date
