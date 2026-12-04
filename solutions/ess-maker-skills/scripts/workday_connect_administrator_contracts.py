@@ -29,7 +29,7 @@ from workday_connect_entra_contracts import (
 from workday_connect_model import (
     ADMINISTRATOR_PARTIAL_FIELDS,
     ADMINISTRATOR_PHASES,
-    workday_saml_entity_id,
+    ENTRA_OBSERVED_IDENTIFIERS,
 )
 from workday_connect_workday_admin_contracts import (
     WORKDAY_API_CLIENT_OUTCOMES,
@@ -106,13 +106,19 @@ def validate_administrator_partial_evidence(
                     "Entra applicationIdentifierUris",
                     allow_empty=False,
                 )
-            if name == "applicationIdUri":
+            if name == "applicationSamlIdentifiers":
+                return _safe_string_list(
+                    value, "Entra applicationSamlIdentifiers", allow_empty=False
+                )
+            if name == "samlIdentifier":
+                return _safe_nonsecret_text(value, name)
+            if name in {"applicationIdUri", "connectorResourceUri"}:
                 return _application_id_uri(value)
             if name == "applicationReplyUrls":
                 reply_urls = _safe_string_list(
                     value,
                     "Entra applicationReplyUrls",
-                    allow_empty=False,
+                    allow_empty=True,
                 )
                 return [
                     _absolute_https_url(item, "Entra application Reply URL")
@@ -165,14 +171,7 @@ def validate_administrator_partial_evidence(
                     )
                 if name == "replyUrl":
                     reply_urls = available_fields.get("applicationReplyUrls")
-                    if (
-                        isinstance(reply_urls, list)
-                        and reply_urls
-                        and (
-                            _normalized_uri(normalized)
-                            not in {_normalized_uri(item) for item in reply_urls}
-                        )
-                    ):
+                    if not isinstance(reply_urls, list) or normalized not in reply_urls:
                         raise WorkdayConnectContractError(
                             "replyUrl is not present in the "
                             "administrator-provided application evidence."
@@ -201,12 +200,17 @@ def validate_administrator_partial_evidence(
         tenant = _required_text(scope, "workdayTenant", "Workday tenant")
         if name == "enabledServiceProviderId":
             observed = _required_text({name: value}, name, name)
-            expected = workday_saml_entity_id(tenant)
-            if _normalized_uri(observed) != _normalized_uri(expected):
+            expected = _required_text(
+                state.get("identifiers") or {},
+                "workdaySamlEntityId",
+                "Administrator-confirmed Entra SAML Identifier",
+            )
+            if observed != expected:
                 raise WorkdayConnectContractError(
-                    "Enabled Service Provider ID does not match the Workday tenant."
+                    "Enabled Service Provider ID does not match the confirmed Entra "
+                    "SAML Identifier."
                 )
-            return expected
+            return observed
         if name == "oauthTokenUrl":
             normalized = _https_url(value, "Workday OAuth token URL")
             _require_endpoint_path(
@@ -295,6 +299,8 @@ def validate_administrator_partial_evidence(
             "signOnRedirectUrl",
         }:
             normalized = _absolute_https_url(value, name)
+            if name == "signOnRedirectUrl":
+                return normalized
             expected_key = (
                 "entraLoginUrl"
                 if name == "identityProviderSsoServiceUrl"
@@ -348,19 +354,16 @@ def validate_administrator_partial_evidence(
             valid_fields[name] = validate_field(name, value)
         except WorkdayConnectContractError as exc:
             field_errors[name] = str(exc)
-    uri_check = (valid_fields.get("entraChecks") or {}).get("applicationIdUri")
-    if uri_check:
-        if (
-            "applicationIdUri" in valid_fields
-            and valid_fields["applicationIdUri"] != uri_check["observedValue"]
-        ):
-            valid_fields.pop("applicationIdUri", None)
+    for field in ENTRA_OBSERVED_IDENTIFIERS:
+        check = (valid_fields.get("entraChecks") or {}).get(field)
+        if not check:
+            continue
+        if field in valid_fields and valid_fields[field] != check["observedValue"]:
+            valid_fields.pop(field, None)
             valid_fields.pop("entraChecks", None)
-            field_errors["applicationIdUri"] = (
-                "Application ID URI does not match its observed evidence."
-            )
+            field_errors[field] = f"{field} does not match its observed evidence."
         else:
-            valid_fields["applicationIdUri"] = uri_check["observedValue"]
+            valid_fields[field] = check["observedValue"]
     combined = {
         **dict(administrator.get("partialEvidence") or {}),
         **valid_fields,

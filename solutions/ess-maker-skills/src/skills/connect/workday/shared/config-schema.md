@@ -161,8 +161,10 @@ one from the other or reject a configuration solely because they match:
 
 | Field                             | Meaning                                                     | Format                            |
 | --------------------------------- | ----------------------------------------------------------- | --------------------------------- |
-| `identifiers.workdaySamlEntityId` | Workday SAML Service Provider ID and connector resource URL | `http://www.workday.com/{tenant}` |
+| `identifiers.workdaySamlEntityId` | Administrator-confirmed Entra SAML Identifier, independently matched against the actual Workday SP ID | Exact observed value; no tenant-derived requirement |
 | `identifiers.entraAppIdUri`       | Entra exposed API Application ID URI                        | Exact administrator/Graph-observed URI; no forced prefix |
+| `identifiers.connectorResourceUri` | Connector resource URI, recorded independently of both identifiers above | Exact administrator/connector-owner-confirmed value; no assumed alias mapping |
+| `identifiers.replyUrls` | All captured Entra Reply URLs | Preserve the complete list; no default/first selection for bearer setup |
 
 `entraChecks.applicationIdUri` records `observedValue`, `provenance`, and
 `outcome` for the selected application and directory. An administrator
@@ -172,10 +174,26 @@ is supplied, it must contain the observed value. Missing evidence stays
 unknown and blocks Entra verification; never generate a URI or URI list.
 Multiple aliases do not authorize guessing which resource the connector uses.
 
+`entraChecks.samlIdentifier` and `entraChecks.connectorResourceUri` also carry
+`observedValue`, `provenance`, and `outcome`. The selected SAML Identifier must
+be a configured Identifier on the selected enterprise application, confirmed
+by the administrator; supplied `applicationSamlIdentifiers` must contain it.
+Do not silently change case or trailing slashes. The Workday response must
+independently capture `enabledServiceProviderId` and match it exactly.
+
+Workday's optional browser `signOnRedirectUrl` is not Entra's Reply URL/ACS.
+Preserve both and do not enforce equality for SAML-bearer setup. The legacy
+`replyUrl` field is only an explicitly selected browser ACS; when supplied,
+it must be in the captured registered Reply URL list. Never select one for the
+bearer path.
+
 Legacy saved identifiers remain unchanged until confirmed. Missing URI
 provenance reopens Entra confirmation and downstream completion, retaining
 existing evidence for revalidation. Tenant-foundation reuse requires the
-same confirmed URI evidence. An actual identifier change still invalidates
+same confirmed identifier/resource evidence. Missing legacy SAML or resource
+proof also reopens confirmation without inventing or rewriting values.
+Changed or invalidated observed values cannot inherit old confirmations.
+An actual identifier change still invalidates
 dependent state through the existing drift rules.
 
 ## Persistence rules
