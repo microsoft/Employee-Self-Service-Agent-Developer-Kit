@@ -5,11 +5,11 @@ origin is already known from preflight, but only the administrator can confirm
 whether the employee portal is that exact root URL or uses a separate path.
 Never infer `/sp`, `/esc`, or any other example.
 
-The URL question is plain chat text built by the controller: the current-task
-message (shown verbatim by the caller) already asked "What is the full HTTPS
-base URL ..." and the turn ended. This document runs after the Maker's typed
-reply. Never show the URL question as a question card or form, never reword
-or repeat the controller message, and never ask for credentials.
+The URL question is a typed input card built by the controller (pendingCard,
+title "Provide the URL of your ServiceNow employee portal", no options). The
+current-task message (shown verbatim by the caller) only explains why the URL
+is needed. This document runs after the Maker's typed answer in that card.
+Never reword or repeat the controller message, and never ask for credentials.
 
 Treat the Maker's reply as the administrator-confirmed value. Accept it as
 free-form text: a bare URL, a sentence that contains a URL, or a URL with a
