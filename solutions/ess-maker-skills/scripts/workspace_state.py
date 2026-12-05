@@ -14,7 +14,7 @@ import tempfile
 from typing import Mapping
 
 
-EXCLUDE_DIRS = {".baseline", ".checkpoints"}
+EXCLUDE_DIRS = {".baseline", ".checkpoints", ".agentbuilder"}
 EXCLUDE_FILES = {
     "snapshot.md", "_meta.json", ".component-map.json",
     ".evaluation-pending.json", ".evaluation-preview.json",

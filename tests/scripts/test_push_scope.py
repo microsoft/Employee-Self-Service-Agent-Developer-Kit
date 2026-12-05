@@ -103,6 +103,21 @@ def test_pending_inspection_neither_authenticates_nor_acknowledges(tmp_path, mon
     assert {path: path.read_bytes() for path in before} == before
 
 
+def test_pending_inspection_ignores_setup_agentbuilder_metadata(tmp_path):
+    root = _topic_workspace(tmp_path / "agent")
+    (root / "topics" / "B.mcs.yml").write_text("new", encoding="utf-8")
+    metadata = root / ".agentbuilder"
+    metadata.mkdir()
+    (metadata / "attach.json").write_text("{}", encoding="utf-8")
+    (metadata / "components.json").write_text("{}", encoding="utf-8")
+
+    assert workspace_state.inspect_pending_changes(root) == {
+        "modified": ["topics/A.mcs.yml"],
+        "new": ["topics/B.mcs.yml"],
+        "deleted": [],
+    }
+
+
 def test_pending_inspection_does_not_hide_unreadable_directories(tmp_path, monkeypatch):
     root = _topic_workspace(tmp_path / "agent")
     cause = PermissionError("A workspace directory cannot be read")
