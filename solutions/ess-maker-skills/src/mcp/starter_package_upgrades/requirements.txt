@@ -1,0 +1,6 @@
+# Starter Package Upgrades MCP server. The shared Maker Kit helpers it imports
+# also need the base install (scripts/requirements.txt).
+mcp>=1.29.0,<2.0.0
+pydantic>=2.0,<3.0
+requests>=2.32.0,<3.0
+urllib3>=2.2.0,<3.0

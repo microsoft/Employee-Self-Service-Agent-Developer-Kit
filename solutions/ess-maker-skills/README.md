@@ -660,6 +660,7 @@ first** when setup offers it, or run **`/planner`** directly.
 | `/discover`                 | Inventory tenant environments, agents, and integrations to ground the rollout in actual configuration         |
 | `/landing-page`             | Configure landing-page branding and content                                                                   |
 | `/org-announcements`        | Create and manage announcements for the selected ESS agent                                                    |
+| `/starter-package-upgrades` | Review and apply a starter package upgrade to the Dev agent's draft, resolving conflicts                      |
 | `/connect`                  | Choose an available integration                                                                               |
 | `/connect-workday`          | Connect the ESS HR agent to Workday                                                                           |
 | `/manage-topics`            | List current ISV topic-set states, or review and approve enabling or disabling sets                           |

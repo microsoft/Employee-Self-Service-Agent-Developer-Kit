@@ -15,6 +15,11 @@
       "args": ["server.py"],
       "cwd": "${workspaceFolder}/src/mcp/agentconfig_planner"
     },
+    "ess-starter-package-upgrades": {
+      "command": "{pythonExecutable}",
+      "args": ["server.py"],
+      "cwd": "${workspaceFolder}/src/mcp/starter_package_upgrades"
+    },
     "workiq-preview": {
       "command": "npx",
       "args": ["-y", "@microsoft/workiq@1.0.0", "mcp"]

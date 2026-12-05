@@ -516,7 +516,7 @@ Order of grounding sources (highest to lowest):
 3. `src/skills/` - kit-shipped skill instructions for /create, /update,
    /delete, /test, /scan, /evaluate, /push, /flightcheck,
    /backup-template-configs, /restore-template-configs, /org-announcements,
-   and landing-page configuration.
+   /starter-package-upgrades, and landing-page configuration.
 4. `src/reference/` (other subfolders) - additional kit-shipped guidance.
 5. Web fetch / general knowledge - only when none of the above answer the
    question and only after telling the user you're falling back.
@@ -720,6 +720,8 @@ the normal supported publication path and its separate approval.
 | Invoke any tool from the `ess-landing-page-config` MCP server                                           | `src/skills/landing-page-config/SKILL.md`                                               |
 | Create, edit, republish, archive, or manage organization announcements or bulletins                     | `src/skills/org-announcements/SKILL.md`                                                 |
 | Invoke any tool from the `ess-org-announcements` MCP server                                             | `src/skills/org-announcements/SKILL.md`                                                 |
+| Review or apply a starter package (template) upgrade, or resolve its conflicts                          | `src/skills/starter-package-upgrades/SKILL.md`                                          |
+| Invoke any tool from the `ess-starter-package-upgrades` MCP server                                      | `src/skills/starter-package-upgrades/SKILL.md`                                          |
 
 **Trigger phrases for connect:** "connect Workday", "set up Workday".
 
@@ -771,6 +773,16 @@ announcement reaches. Org Announcements are scoped to the authenticated tenant
 and selected deployed agent's required `titleId`. The tenant is token-derived;
 the title is not an audience group or author permission. Do not call an Org
 Announcements MCP tool from a generic flow.
+
+**Starter package upgrades invocation:** Before invoking ANY tool from the
+`ess-starter-package-upgrades` MCP server, or its command-line fallback, read
+and follow `src/skills/starter-package-upgrades/SKILL.md`. This applies when
+the user asks whether a starter package or template update is available, asks
+to upgrade to the latest starter package, or asks to resolve upgrade conflicts.
+An upgrade changes the selected Dev agent's draft only and needs the maker's
+explicit confirmation before it's applied. Never retry an apply; settle an
+uncertain result with the skill's check flow. Single-topic edits remain
+`/update`. Do not call a starter package upgrade MCP tool from a generic flow.
 
 **FlightCheck results rendering:** When presenting `/flightcheck` results (Step 3
 of `src/skills/flightcheck/SKILL.md`), read `results.json` from the executed run's

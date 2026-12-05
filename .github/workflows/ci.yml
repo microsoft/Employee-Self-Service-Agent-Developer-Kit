@@ -35,7 +35,7 @@ jobs:
     - name: Discover Python source paths
       id: discover
       run: |
-        candidates="solutions/ess-maker-skills/scripts solutions/ess-maker-skills/src/mcp"
+        candidates="solutions/ess-maker-skills/scripts solutions/ess-maker-skills/src/mcp solutions/ess-maker-plugins"
         paths=""
         for d in $candidates; do
           if [ -d "$d" ] && find "$d" -type f -name "*.py" 2>/dev/null | grep -q .; then
@@ -163,6 +163,43 @@ jobs:
         tests/setup/test_org_announcements_integration.py
         tests/setup/test_da_setup_router.py
         -q
+
+  starter-package-upgrades:
+    name: Starter Package Upgrades server and review app
+    runs-on: ubuntu-latest
+
+    # The core, CLI and plugin builder tests live under tests/scripts and run in
+    # script-tests. This job covers the MCP server and the committed review app,
+    # which makers run without Node: it rebuilds the app and fails if the output
+    # differs from what is committed.
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Set up Python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: '3.11'
+
+    - name: Install Python dependencies
+      run: >-
+        pip install
+        -r requirements-dev.txt
+        -r solutions/ess-maker-skills/scripts/requirements.txt
+        -r solutions/ess-maker-skills/src/mcp/starter_package_upgrades/requirements.txt
+
+    - name: Run server and review app tests
+      run: >-
+        python -m pytest
+        tests/mcp/test_starter_package_upgrades_server.py
+        tests/mcp/test_starter_package_upgrades_ui.py
+        -q
+
+    - name: Rebuild the review app and check for drift
+      working-directory: solutions/ess-maker-skills/src/mcp/starter_package_upgrades/app
+      run: |
+        npm ci --no-audit --no-fund
+        npm run build
+        git diff --exit-code -- ../ui
 
   flightcheck-tests:
     name: FlightCheck offline test suite

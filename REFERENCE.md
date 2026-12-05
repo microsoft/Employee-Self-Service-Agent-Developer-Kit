@@ -12,6 +12,7 @@ Reference content used directly by customers — topic YAMLs, template-config XM
 .github/                Repo-level CI, CodeQL, Dependabot, issue templates, labels
 solutions/
   ess-maker-skills/     Maker kit — plan rollouts and customize ESS in VS Code with Copilot
+  ess-maker-plugins/    GitHub Copilot plugins built from the maker kit (starter package upgrades)
   ess-flightcheck/      (planned) Standalone deployment-readiness validator
 samples/                Reference topics, template configs, evaluation test sets (peer to solutions/)
 LICENSE                 MIT

@@ -55,6 +55,7 @@ ORG_ANNOUNCEMENTS_MODULES = (
     "telemetry",
     "server",
 )
+STARTER_PACKAGE_UPGRADES_MODULES = ("server",)
 
 _UNSET = object()
 
@@ -152,4 +153,12 @@ def load_org_announcements_modules() -> dict[str, ModuleType]:
         MCP_ROOT / "agentconfig_org_announcements",
         ORG_ANNOUNCEMENTS_MODULES,
         "ess_mcp_org_announcements",
+    )
+
+
+def load_starter_package_upgrades_modules() -> dict[str, ModuleType]:
+    return load_mcp_modules(
+        MCP_ROOT / "starter_package_upgrades",
+        STARTER_PACKAGE_UPGRADES_MODULES,
+        "ess_mcp_starter_package_upgrades",
     )

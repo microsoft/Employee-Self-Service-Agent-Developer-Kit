@@ -408,6 +408,11 @@ def test_shipped_defaults_materialize_the_active_python_interpreter(
             "args": ["server.py"],
             "cwd": "${workspaceFolder}/src/mcp/agentconfig_planner",
         },
+        "ess-starter-package-upgrades": {
+            "command": os.path.abspath(sys.executable),
+            "args": ["server.py"],
+            "cwd": "${workspaceFolder}/src/mcp/starter_package_upgrades",
+        },
         "workiq-preview": {
             "command": "npx",
             "args": ["-y", "@microsoft/workiq@1.0.0", "mcp"],

@@ -1,0 +1,153 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+"""Synthetic starter package upgrade previews and fakes shared by the upgrade tests.
+
+The shapes follow the preview and apply contract this kit implements. They are
+local fakes; no test in this suite reaches a live service.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+import yaml
+
+from starter_package_upgrades.documents import Converters
+
+TOPIC_ID = "component:ess.topic.HandleConnectorErrors"
+INSTRUCTIONS_ID = "component:ess.gpt.default"
+CONNECTION_ID = "connection:ess_ServiceNowHRSD"
+VARIABLE_ID = "environmentVariable:ess_ServiceNowHRHelpUrl"
+
+CONNECTION_LIVE = {
+    "id": "cr-1",
+    "connectorId": "/providers/Microsoft.PowerApps/apis/shared_service-now",
+    "connectionReferenceLogicalName": "ess_ServiceNowHRSD",
+    "displayName": "Contoso employee HR ServiceNow connection",
+}
+CONNECTION_TEMPLATE = {**CONNECTION_LIVE, "displayName": "ESS HR ServiceNow HRSD Connection"}
+VARIABLE_LIVE = {
+    "id": "ev-1",
+    "schemaName": "ess_ServiceNowHRHelpUrl",
+    "displayName": "ServiceNow HR help URL",
+    "defaultValue": "https://hr.example.com/help",
+    "type": "String",
+}
+VARIABLE_TEMPLATE = {**VARIABLE_LIVE, "defaultValue": "https://hr.contoso.example/employee-help"}
+TOPIC_LIVE = {
+    "$kind": "DialogComponent",
+    "id": "topic-1",
+    "schemaName": "ess.topic.HandleConnectorErrors",
+    "displayName": "Handle Connector Errors",
+    "dialog": {"modelDescription": "Handles errors from the ServiceNow HRSD system connector"},
+}
+INSTRUCTIONS_LIVE = {
+    "$kind": "GptComponent",
+    "id": "gpt-1",
+    "schemaName": "ess.gpt.default",
+    "displayName": "Employee Self-Service",
+    "metadata": {"instructions": "#Core identity\nMaker instructions", "gptCapabilities": {"webBrowsing": False}},
+}
+INSTRUCTIONS_TEMPLATE = {
+    **INSTRUCTIONS_LIVE,
+    "metadata": {"instructions": "#Core identity\nTemplate instructions", "gptCapabilities": {"webBrowsing": False}},
+}
+
+
+def conflict(selection_id: str, schema_name: str, conflict_type: str | None = "ModifiedInBoth") -> dict[str, Any]:
+    return {"selectionId": selection_id, "schemaName": schema_name, "conflictType": conflict_type}
+
+
+def default_conflicts() -> list[dict[str, Any]]:
+    return [
+        conflict(TOPIC_ID, TOPIC_LIVE["schemaName"], "DeletedInPackage"),
+        conflict(INSTRUCTIONS_ID, INSTRUCTIONS_LIVE["schemaName"]),
+        conflict(CONNECTION_ID, CONNECTION_LIVE["connectionReferenceLogicalName"]),
+        conflict(VARIABLE_ID, VARIABLE_LIVE["schemaName"]),
+    ]
+
+
+def template_change_set() -> dict[str, Any]:
+    return {
+        "botComponentChanges": [{"$kind": "BotComponentUpdate", "component": copy.deepcopy(INSTRUCTIONS_TEMPLATE)}],
+        "connectionReferenceChanges": [
+            {"$kind": "ConnectionReferenceUpdate", "connectionReference": copy.deepcopy(CONNECTION_TEMPLATE)}
+        ],
+        "environmentVariableChanges": [
+            {"$kind": "EnvironmentVariableUpdate", "environmentVariable": copy.deepcopy(VARIABLE_TEMPLATE)}
+        ],
+    }
+
+
+def live_components(**overrides: dict[str, Any]) -> dict[str, Any]:
+    """The agent's current rows; pass topic=, instructions=, connection= or variable= to replace one."""
+    rows = {
+        "topic": TOPIC_LIVE,
+        "instructions": INSTRUCTIONS_LIVE,
+        "connection": CONNECTION_LIVE,
+        "variable": VARIABLE_LIVE,
+        **overrides,
+    }
+    return {
+        "botComponentChanges": [
+            {"$kind": "BotComponentUpdate", "component": copy.deepcopy(rows["topic"])},
+            {"$kind": "BotComponentUpdate", "component": copy.deepcopy(rows["instructions"])},
+        ],
+        "connectionReferenceChanges": [
+            {"$kind": "ConnectionReferenceUpdate", "connectionReference": copy.deepcopy(rows["connection"])}
+        ],
+        "environmentVariableChanges": [
+            {"$kind": "EnvironmentVariableUpdate", "environmentVariable": copy.deepcopy(rows["variable"])}
+        ],
+    }
+
+
+def preview_payload(
+    *,
+    conflicts: list[dict[str, Any]] | None = None,
+    clean: list[dict[str, Any]] | None = None,
+    update: bool = True,
+    current: str = "rev-1",
+    target: str = "rev-2",
+) -> dict[str, Any]:
+    return {
+        "updateAvailable": update,
+        "changeToken": "change-token-1" if update else None,
+        "sourcePackage": {
+            "packageId": "ess-hr",
+            "title": {"currentVersion": current, "targetVersion": target if update else current},
+            "template": {"currentVersion": "1.0.0", "targetVersion": "1.1.0" if update else "1.0.0"},
+        },
+        "cleanMerge": {"items": clean if clean is not None else [conflict("component:ess.topic.New", "ess.topic.New", None)]},
+        "conflicts": {
+            "items": default_conflicts() if conflicts is None else conflicts,
+            "changeSet": template_change_set(),
+        },
+        "actionRequired": {"items": []},
+    }
+
+
+def variable_change_set(default_value: str = "https://hr.example.com/help-v2") -> dict[str, Any]:
+    return {
+        "environmentVariableChanges": [
+            {"$kind": "EnvironmentVariableUpdate", "environmentVariable": {**VARIABLE_LIVE, "defaultValue": default_value}}
+        ]
+    }
+
+
+def _project_agent(row: dict[str, Any]) -> str:
+    return yaml.safe_dump(
+        {"displayName": row.get("displayName"), "instructions": row["metadata"]["instructions"]}, sort_keys=False
+    )
+
+
+def fake_converters() -> Converters:
+    """YAML round-trip stand-ins for the kit's Copilot Studio converters."""
+    return Converters(
+        project_topic=lambda row: yaml.safe_dump(row["dialog"], sort_keys=False),
+        topic_from_yaml=lambda text, _id: yaml.safe_load(text),
+        project_agent=_project_agent,
+        agent_from_yaml=lambda text, _name: yaml.safe_load(text),
+    )
