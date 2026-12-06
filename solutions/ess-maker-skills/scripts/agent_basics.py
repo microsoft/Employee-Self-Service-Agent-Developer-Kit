@@ -305,6 +305,50 @@ def _png(data: bytes, *, size: int | None = None) -> bytes:
     return _image(data, size=size, png_only=True)
 
 
+def _visual_logo(data: bytes) -> bytes | None:
+    _image(data)
+    with Image.open(io.BytesIO(data)) as image:
+        if getattr(image, "n_frames", 1) != 1:
+            return None
+        image.load()
+        rgba = ImageOps.exif_transpose(image).convert("RGBA")
+    bounds = rgba.getchannel("A").getbbox()
+    if bounds:
+        rgba = rgba.crop(bounds)
+    normalized = rgba.resize((64, 64), Image.Resampling.LANCZOS)
+    premultiplied = bytearray()
+    pixels = normalized.tobytes()
+    for offset in range(0, len(pixels), 4):
+        red, green, blue, alpha = pixels[offset : offset + 4]
+        premultiplied.extend(
+            (
+                red * alpha // 255,
+                green * alpha // 255,
+                blue * alpha // 255,
+                alpha,
+            )
+        )
+    return bytes(premultiplied)
+
+
+def _logos_equivalent(left: bytes, right: bytes) -> bool:
+    if _image(left) == _image(right):
+        return True
+    left_visual = _visual_logo(left)
+    right_visual = _visual_logo(right)
+    if left_visual is None or right_visual is None:
+        return False
+    differences = [
+        abs(left_value - right_value)
+        for left_value, right_value in zip(left_visual, right_visual, strict=True)
+    ]
+    return (
+        sum(differences) / len(differences) <= 8
+        and sum(difference > 32 for difference in differences) / len(differences)
+        <= 0.15
+    )
+
+
 def _image_file(path: str, *, size: int | None = None) -> tuple[str, bytes]:
     source = Path(path).expanduser().resolve()
     try:
@@ -704,7 +748,7 @@ def prepare(
         changes["name"] = desired["displayName"]
     if "logo" in desired:
         desired_logo = _decode(desired["logo"])
-        if _image(desired_logo) != (_image(current_logo) if current_logo else b""):
+        if not current_logo or not _logos_equivalent(desired_logo, current_logo):
             changes["logo"] = desired["logo"]
     agent_studio_url = _agent_studio_url(resolved_target)
     review_id = _digest(
@@ -1161,14 +1205,18 @@ def _verified_properties(
             actual_pixels = _image(actual_logo) if actual_logo else b""
             original_logo = plan["currentLogo"]
             original_pixels = _image(original_logo) if original_logo else b""
-            expected_pixels = _image(_decode(changes["logo"]))
+            expected_logo = _decode(changes["logo"])
         except AgentBasicsError as exc:
             property_issues["logo"] = {
                 "errorType": type(exc).__name__,
                 "reason": str(exc),
             }
         else:
-            if later_revision and actual_pixels == expected_pixels:
+            if (
+                later_revision
+                and actual_logo
+                and _logos_equivalent(actual_logo, expected_logo)
+            ):
                 results["logo"] = "saved"
             elif (
                 status_code is not None
@@ -1300,12 +1348,16 @@ def save(
             "writesDisabled": _writes_disabled(root),
             "writeStopIssue": write_stop_issue,
         }
-    results = {field: "unverified" for field in changes}
-    preserved = False
+    oversized_logo_rejected = status_code == 413 and "logo" in changes
+    results = {
+        field: "failed" if oversized_logo_rejected else "unverified"
+        for field in changes
+    }
+    preserved = oversized_logo_rejected
     read_back_issue: dict[str, Any] | None = None
     last_revision: int | None = None
     observed_state = None
-    for attempt in range(2):
+    for attempt in range(0 if oversized_logo_rejected else 2):
         _progress(
             "rechecking_saved_changes" if attempt else "verifying_saved_changes",
             properties=list(changes),
@@ -1447,8 +1499,8 @@ def save(
         if "logo" in changes and results["logo"] == "unverified" and observed_state:
             observed_logo = _logo(observed_state["bot"])
             if observed_logo:
-                source_matches = _image(observed_logo) == _image(
-                    _decode(changes["logo"])
+                source_matches = _logos_equivalent(
+                    observed_logo, _decode(changes["logo"])
                 )
                 path = _preview_image(
                     observed_logo, root, plan["reviewId"], "observed-color"

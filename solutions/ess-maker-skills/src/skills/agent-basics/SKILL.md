@@ -20,6 +20,15 @@ Use `scripts/agent_basics.py` for all service operations;
 do not write raw HTTP, local branding replacements, or AgentConfiguration
 name/icon update payloads. Instructions are outside this skill's scope.
 
+For name-only, logo-only and combined updates, do not show confirmation dialogs
+or ask the maker to approve or confirm the change before or after saving.
+An explicit update request authorizes only its specified target, properties
+and exact values. Ask only for missing or ambiguous input. Read-only requests,
+suggestions, dismissal and cancellation never authorize a write.
+Keep the visual preview, validation, snapshot protection and read-back checks.
+Do not treat removal of confirmation dialogs as permission to guess values,
+change targets, retry a write or clear an unresolved verification stop.
+
 ## Target and scope
 
 - Read `.local/config.json` and canonical `.local/setup/config.json`.
@@ -43,7 +52,8 @@ name/icon update payloads. Instructions are outside this skill's scope.
   When clarification is necessary, offer only verified candidates with their
   environment/gate context, plus **Set up another agent** and custom input.
   Do not invent candidates or ask for already-known target information.
-  Selecting a candidate resolves the target, not approval of a branding save.
+  Selecting a candidate resolves only the missing target; it does not turn a
+  read-only or suggestion request into an update.
 - The helper checks live native identity, exact ESS product registry membership,
   the selected Dev card, fetched bot ID/schema, and entity revision.
   Dev name and logo authoring do not require a published Dev configuration:
@@ -51,8 +61,8 @@ name/icon update payloads. Instructions are outside this skill's scope.
   return 404 until a Dev configuration has been published. Do not publish the
   agent just to enable a Dev preview or save.
   Names and logos are Dev-authored only. Decline direct Test/Prod edits,
-  even though the platform has independent gate-name bindings. Offer separately
-  reviewed Dev selection through the existing setup flow; never silently
+  even though the platform has independent gate-name bindings. Explain that
+  the maker can request the change in Dev; never silently
   substitute Dev or present its values as Test/Prod values.
 - Use `--quality-gate dev|test|prod` for read-only views; edits accept Dev only.
   Preserve the requested gate. Test/Prod views are discovered from the selected Dev
@@ -64,20 +74,15 @@ name/icon update payloads. Instructions are outside this skill's scope.
   property. Do not collect proposed values for an unsupported direct edit.
   Read-only current-state and historical recovery checks remain available;
   resuming a local stop does not enable Test/Prod authoring.
-  Offer the request-specific **Change ... in DEV** action below and
-  **Cancel and keep current settings**, with custom input and no selected
-  default, when
-  the Dev target is verified. Do not claim another agent exists without that
-  evidence. Confirming the switch authorizes target selection only; read Dev's
-  current values, validate the proposal and obtain separate save approval.
-  Cancelling keeps the current target and settings unchanged; do not switch
-  to Dev, prepare another proposal or reopen the question.
-  Carry forward the original operation and supplied name/files after the
-  approved Dev selection; do not make the maker repeat known inputs or the
-  original request. Resume at the Dev preview, not at a write. A mock's
-  "switch gate and try again" choice never replaces Dev-specific save approval.
-  After the request-specific **Change ... in DEV** selection, rejoin the ordinary direct-Dev edit flow,
-  not a separate gate-switch form. Resolve and verify the Dev target using
+  Explain the restriction in chat using the request-specific message below;
+  then use a structured target-selection question with the property-specific
+  DEV action and **Cancel and keep current settings**. This chooses a target;
+  it is not save approval or confirmation. Do not claim another agent exists
+  without evidence or switch targets automatically.
+  If the maker chooses the DEV action, carry forward the
+  original operation and supplied name/files without collecting them again.
+  Rejoin the ordinary direct-Dev edit flow, not a separate gate-switch form.
+  Resolve and verify the Dev target using
   existing setup context; ask about target selection only if it is unresolved.
   Read fresh Dev values for the requested properties and render the current
   settings table and any requested logo directly in chat before asking for
@@ -86,25 +91,38 @@ name/icon update payloads. Instructions are outside this skill's scope.
   Keep the original name-only, logo-only or combined operation; do not show
   an operation menu again. Ask only for missing values using the same simple,
   text-only questions as a direct Dev request. A name question contains only
-  the target summary and name requirements, never the logo or PNG requirements.
+  the name requirements, never repeated target details, the logo or PNG
+  requirements.
   For combined edits, collect the missing name and logo separately, then
-  validate, show the combined review in chat and obtain fresh explicit save
-  approval. If all values were supplied, proceed directly to validation and
-  review after the fresh read, without collecting them again.
+  validate, show the combined preview in chat and save the exact requested
+  values without a confirmation question. If all values were supplied,
+  proceed directly after the fresh read without collecting them again.
 
-Use the original requested properties in every part of the gate-restriction
-dialog, including its title, question and affirmative action. Replace
+Match the gate-restriction message to the requested properties. Replace
 `<selected gate>` with the actual requested TEST or PROD gate:
 
-| Request | Dialog title | Question | Affirmative action |
-| --- | --- | --- | --- |
-| Name only | Change agent name | Name changes are supported only in DEV, not directly in <selected gate>. Would you like to change the agent name in DEV instead? | **Change name in DEV** |
-| Logo only | Change agent logo | Logo changes are supported only in DEV, not directly in <selected gate>. Would you like to change the agent logo in DEV instead? | **Change logo in DEV** |
-| Both | Change agent name and logo | Name and logo changes are supported only in DEV, not directly in <selected gate>. Would you like to change the agent name and logo in DEV instead? | **Change name and logo in DEV** |
+| Request | Message |
+| --- | --- |
+| Name only | Name changes are supported only in DEV, not directly in <selected gate>. Request the name change in DEV to continue. |
+| Logo only | Logo changes are supported only in DEV, not directly in <selected gate>. Request the logo change in DEV to continue. |
+| Both | Name and logo changes are supported only in DEV, not directly in <selected gate>. Request the name and logo change in DEV to continue. |
 
-Use **Cancel and keep current settings** as the alternative in all three
-cases. Do not use "Review changes in Dev", ask about unrequested properties
-or imply that this selection saves anything. A logo-only redirect must not
+Match the target-selection option to the requested properties:
+
+| Request | DEV option |
+| --- | --- |
+| Name only | **Change name in DEV** |
+| Logo only | **Change logo in DEV** |
+| Both | **Change name and logo in DEV** |
+
+Use **Cancel and keep current settings** as the only alternative, with no
+selected default. Do not use **Yes, switch gate and try again**, **No, stay
+here**, or **Stay here**. Do not include **No settings have been changed.** in
+the question, message or options. Selecting Cancel uses the existing
+property-specific cancellation message and keeps the selected Test/Prod target.
+
+Do not ask about unrequested properties or imply that a gate restriction
+saved anything. A logo-only redirect must not
 ask for a name; a name-only redirect must not ask for a logo.
 
 - Dev renames use the existing protected native authoring path for enrolled and
@@ -133,7 +151,7 @@ ask for a name; a name-only redirect must not ask for a logo.
 
 Apply property-specific wording throughout the entire conversation, not just
 cancellation: loading, current-value tables, input questions, validation,
-gate/access errors, review, approval, conflicts, retries, recovery and results.
+gate/access errors, preview, conflicts, retries, recovery and results.
 Name-only requests mention only the name as the requested setting. Logo-only
 requests mention only the logo as the requested setting. Mention both only for
 a combined request or the bare command's initial operation selection.
@@ -148,9 +166,12 @@ Do not copy combined-example text into single-property responses. Use
 "Loading the current logo..." for logo-only reads and "Loading the current
 name..." for name-only reads. A shared service failure is reported for the
 requested property, without adding an unrequested property to the failure.
-Review and confirmation tables contain only the relevant requested rows.
-Use "Save this reviewed name change..." or "Save this reviewed logo change..."
-for single-property approval, not "both changes".
+For combined name-and-logo updates, show the current-settings table and
+validated current/proposed values and images in chat during processing. These
+process previews may remain in the transcript, but the final completion
+message must not repeat the table, values or images. For name-only or logo-only
+updates, do not show a current-settings or review table; keep the flow concise.
+Do not add a save-confirmation question for any requested property.
 
 For successful Dev view-only requests, match the closing invitation:
 
@@ -173,29 +194,41 @@ exactly which choice is unresolved and ask only for that information before
 preparing a write proposal. Reuse the known environment, gate, stable target,
 operation and supplied values; do not restart the entire operation menu.
 For example, clarify the agent without asking again for an already supplied
-replacement name. Resolving ambiguity is not approval to save. Candidate
-selection, a corrected value and a target switch all return to a fresh review.
+replacement name. Resolving ambiguity in a read-only request does not
+authorize a save. For an explicit update request, use clarified input only
+after a fresh preview and the existing target/state checks.
 
 Natural-language "agent name", "display name" and "displayName" requests are
 the same name-change operation; the single display label does not change
 intent recognition. "Rename the test quality gate agent" already identifies
 Change name and Test, including in a new chat. After the completed-setup gate,
-decline the direct Test edit and offer separate Dev selection; do not ask for a
+decline the direct Test edit and explain that Dev is required; do not ask for a
 replacement name. For supported Dev edits with missing input, ask only for the
 new display name; do not show the operation menu or ask for the gate again.
 Do not replace the request with a generic help response.
 Reuse completed saved setup; never infer the new name from another chat.
 Before collecting a missing name or correcting a rejected name, establish the
 current name with `python scripts/agent_basics.py view --name-only` if it is not
-already known for this target. Keep it visible during correction. This read
-does not inspect or preview images. An explicit logo/combined request uses
-`view` to establish its current values before collecting input.
+already known for this target. For a name-only Dev update, use that result
+internally and proceed concisely to the requested input or save; do not render
+a current-settings table or add a current-name, gate or environment summary.
+This read does not inspect or preview images. An explicit logo/combined request
+uses `view` to establish its current values before collecting input.
+
+Parse and retain a replacement name already supplied in the maker's rename
+request. A supplied name is not missing input, even when it fails local
+validation. Do not ask **What new agent name would you like?** before
+validating that supplied value. If it is valid, proceed directly to preview
+and save. If it is invalid, open only the correction question with the relevant
+validation reason; do not ask for the same name twice.
 
 For a bare `/agent-basics`, first read and show the actual current name and logo
 for the selected target, with its environment and gate. For a read-only Test/Prod
-view, offer the separately reviewed Dev selection described above, not editing
+view, explain that an edit requires an explicit Dev request, not editing
 choices. No editable properties in that gate is an authoring restriction, not
 evidence that its current values failed to load.
+Current-value reads never require maker verification. Fetch the values from the
+service and show the returned name and logo directly.
 For Dev, use a structured question to offer **Change name
 only**, **Change logo only**, **Change both name and logo**, and **Cancel and keep
 current settings**, with a custom-answer input and no selected default.
@@ -259,10 +292,20 @@ Do not call a value verified while it is still loading. Once returned, present
 the current values before offering options. A name-only request retains its
 image-free read and shows name-only loading text.
 
-When both requested properties are readable, show a compact current-settings
-table with **Agent name**, **Agent logo**, **ALM gate** and **Environment**, using
-the actual image preview inside the **Agent logo** value cell for a present
-logo, not below the table. A confirmed empty value remains
+For a combined Dev update request, introduce the current-values table with:
+
+> Sure! I can assist you changing the agent name and logo. First, here are the current values:
+
+Use this introduction only for the combined update flow, not name-only,
+logo-only or view-only requests. Do not ask the maker to verify or confirm
+service-returned current values. Do not say that the values will be shown
+"for your approval before saving" or otherwise imply a confirmation step.
+
+For a combined Dev update, when both requested properties are readable, show a
+compact current-settings table with only **Agent name** and **Agent logo**.
+Do not include **ALM gate** or **Environment** rows in this update flow. Use the
+actual image preview inside the **Agent logo** value cell for a present logo,
+not below the table. A confirmed empty value remains
 in the table as **No display name has been set** or **No logo has been set**;
 it can be added in Dev. If only one property is readable, show that value or
 image with the selected target and explain the other property's failure
@@ -272,7 +315,7 @@ Explain which reads failed and the returned reasons, and offer a read-only
 recheck later; do not invent a cause or offer edits to either failed property.
 For a successful view-only request, explain the next available action without
 starting an edit: Dev supports changing the requested name and/or logo; Test/Prod
-requires separately reviewed Dev selection.
+requires an explicit update request targeting Dev.
 
 For a successful combined current-state-only Dev view, use this final-response
 layout. Replace the placeholders with fresh returned values, including the
@@ -299,8 +342,8 @@ combined view, both closing sentences are mandatory user-facing copy,
 not an optional follow-up offer. Do not paraphrase or shorten them. Before
 sending, check that the final reply ends with **Let me know if you want to do
 that.**; do not stop after describing what can be changed.
-For Test/Prod, show the actual logical gate and offer separately reviewed Dev
-selection instead of this Dev editing message. Name-only reads omit the logo
+For Test/Prod, show the actual logical gate and explain that updates require
+an explicit Dev request instead of this Dev editing message. Name-only reads omit the logo
 row and image; logo-only reads do not add an unrequested name. Keep the existing
 empty-value and failed-read handling rather than implying that a missing or
 unreadable property is a successfully retrieved image.
@@ -372,8 +415,7 @@ save and readback results, not assumed from local validation.
 If the target or requested value is ambiguous or missing, use a separate
 structured clarification with free-form input for a new `displayName` or
 agent URL before preparing a proposal. Do not invent a name, use a page title
-as the replacement name, or use the save-approval choices to collect
-these inputs.
+as the replacement name, or ask for confirmation of already supplied values.
 Treat a proposed name such as "Dev", "Test" or "dev1" as a display-name value,
 not a request to change gates. Explain in its review that this changes the
 display label, not the current gate or fixed schema identity.
@@ -382,11 +424,24 @@ the exact confirmed rule, and offer correction, suggestions or cancellation.
 Do not invent a server length or character rule. Use a confirmed service
 validation reason when offering corrections; a locally readable suggestion
 is not guaranteed to be accepted by the service.
-A selected suggestion becomes a new proposal requiring review, not a save.
+A selected suggestion supplies the requested value; validate it before saving
+only when the maker requested an update, not merely suggestions.
+Before invoking `preview` or any other helper command, validate the proposed
+name locally for the ADK-known rules: reject an empty value, a whitespace-only
+value or a value longer than 30 characters. Reopen the existing name-input
+question with the relevant concise correction. For whitespace-only input, use:
+
+> The name contains only spaces. Enter a nonblank name of 30 characters or fewer.
+
+Do not run a helper command for these locally detectable errors, so no
+validation command/output is produced for the rejected value. Do not follow
+the correction with **Your DEV agent is still named <current name>. Nothing has
+changed.** or equivalent unchanged-state reassurance; the current name remains
+available in the existing context.
 For a name longer than 30 characters, show the validation error and collect a
 shorter name through the existing name-input correction flow. Preserve any
 supplied logo, but do not save any part of a combined proposal until its name
-is valid and the revised proposal has fresh approval. Allow keeping the current
+is valid and the revised proposal has a fresh preview. Allow keeping the current
 settings or cancelling. Do not silently shorten the name or add a new dialog
 step. Apply the limit only to proposed names; an existing longer name can still
 be viewed or retained during a logo-only edit.
@@ -407,32 +462,33 @@ write to any requested property. Offer local validation only or a revised
 supported proposal requiring fresh review; never silently drop an asset,
 substitute a resized source, or patch a package as a workaround for native ALM.
 
-Display `proposed.logoPreviewMarkdown` and actual `proposed.logoDetails` in
-the normal chat review. Current and proposed previews use matching 192x192
+Use `proposed.logoPreviewMarkdown` and actual `proposed.logoDetails` for
+internal validation only. Current and proposed previews use matching 192x192
 display canvases, including upscaling small images. The helper preserves
 aspect ratio with transparent padding; do not stretch or crop the source in
 chat, replace its reported dimensions with the display size, or show the
 original file instead of the returned preview. This is a source review, not
 a prediction of the service's square resize. PNG display copies never change
 the uploaded bytes or the maker's original file. Static display copies
-do not prove animation playback. Explain that the service may resize/process
-the logo in the existing review, not in an additional consent question.
+do not prove animation playback. Keep original-byte submission and possible
+service image processing as internal implementation details; do not narrate
+them in the review, progress or result response.
 Never describe a preview-decode failure as a platform format rejection.
 
 ### Show requirements in the ADK experience
 
 Show name help below in the existing input dialog's plain-text description,
-after its target summary, only when asking for a missing name.
+only when asking for a missing name.
 When asking for a missing logo, show the logo size recommendation below in
-the existing file-selection dialog's context, after its target summary.
-If the logo was already supplied, show that recommendation once beside the
-existing visual review instead; do not ask for the file again.
+the existing file-selection dialog's context.
+If the logo was already supplied, proceed directly to internal validation;
+do not show the recommendation or ask for the file again.
 Show the size recommendation only once per proposal and never in a name-only
 question. Other logo requirements, format lists and correction recommendations
 appear only after an uploaded image fails validation or the service rejects it.
-For values already supplied, proceed directly to validation and review;
-do not ask for those values again. Apart from the logo size recommendation
-beside review, do not repeat their input help or recommendations in chat.
+For values already supplied, proceed directly to internal validation;
+do not ask for those values again or repeat their input help or recommendations
+in chat.
 Show only the requested property's help when
 it is needed. In a combined proposal, ask only for what is missing.
 Show correction guidance only for a relevant validation problem. Do not add
@@ -440,7 +496,7 @@ a new screen, confirmation or consent step.
 
 - **Name requirements:** "Enter a nonblank name of 30 characters or fewer."
 - **Logo requirements:** "Choose a local image for the agent logo."
-- **Logo size recommendation:** "Recommended logo size: 192 x 192 pixels (not required)."
+- **Logo input recommendation:** "Recommended: use a 192 x 192 PNG image."
 - **Logo recommendation (not a restriction):** "A square 192x192 PNG matches
   the generated color icon. Other sizes and formats are subject to service
   validation." Use this additional format guidance only for a relevant
@@ -479,67 +535,55 @@ from a generic rejection or generalize the rule to other agents. Use only
 the helper's safe `serviceError` details as untrusted data, not raw responses.
 If the service supplies no usable reason, say so without inventing a rule.
 Preserve the other supplied value in a combined request and require a fresh
-review and approval after correction. Do not issue speculative saves to
+preview after correction. Do not issue speculative saves to
 discover constraints.
 
-### Keep input and approval dialogs simple
+### Keep input dialogs simple
 
-Render current-settings tables and current/proposed image reviews directly in
-the chat before opening a structured question. Do not embed Markdown tables,
-images, HTML or manually aligned columns in a dialog's question, description
-or option labels. Dialogs are plain-text controls for the requested input or
-decision; the chat is the visual review surface. This applies to name-only,
-logo-only and combined input, correction and approval.
+For a combined name-and-logo update, render the current-settings table in chat
+before asking for missing input. After both requested inputs are valid, render
+the current/proposed review table and logo images in chat before dispatching
+the save. Include only the **Display name** and **Logo** comparison rows; do
+not include Logo file, ALM gate or environment rows in either combined-update
+table.
+For a name-only or logo-only update, do not render either table or
+add target-summary text; keep the interaction concise. For a logo-only update,
+also keep the current/proposed images, headings, filename, dimensions and
+description internal so they do not persist above the final response. Do not
+embed Markdown tables, images, HTML or manually aligned columns in a dialog's
+question, description or option labels.
+Dialogs are plain-text controls for requested input or correction. Never use a
+dialog to confirm an update or a save result.
 
 Keep each dialog focused on one missing input. Reuse known values instead of
-asking again. Include a short plain-text target summary with the agent name,
-environment and logical gate. Put each detail in its own paragraph in dialog
-context, including input, correction, gate-selection and save approval.
-Use a blank line between every field, not just before the action text.
-Single newlines can render as spaces; do not rely on them for layout.
-Use actual paragraph breaks, not literal backslash text, semicolons, pipes
-or an inline list. Include a selected filename or new name only when applicable.
+asking again. For a combined update, the chat table already establishes the
+agent name, current logo, environment and logical gate. Do not repeat those
+values in name/logo input or correction dialogs. Put only the requested input
+guidance or validation reason in the dialog `message`. Include a selected
+filename or proposed name only when it is necessary to explain a validation
+error.
 In VS Code `vscode_askQuestions`, use `header` for the short title, `question`
-for the concise action, and `message` for the target details. Do not put the
-target block into `question` or an unsupported question-level `description`
-field. The supported `message` body renders Markdown paragraphs; keep their
-content plain text, without tables, images or HTML.
-Keep existing helper-returned Studio confirmation dialogs verbatim.
-Preserve their wording and choices when adapting to the host's tool schema.
-In VS Code, map `logoConfirmation.dialog.title` to `header`,
-`logoConfirmation.dialog.question` to `question` and
-`logoConfirmation.dialog.description` to `message`, not an unsupported
-question-level `description`. Keep the exact returned agent URL in its own
-paragraph.
-
-Logo-only approval context template for `message`:
+for the concise action, and `message` for the input guidance. Do not use an
+unsupported question-level `description` field. Keep the content plain text,
+without tables, images or HTML.
+Name-input context template for `message`:
 
 ```text
-Agent: <current agent name>
-
-Environment: <environment name>
-
-Gate: DEV
-
-Selected image: <filename>
-
-See the visual review in chat.
+Enter a nonblank name of 30 characters or fewer.
 ```
 
-VS Code logo-only approval tool-call template (JSON newline escapes decode
+VS Code name-input tool-call template (JSON newline escapes decode
 to actual paragraph breaks; do not double-escape them):
 
 ```json
 {
   "questions": [
     {
-      "header": "Change agent logo",
-      "question": "Save this reviewed logo change to the DEV draft? This does not publish.",
-      "message": "Agent: <current agent name>\n\nEnvironment: <environment name>\n\nGate: DEV\n\nSelected image: <filename>\n\nSee the visual review in chat.",
+      "header": "Change agent name",
+      "question": "What new agent name would you like? Enter a nonblank name.",
+      "message": "Enter a nonblank name of 30 characters or fewer.",
       "allowFreeformInput": true,
       "options": [
-        {"label": "Yes, change it"},
-        {"label": "Provide a different file"},
         {"label": "Cancel and keep current settings"}
       ]
     }
@@ -547,30 +591,55 @@ to actual paragraph breaks; do not double-escape them):
 }
 ```
 
-For name-only approval, replace the selected-image line with
-`New name: <requested name>` and use the name-specific save question.
-For combined approval, include both value lines and the combined save
-question. Omit unknown or irrelevant fields rather than inventing values.
-Preserve the blank line between fields in every variant. Other hosts use
-their documented rich-text context equivalent, not a whitespace-collapsing
-plain description; do not invent unsupported tool fields.
+For logo input, replace the name-requirements paragraph with the logo size
+recommendation and ask only for the missing file. Combined requests collect
+each missing value separately. Omit unknown or irrelevant fields.
+Keep each message concise and limited to the input guidance. Other hosts use
+their documented input-context equivalent; do not invent unsupported fields.
+Every initial, replacement, correction or retry dialog that asks for a logo
+attachment or local image path must include this exact message:
+**Recommended: use a 192 x 192 PNG image.** This mandatory dialog message is a
+recommendation, not an input restriction; do not change validation behavior.
+VS Code logo-input tool-call template:
+
+```json
+{
+  "questions": [
+    {
+      "header": "Change agent logo",
+      "question": "Provide a local image file or its path.",
+      "message": "Recommended: use a 192 x 192 PNG image.",
+      "allowFreeformInput": true,
+      "options": [
+        {"label": "Cancel and keep current settings"}
+      ]
+    }
+  ]
+}
+```
+
+The cancel option is required for every missing or corrected name/logo input;
+do not replace it with description text saying that cancellation is available.
 For input questions:
 
 - New agent name: "What new agent name would you like? Enter a nonblank name."
   Do not include PNG instructions in this question. Put the name requirements
-  in the dialog context (`message` in VS Code), after the target summary.
+  in the dialog context (`message` in VS Code), without repeating table values.
   Show the 30-character maximum when collecting a missing or corrected name
   for name-only or combined edits, not for logo-only edits or already supplied
   valid names.
 - New agent logo: "Provide a local image file or its path." Show the logo size
-  recommendation in the dialog context, after the target summary.
+  and PNG recommendation in the dialog context without repeating the agent name,
+  current logo, environment or gate.
   Do not add logo requirements or format lists before an invalid upload.
   Include short path-copy guidance only when needed in the current host.
 
 For combined edits, collect only the missing name and logo inputs in separate
 focused questions; do not duplicate the settings table in either question.
-An input question is not save approval. Retain the existing cancellation and
-custom-answer handling.
+Do not follow an input answer with a confirmation question. Retain the existing
+cancellation and custom-answer handling.
+Keyboard navigation must work; announce validation/conflict messages and
+applying/checking results in text, not color alone.
 
 For logo input, accept a local chat attachment, the host's add-file control or
 a local path without a preceding readability or service-processing explanation.
@@ -598,7 +667,7 @@ An attachment must expose a readable local source to the helper. If it does
 not, explain that limitation and request the local path instead; do not save
 from an image description or fabricate a file. State an invalid file's observed
 dimensions/format when available, alongside the required correction. Replacing
-it returns to validation and a fresh review; it never reuses prior approval.
+it returns to validation and a fresh preview with a new snapshot token.
 
 An unread or invalid property must not be written. Explain what needs correcting
 and allow an independent valid/readable property to proceed in a separate
@@ -606,12 +675,12 @@ preview, only with the maker's agreement. Never silently drop a combined request
 For a combined request with one invalid proposal, retain the other supplied
 value and offer **Correct the invalid value**, **Review name only** or
 **Review logo only** as applicable, and **Cancel and keep current settings**.
-Narrowing the request starts a fresh single-property review and requires its
-own explicit approval; it does not immediately save the valid property.
+Narrowing the request requires the maker's explicit choice of that narrower
+update and a fresh single-property preview, not a confirmation dialog.
 If that property is then saved and the maker later corrects the other one,
-review and approve only the remaining change against fresh current values.
+preview and save only the remaining requested change against fresh current values.
 Do not repeat or roll back the confirmed success. Illustrative completion
-screens do not waive review, approval or read-back.
+screens do not waive validation or read-back.
 Only the bot/GPT display names are rename targets; descriptions, instructions,
 pinned logic and other component settings remain unchanged.
 Do not inspect or preview images, collect image inputs, discuss
@@ -621,15 +690,15 @@ part of rename validation or recovery. ADK itself does not resize or replace
 the logo. Explicit logo/combined edits still require review of valid supplied
 assets, but never a separate image-processing question.
 
-At every input, validation and correction step before save approval, allow
+At every input, validation and correction step before dispatch, allow
 **Keep current settings** or **Cancel**. Do not force a replacement name or file
 to exit. Discard the pending proposal and clean up its review copies, retaining
 the current service settings and the maker's original source files. A cancelled
 combined proposal changes neither property. Continuing without customization
-does not require save approval or publication.
+does not require a confirmation question or publication.
 Treat a host-reported Esc dismissal or closed question as cancellation, not
 submission of the highlighted choice. Do not reopen the question automatically.
-Confirm the identified target using context and acknowledge only the requested
+Use the identified target context and acknowledge only the requested
 properties in the cancellation message:
 
 | Cancelled request | Message |
@@ -645,7 +714,7 @@ acknowledge the confirmed success and cancel only the remaining proposal;
 do not claim that a saved property is unchanged. Do not claim to have restored
 or re-saved old values.
 
-## Preview and explicit approval
+## Preview and requested save
 
 Run the matching command with only requested arguments, quoting exact values and
 local paths using the host shell's argument-escaping rules:
@@ -674,13 +743,14 @@ save, including sign-in and service retries. On a timeout, report the last stage
 and the returned diagnostic rather than waiting indefinitely. Do not start a
 second command while the first is running. If the maker cancels the chat, stop
 the running command before continuing; chat cancellation alone may leave it alive.
-An interrupted save is unverified: preserve the pending-write marker and follow
-reviewed recovery, never automatically retry it. A stopped preview made no save;
-a fresh preview can reuse the maker's inputs, but still requires new approval.
-If `writesDisabled` is true, keep this review read-only. When
-`logoConfirmation` is available, use **Confirm an uncertain update in Copilot
-Studio** below; otherwise use **Stop and reviewed recovery**. Do not offer
-ordinary save approval while a pause remains.
+An interrupted save is unverified: preserve the pending-write marker and do not
+repeat that write automatically. A stopped preview made no save; a fresh preview
+can reuse the maker's inputs only for an explicit update request.
+If `writesDisabled` is true, use the automatic read-only recovery below. A
+logo-only exact-match uncertainty with readable current state may be resumed
+automatically; identity, preservation, access and unreadable-state failures
+remain blocked. Never ask for confirmation or use a confirmation answer to
+clear recovery state.
 Show the selected product, tenant/environment, stable bot ID and authoring
 quality gate and actual current and proposed requested values.
 Present a single **Display name** with its current and
@@ -695,65 +765,43 @@ The displayName is not the ESS product identity.
 Quote displayName values with JSON escaping where needed so whitespace or
 nonprinting characters are not hidden in the current/proposed review.
 
-For logo requests, display **every supplied source file** using the returned
-display copy and the host image-viewing tool, alongside the returned current source preview. When the
-current source is confirmed absent, label it as no current logo rather than
-inventing an image. Show dimensions and a concise text description for
-accessibility. This reviews the authoring source, not a rendered package or
-proof of employee-visible branding. Paths, filenames and hashes alone are not
-an image preview. If the host cannot render an image, stop the logo write and
-explain; name-only may proceed with separate consent.
-Use distinct **Current logo** and **Proposed logo** labels and preserve that
-reading order. Keep target, labels, full values and next actions usable in light,
-dark and high-contrast themes and when zoomed; do not require theme-specific
-assets or rely on color or the image alone for identification.
+For logo requests, validate every supplied source file through the helper.
+For a combined name-and-logo update, render the returned current and proposed
+logo previews in update chat with distinct **Current logo** and **Proposed
+logo** labels, including the returned filename, dimensions and concise
+accessible description. For a logo-only update, keep those preview details
+internal and proceed directly to the concise result. If validation cannot
+decode the image, stop the logo write and explain; name-only may proceed under
+the existing partial-result rules.
 
-After showing the target, current/proposed values and
-Dev-draft-only consequence in chat, use the host's structured question control.
-Keep the approval dialog text-only: summarize the selected agent, environment,
-DEV gate and requested new name and/or selected logo filename, as applicable.
-For combined approval, state "Save these reviewed changes to the DEV draft?
-This does not publish." For a single property, use "Save this reviewed name
-change to the DEV draft? This does not publish." or "Save this reviewed logo
-change to the DEV draft? This does not publish." as applicable.
-Refer to the visual review in chat instead of repeating its table or images
-inside the dialog. Preserve full requested names without truncation and use
-the matching property-specific choices below:
-
-| Proposal | Choices |
-|---|---|
-| Name only | **Yes, change it**, **Edit name**, **Cancel and keep current settings** |
-| Logo only | **Yes, change it**, **Provide a different file**, **Cancel and keep current settings** |
-| Both | **Yes, change both**, **Change name only**, **Change logo only**, **Cancel and keep current settings** |
-
-In VS Code, use `vscode_askQuestions` with `allowFreeformInput: true` and
-the matching choices, initially unselected. Other supported hosts use the
-equivalent structured question tool. Selection alone is not approval: only
-submission of the explicit affirmative choice for this review approves saving.
-A custom answer never authorizes a write; clarify or revise the proposal and
-review it again. The initial edit request, a generic yes, a digest, a dismissed
-panel or a previous target's approval does not approve a new review.
-Keyboard navigation must work; announce validation/conflict messages and
-applying/checking results in text, not color alone.
-
-**Edit name** and **Provide a different file** return to input, validation and
-a fresh review. In a combined proposal, selecting only name or only logo changes
-the proposal: show the revised current/proposed property and retained value,
-then obtain new approval. Retain the other valid input when one needs correction;
-never apply it automatically. Keeping current settings or cancelling before
-dispatch acknowledges the selected target and that nothing was changed.
+After internal preview validation, save the exact values from the explicit
+update request.
+Do not pause for a confirmation message, approval choice or dialog.
+For a combined update, do not send validation-only or preservation narration
+after the preview. Dispatch the protected save immediately and use the exact
+verified combined-completion layout below for the final result.
+If a value or target is still missing, ambiguous or invalid, ask only for that
+input and validate it; do not turn clarification into a separate confirmation.
+Retain supplied values and the requested scope. Never silently narrow a combined
+update or save an invented replacement. Keeping current settings or cancelling
+before dispatch ends the request without writing.
+For an explicitly narrowed combined request, run a fresh internal preview and
+save only the remaining requested property. Preserve full requested names
+without truncation; do not render revised current/proposed values.
 
 The `reviewId` binds target, quality gate, ALM family, workspace selection,
 service snapshot, requested values and exact supplied source bytes. Do not
 compute or alter it.
-On the submitted affirmative choice, rerun the exact proposal with
-`save --approval REVIEW_ID`:
+For the explicit update request, rerun the exact proposal with
+`save --approval REVIEW_ID`. This CLI argument is an internal snapshot-binding
+token, not a user-facing confirmation step. Use only the freshly returned
+`reviewId` for the same target, values and original file bytes:
 
 ```text
 python scripts/agent_basics.py save --name "People Support" --approval REVIEW_ID
 ```
 
-Retain the exact `--logo` or `--color` argument for an approved logo/combined request.
+Retain the exact `--logo` or `--color` argument for the requested logo/combined update.
 Only Dev proposals can be saved. Read-only Test/Prod or historical recovery
 approvals never authorize an edit. The operation does not publish or promote.
 The helper rechecks identity, read access and state and compares the reviewed
@@ -764,10 +812,16 @@ token and only the GPT display-name change. The helper refreshes the reviewed
 snapshot before writing, and the service revision checks protect a subsequent
 race. Show property-specific application progress, followed by checking the
 saved configuration; local validation is not a completed change.
+Do not narrate source-byte handling, possible image processing, DEV-draft scope
+or publication status before or during the save. Run the protected save
+directly and report only its final result. Keep the existing property-specific
+publication sentence in the final result only. Never say **Applying your
+approved logo** or **Save approved logo**; there is no user approval step.
 Do not bypass these checks or retry a write yourself.
 
-On `review_again`, the prior approval is invalid: clean up the old review,
-run a new preview, show refreshed state and require explicit approval again.
+On `review_again`, the snapshot token is invalid: clean up the old review,
+report the conflict and stop the current update without another save.
+The maker may issue a new update request; do not open a confirmation dialog.
 Explain a service conflict without guessing that another maker caused it.
 Do not announce a newly observed name or logo until the refreshed read returns
 it, and do not automatically repeat the conflicted write.
@@ -779,32 +833,46 @@ After dispatch, do not promise cancellation, undo or restoration of old values.
 
 ### Keep update-result messages concise
 
-Do not lead with "Logo change remains unverified", "does not meet the approved
-source" or "does not exactly match the approved source". For an eligible
-Copilot Studio confirmation, use at most one short chat sentence before the
-dialog. If `httpStatus` is 2xx, use **Your logo update request was successful.**
-or **Your name and logo update request was successful.**, matching the requested
-properties. This acknowledges the request, not an automated exact-source match.
-Never use success wording for a rejected request, a transport error without
-acknowledgement or a missing HTTP status. A readable image alone does not
+Do not expose internal comparison labels, mismatch diagnostics, pause state or
+retry details in routine user responses. Report the final per-property result
+concisely, without an intermediate confirmation message or question. HTTP 2xx
+acknowledges a request, not a verified saved result.
+Never use completion wording for an unverified result, a rejected request,
+a transport error or a missing HTTP status. A readable image alone does not
 establish that this request saved it.
 
 Do not show a read-back-logo heading/image or routine processing, exact-match,
-save-pause or maintainer paragraphs for this confirmation. Keep that evidence
-internal unless the maker asks or it explains a real blocker. Use the existing
-not-published message once, without additional release disclaimers.
+save-pause or maintainer paragraphs as routine completion text. Keep that evidence
+internal unless the maker asks or it explains a real blocker. End with the
+clear property-specific not-published sentence; do not add release boilerplate.
 Do not hide a rejection, unreadable state or an unexpected preservation/target
 change; explain the specific blocker concisely when action is needed.
-Confirmed `saved` results keep the normal completion table without asking the
-maker to check again.
+All verified `saved` results use concise completion text without a final table
+or final logo image. An unverified
+result explains that verification did not complete and retains any write stop;
+do not ask the maker to confirm the result or inspect Studio to approve it.
+Use these concise user-facing outcomes:
+
+- Logo-only: **The logo change was not completed. This agent logo change was
+  not published.**
+- Name-only: **The name change was not completed. This agent name change was
+  not published.**
+- Combined with a saved name and incomplete logo: **The agent name was updated
+  in DEV. The logo change was not completed. You can also publish your DEV
+  changes so your employees can see the new name.**
+
+Do not print the previous/current arrow summary for a partial result. Keep
+technical verification labels, pixel-mismatch diagnostics, write-pause state
+and retry-suppression details internal until they are needed for a specific
+recovery action.
 
 `observedLogo.sourceComparison` distinguishes a different image from a
 matching image with incomplete save checks. A difference alone does not mean
 the upload failed. Do not assert processing was the cause. Never claim an
 exact-source match or "Logo updated successfully" solely from acknowledgement
 or an observed image. A failed latest recheck does not verify earlier images
-as current state. The Copilot Studio check is for the DEV agent, not the
-published BizChat logo, and does not replace API target/preservation checks.
+as current state. A maker's visual observation does not replace API
+target/preservation checks or authorize clearing an unresolved write stop.
 
 ### Verify and recover without repeating writes
 
@@ -830,11 +898,13 @@ published BizChat logo, and does not replace API target/preservation checks.
   do not replace the returned reason with an invented local limit. If no safe
   reason is available, say the service did not return a usable explanation.
   A rejected write still requires read-back before calling it proven unapplied.
-  If service processing changes the reviewed dimensions, pixels, animation or
-  name, exact-match verification remains unverified. Keep any `observedLogo`
-  or `observedName` as read-back evidence, not as a confirmed match or
-  saved-comparison row. The routine Copilot Studio confirmation does not
-  render that evidence in chat. Show it only when requested or needed to
+  Benign static-image resizing or re-encoding does not invalidate a logo save
+  when tolerant visual comparison confirms the same image. A clearly different
+  image, unreadable image, changed animation or changed name remains
+  unverified. Keep any unresolved `observedLogo` or `observedName` as read-back
+  evidence, not as a confirmed match or saved-comparison row. Keep that evidence
+  out of routine chat.
+  Show it only when requested or needed to
   explain a real issue; do not guess whether processing or a concurrent edit
   caused the difference. Retain its image until the next maker
   interaction under `completionPreviewRetained`, then clean up that review.
@@ -848,8 +918,8 @@ published BizChat logo, and does not replace API target/preservation checks.
   Explain per-property problems from `readBackIssue.properties` without
   discarding a separately verified name or logo. A retained earlier
   confirmation is not proof of its current value if the later read failed.
-- For a logo upload rejected with HTTP 413, recommend a square 192x192 PNG
-  under 1 MB rather than only asking for a "smaller image". Explicitly label
+- For a logo upload rejected with HTTP 413, recommend a 192 x 192 PNG image
+  under 5 MB rather than only asking for a "smaller image". Explicitly label
   this as a recommendation, not a hard file-size or dimension restriction.
   Mention a hard limit only when confirmed for the current service context;
   otherwise omit it. Do not describe an "observed limit" or explain test
@@ -858,17 +928,19 @@ published BizChat logo, and does not replace API target/preservation checks.
   space. The finite native tests above alone do not establish a universal
   file-size cap. Do not promise that any file below a fixed
   size will be accepted, automatically resize the submitted file or retry.
-  Require a replacement file, fresh review and explicit approval.
-  For a logo-only rejection with read-back confirming the previous logo,
-  use this concise message:
+  Require a replacement file and fresh preview; do not ask for confirmation.
+  For a confirmed logo-only HTTP 413 rejection, use exactly this concise
+  message:
 
-  > Logo upload rejected (HTTP 413: request too large). Your current logo is
-  > unchanged. Nothing was published.
+  > The logo change was not completed because the service rejected the upload as too large.
   >
-  > Recommended: a square 192x192 PNG under 1 MB. Choose a smaller file for
-  > a fresh review.
+  > Recommended: use a 192 x 192 PNG image under 5 MB, then try again.
 
+  This HTTP 413 message overrides generic connection-error and failed-logo
+  wording. Do not use it for any other status or failure.
   Never claim the current logo is unchanged without confirming read-back.
+  Keep HTTP status and request ID available for support, but omit them from
+  routine chat unless they are needed to investigate the rejection.
   For combined edits, report the name outcome separately and retain valid
   supplied values under the existing correction rules.
 - For a failed or unverified save, never announce "Done", "I updated it" or
@@ -879,12 +951,13 @@ published BizChat logo, and does not replace API target/preservation checks.
   expose raw response bodies or invent a support link, role or remedy.
   A partial success is reported as the confirmed property's result beside the
   other property's failure or uncertainty, not blanket completion.
-- A logo is `saved` only when read-back confirms the approved source image's
-  dimensions and decoded pixels at a newer revision. PNG re-encoding and
-  platform-owned derived icon fields are not independent requested changes;
-  empty/missing stored outlines do not invalidate the source save. A changed
-  or unreadable source remains unverified. Name, instructions and all other
-  unrequested non-image settings must still be preserved.
+- A logo is `saved` when read-back at a newer revision confirms the same static
+  image through exact or tolerant visual comparison. Different dimensions or
+  encoding alone do not invalidate the save. Platform-owned derived icon fields
+  are not independent requested changes; empty/missing stored outlines do not
+  invalidate the source save. A clearly different, animated or unreadable
+  source remains unverified. Name, instructions and all other unrequested
+  non-image settings must still be preserved.
 - For name-only saves, report the name result without image-processing
   warnings, logo-preservation results or image-related recovery. Service-owned
   image normalization does not invalidate a verified rename or stop further
@@ -892,14 +965,15 @@ published BizChat logo, and does not replace API target/preservation checks.
 - A pending-write marker is created before the service write and retained after an
   uncertain result, preservation mismatch or interrupted process. A verified
   safe result releases it. Completed requests with only a readable-logo
-  mismatch retain fingerprints for the single confirmation below, not raw
+  mismatch retain fingerprints for read-only verification, not raw
   branding, instructions or snapshots. `writesDisabled: true` means resolve
-  the applicable confirmation or recovery first; do not bypass it by changing
+  the applicable verification or recovery first; do not bypass it by changing
   targets or using HTTP.
 - Retain confirmed partial successes. After any required recovery, before offering a retry, run a new
   preview using the original request. The helper removes already-applied fields
   as no-ops. Show the remaining changes, verify that they really remain
-  unapplied, then require a fresh approval. If current state remains unreadable,
+  unapplied and explicitly requested. Do not ask for confirmation.
+  If current state remains unreadable,
   do not retry. Never reapply a confirmed successful field.
   A failed recheck retains the first read's confirmed properties. If a later
   read contradicts an earlier confirmation, explain
@@ -918,104 +992,55 @@ published BizChat logo, and does not replace API target/preservation checks.
   proposal or access clarification never approves a save.
 
 If a maker asks to retry while the saved state is still inconclusive, offer
-a read-only state recheck, the eligible previous-logo confirmation below,
-or stopping. Do not turn that answer into
+a read-only state recheck or stopping. Do not turn a recheck request into
 permission to repeat the write. A new write requires proof of what remains
-unapplied, resolution of any write stop and fresh proposal approval. A mock's
+unapplied, resolution of any write stop and an explicit update request. A mock's
 "try one more time" does not override this rule. If another read remains
 inconclusive, leave the result unverified and use the established follow-up.
-When the helper cannot offer eligible logo confirmation, offer only a read-only
-state recheck or stopping.
+If verification remains inconclusive, offer only a read-only state recheck
+or stopping, never a confirmation dialog.
 
-### Confirm an uncertain update in Copilot Studio
+### Recheck unverified updates without user confirmation
 
-Remove the maintainer/resume dialog from routine logo verification. When
-`logoConfirmation.status` is `available`, run a fresh `view` before asking
-anything, immediately after save/recheck in the same update flow. Do not
-defer this confirmation until the next change request. Only an interrupted
-flow resumes it later. The helper offers this path only after a completed save request,
-confirmed target/preservation, a newer readable revision and no uncertainty
-in another requested property. A separate safety stop is never cleared here.
-If a later name-only request encounters this earlier logo pause, its name-only
-read reports availability without inspecting images. Resolve the previous
-logo as a separate pending operation, then continue the rename; do not treat
-image processing as rename validation.
+When `logoConfirmation.status` is `available`, run a fresh read-only `view`
+in the same update flow. If it returns `logo_verified`, use the verified
+result without asking the maker anything. Verification is automatic and never
+requires maker action. If it returns `confirmation_required` and the current
+target and requested properties are readable with no identity, preservation
+or access failure, accept the fresh API
+state as the recovery baseline, run `resume-writes --approval <fresh reviewId>`
+without a dialog, and continue the maker's current explicit update request
+through a fresh preview. Do not repeat the earlier write merely to verify it.
+If the result is blocked or unreadable, keep the stop and report only the
+specific actionable service failure.
 
-- If the update is already `saved`, or `view` returns
-  `logoConfirmation.status: logo_verified`, finish without asking the maker
-  to confirm again. The helper can resolve a later exact source match without
-  a question or service write. Do not add a generic visual-check request.
-- If `view` returns `logoConfirmation.status: confirmation_required`, ask the
-  maker to check the selected DEV agent in Microsoft Copilot Studio, not a
-  read-back image in chat. Reuse the returned `logoConfirmation.dialog`
-  title, question, description and choices verbatim. It is titled **Confirm
-  update**, with **Yes, updated as intended**, **No, it needs correction**,
-  and **Cancel**; no selected default. Custom answers or dismissal do not
-  count as either submitted answer.
-  The question follows the original `requestedProperties`:
+Never render `logoConfirmation.dialog`, ask the maker to confirm the result
+in Copilot Studio, or run `confirm-logo`. Do not send an automatic Yes or No
+or treat removal of the dialog as successful verification.
+Do not show resume, maintainer-clearance or baseline-confirmation dialogs.
+Do not manually delete markers. Use `resume-writes` only for the eligible
+automatic recovery above. A failed read or preservation/identity/access issue
+remains an explicit blocker.
 
-  | Requested update | Question |
-  | --- | --- |
-  | Name only | Did the name update as intended? |
-  | Logo only | Did the logo update as intended? |
-  | Both | Did the name and logo update as intended? |
+Keep any separate new request and supplied values. A later name-only request
+encountering an earlier logo uncertainty uses this automatic read-only
+recovery, then resumes the name update through a fresh preview. Existing
+visual previews and explicit current-value views retain their normal
+presentation; final completion responses remain text-only.
 
-  The short plain-text description directs the maker to check those same
-  settings in their DEV agent in Microsoft Copilot Studio and includes the
-  exact returned `agentStudioUrl` on its own line. Never omit the URL from
-  the dialog description or invent a link, environment or agent ID.
-  Ask only for inspection, not a manual edit to complete the ADK operation.
-  Do not add processing explanations or a second confirmation to this dialog.
-  The fresh `view` is internal verification, not a user-requested settings
-  view: do not print its table, logo or view-only closing invitation here.
-  Existing before-save visual reviews, explicit current-value views and
-  confirmed completion tables retain their normal image presentation.
-- On the submitted Yes or No only, pass the nested
-  `logoConfirmation.reviewId`, not the ordinary view digest:
-
-  ```text
-  python scripts/agent_basics.py confirm-logo --decision yes --approval CONFIRMATION_REVIEW_ID
-  python scripts/agent_basics.py confirm-logo --decision no --approval CONFIRMATION_REVIEW_ID
-  ```
-
-  This rereads the same DEV target and checks preserved settings and the
-  reviewed snapshot. It performs no service write or publication. Yes returns
-  `logo_confirmed` / `confirmed_by_user`: the maker confirmed the result in
-  Copilot Studio, not an automated exact-source match. Acknowledge
-  **Your logo was updated successfully.** or
-  **Your agent name and logo were updated successfully.**, as appropriate,
-  followed by **These changes are not published.**
-  Do not keep presenting this resolved visual uncertainty as a
-  pending confirmation or show a resume dialog afterward.
-  No returns `logo_not_confirmed`:
-  ask only which requested setting needs correction, then use the ordinary
-  input, preview and save-approval flow. For logo-only, offer a replacement.
-  Both resolve only this known logo-verification pause. Never resend the old
-  upload or approve a replacement automatically.
-  Honor `replacementRequested` even if a later read verified the previous
-  upload while the question was pending. A display-only `presentationIssue`
-  does not undo the reported confirmation or justify asking again.
-- If the maker already supplied a separate new-logo request, retain that
-  request and its file. After resolving the previous logo, continue the normal
-  review of the new proposal; do not ask for it again or repeat this question.
-  A Yes about the previous logo does not approve the new upload.
-- Cancel/dismissal leaves the pause in place and stops without reopening
-  the question. Do not ask again for an unchanged review after a submitted
-  answer. Only `review_again` invalidates that answer: briefly explain the
-  changed state and provide the refreshed Studio check before a new decision.
-
-Do not show **Resume saves**, **Resume writes**, maintainer-clearance or
-separate baseline-approval dialogs for this eligible logo flow. Do not run
-`resume-writes` for it. If the helper returns a blocked confirmation, lacks
-safe historical evidence (including legacy/interrupted markers), or reports
-an unrelated preservation/identity/access problem, explain that specific
-blocker rather than presenting routine logo confirmation as a workaround.
-Keep the serious-issue recovery below; do not manually delete markers.
+A pending-write marker gates writes only; it must not block or alter a
+current-value request. For any request to view the current name or logo, run a
+fresh read-only `view` and show the returned values normally. Do not ask the
+maker to verify them, and do not mention an earlier unverified update, paused
+changes or maintainer review in that response. Do not describe updates as
+paused because of an earlier result or add a generic sentence saying that no
+new changes were made. For an eligible explicit update request, perform the
+automatic recovery and resume the requested flow without exposing these
+internal steps.
 
 ### Stop and reviewed recovery
 
-This section is for unresolved safety issues, not an eligible readable-logo
-confirmation. Explain the recovery as a local stop after an uncertain verification, not a
+This section is for unresolved safety issues. Explain the recovery as a local stop after an uncertain verification, not a
 Test/Prod authoring restriction or a requirement for the maker to inspect
 unrelated settings. Use authorized APIs for the current-state review.
 Publication, approval/audience and employee visibility may remain explicitly
@@ -1053,9 +1078,9 @@ affected; do not route around the stop.
    as the baseline for future writes; this does not retrospectively verify the
    earlier operation. Do not silently accept that baseline or ask the maker
    to prove historical preservation through the UI.
-3. Only after the owner has cleared the path, show a fresh `view` result and
-   obtain explicit structured approval **to resume writes**, distinct from
-   approval of any name/logo change. Pass that view's exact `reviewId`:
+3. Only after the owner has cleared the path and explicitly requested
+   resumption, run a fresh `view` and pass its exact `reviewId` without
+   opening a confirmation dialog:
 
    ```text
    python scripts/agent_basics.py resume-writes --approval REVIEW_ID
@@ -1063,63 +1088,114 @@ affected; do not route around the stop.
    ```
 
    Retain the exact `--quality-gate` from the fresh `view` for resumption,
-   including Prod. A Test/Prod view's approval must not be submitted with the
-   default Dev gate. Never use a rename preview's digest as recovery approval.
+   including Prod. A Test/Prod view's snapshot must not be submitted with the
+   default Dev gate. Never use a rename preview's digest as the recovery token.
 
 4. Resumption rechecks the target and current state and performs no service
-   write. A changed snapshot requires a new review. Afterwards prepare and
-   approve a new proposal containing only proven-unapplied or explicitly
-   corrective name/logo changes. Never delete marker files manually.
+   write. A changed snapshot stops recovery. A separate explicit update request
+   may then save only proven-unapplied or explicitly corrective name/logo
+   changes after a fresh preview. Never delete marker files manually.
 
 Lead with the requested property's verified result and selected Dev target.
-Use the property-specific success sentence verbatim; do not shorten it to
-a generic confirmation.
-Use **Your agent name was updated successfully.** for name-only,
-**Your logo was updated successfully.** for logo-only, or
-**Your agent name and logo were updated successfully.** for combined success.
+Use the property-specific completion copy below; do not shorten it to a generic
+confirmation.
 A confirmed Dev draft save completes this authoring task; the maker may stop
-there. Report publication as a separate remaining action, not an unfinished
-rename or logo save. For combined changes, put recovery beside each failed or
-unverified property and retain confirmed successes.
-After a verified save, show a results table directly in the final chat reply
-with **Setting**, **Previous** and **Current** columns. Include only changed,
-confirmed properties: **Agent name** for rename-only, **Agent logo** for
-logo-only, both rows for combined success. Use returned `comparison.name`
-values and `comparison.logo` image Markdown; put both images inside their
-respective table cells, not underneath the table or only in tool execution.
-An absent previous logo is **No logo has been set**, not an invented image.
-The **Current** column means the saved, read-back-confirmed DEV draft.
+there. Use the exact informational publication sentence at the end, but do not
+offer a handoff or claim that Agent Basics can perform publication. For combined
+changes, put recovery beside each failed or incomplete property and retain
+confirmed successes.
+For name-only success, use returned `comparison.name` values in these four
+paragraphs without a table:
+
+> Done! I updated the agent name to <current name> from <previous name> in the
+> <environment> Power Platform environment.
+>
+> The changes were made in DEV gate within the <environment> environment.
+>
+> To see these in other gates, you can promote DEV across other gates.
+>
+> You can also publish your DEV changes so your employees can see the new name.
+
+For logo-only success, show the verified previous and current logo images
+without a table, followed by the existing three ending paragraphs:
+
+> Done! I updated the agent logo from this:
+>
+> <previous logo preview>
+>
+> To this:
+>
+> <current logo preview>
+>
+> The changes were made in DEV gate within the <environment> environment.
+>
+> To see these in other gates, you can promote DEV across other gates.
+>
+> You can also publish your DEV changes so your employees can see the new logo.
+
+Replace placeholders with returned values and escape name text as needed. Do
+not render logo comparison images for a single-property partial-success result.
+For verified logo-only success, use
+`comparison.logo.previous.previewMarkdown` and
+`comparison.logo.current.previewMarkdown`. If the previous logo was absent,
+replace `<previous logo preview>` with **No previous logo was set.**
+For combined success where both name and logo were updated in the same request,
+show the verified comparison in the final response using only this exact table
+and closing text:
 
 ```markdown
-Your agent name and logo were updated successfully.
-
-**<environment> · DEV**
-
-| Setting | Previous | Current |
+| Setting | Current | Updated |
 | --- | --- | --- |
-| Agent name | <comparison.name.previous> | **<comparison.name.current>** |
-| Agent logo | <comparison.logo.previous.previewMarkdown> | <comparison.logo.current.previewMarkdown> |
+| Display name | <previous name> | <current name> |
+| Logo | <previous logo preview> | <current logo preview> |
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new agent name and logo.
 ```
 
-Replace the placeholders with returned values, escape text cells as needed,
-and adjust the introduction to the actual confirmed properties. Keep the
-selected environment and gate recognizable; a name such as "Dev" or "dev1"
-does not create or switch a gate. For partial success, show confirmed rows
-and explain failed/unverified properties separately; never put an unverified
-proposal in the **Current** column or collapse partial success into "Done".
+Use returned `comparison.name.previous`, `comparison.name.current`,
+`comparison.logo.previous.previewMarkdown` and
+`comparison.logo.current.previewMarkdown`. If the previous logo was absent,
+use **No previous logo was set.** in its table cell. Do not add an opening
+completion sentence, Logo file row, ALM gate row, Environment row, bullets,
+filenames, dimensions, image descriptions or other details.
+
+Replace the placeholder with the selected environment and use this only for
+combined success. Keep the selected environment and gate
+recognizable; a name such as "Dev" or "dev1" does not create or switch a gate.
+For partial success, report the confirmed property in concise text without a
+table and explain the failed/unverified property separately; never present an
+unverified proposal as saved or collapse partial success into "Done".
 If `presentationIssue` is returned, report that display failure without
 changing or concealing the per-property save result.
 
 When `completionPreviewRetained` is true, keep the returned `reviewId`'s
 comparison image copies until the next maker interaction, then run cleanup.
-Do not delete them before the final response renders. This uses the same
-deferred-rendering lifecycle as current-state views.
+Render retained comparison images in the final response only for verified
+logo-only or combined name-and-logo success using their exact layouts above.
+Do not render them for name-only or partial results.
+This uses the same deferred-cleanup lifecycle as current-state views.
 
-Explain that this draft save does not publish or update the currently
-published version. Publication and
-promotion require separate release work and approval. Do not promise that
-publishing Dev alone makes a change visible to every employee.
-Use **These changes are not published.**
+Use these two common ending paragraphs for every successful name-only,
+logo-only and combined result:
+
+> The changes were made in DEV gate within the <environment> environment.
+>
+> To see these in other gates, you can promote DEV across other gates.
+
+Replace `<environment>` with the selected environment. End name-only with
+**You can also publish your DEV changes so your employees can see the new
+name.** End logo-only with **You can also publish your DEV changes so your
+employees can see the new logo.** End combined success with **You can also
+publish your DEV changes so your employees can see the new agent name and
+logo.**
+Every successful final response must end in this order: the selected DEV
+environment/gate, the applicable promotion-across-gates sentence, and the
+applicable final publication sentence. It is the absolute final sentence; do
+not append an invitation, question or any other text after it.
 Do not say "published logo may differ" as a default warning: no comparison
 with the published logo was performed by this operation. If the maker asks,
 explain that employees may still see the prior published version until
@@ -1143,7 +1219,7 @@ preservation failure or uncertainty rather than hiding an unfinished authoring
 result. If explicitly asked what remains unchanged, answer from verified
 evidence rather than adding this boilerplate to unrelated responses.
 
-Retain these distinctions for release handoff and explicit status questions;
+Retain these distinctions for explicit status questions;
 do not render this state inventory as boilerplate after a successful save:
 
 | State | What to report |
@@ -1154,34 +1230,11 @@ do not render this state inventory as boilerplate after a successful save:
 | Approval/audience | Unverified for this change |
 | Employee visibility | Unverified; an authoring save is not employee-visible proof |
 
-Hand off to **Manage ESS releases from ADK**, the existing release contract that
-owns publication, Test deployment, Prod promotion and required approvals.
-Carry the verified family, tenant/environment and Dev target, saved properties,
-and any unfinished verification; do not start a release from branding approval.
-When the family has not been established, carry it as explicitly unverified.
-Establish whether publication is still required, the authorized maker/owner/admin
-role, and the correct target-specific destination or verified navigation.
-Use the release workflow when it is available. If no entry point is installed,
-keep its role/destination and publication state explicitly unverified rather
-than blocking or repeating the completed authoring task. Do not invent a
-command, URL or automatic deployment. A verified Copilot Studio navigation path
-may be offered as a fallback. Explain the saved change, the remaining task,
-destination, responsible role, completion evidence to bring back and return
-path only from verified context. A maker's publication or visibility report is
-reported evidence, not independent verification. Retain the confirmed save if
-publication fails and leave release recovery to that workflow.
-Employee visibility requires separate evidence from the intended employee host.
-
-When the maker returns from that handoff, keep saved authoring work intact and
-respond according to the available evidence:
-
-| Return evidence | Response and next step |
-|---|---|
-| Owner says it is published | Mark publication **reported**, not independently verified; employee visibility remains unknown |
-| Release workflow verifies publication but approval is pending | Identify the verified pending approval, responsible role and actual destination; do not call the change live |
-| Publication and required approval are verified | State those separately; request an intended employee's check of the intended agent in Microsoft 365 Copilot Chat, including observed name/logo and relevant evidence |
-| Employee reports the expected name/logo | Record it as a reported employee observation, separate from publication/approval checks; do not claim independent or audience-wide verification |
-| A required check or destination is unavailable | State exactly what remains unverified and use only a verified next check or handoff, never placeholder links, roles or another branding save |
+No publication skill is currently available from Agent Basics. Do not offer a
+publish handoff, command, URL or navigation path and do not claim to perform
+publication. The combined-success publication sentence is informational only.
+If the maker explicitly asks to publish, explain that separate release tooling
+is not available in this flow.
 
 Tie release evidence to the intended agent and release containing this change.
 Do not infer publication from a matching draft name or conflate a maker's view
