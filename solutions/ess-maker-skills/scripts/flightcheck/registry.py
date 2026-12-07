@@ -43,7 +43,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 
-from .da_checks import DAValidation, attach_inventory, validate_da_definitions
+from .da_checks import DAValidation, attach_inventory, resolve_setup_checkpoint, validate_da_definitions
 
 from flightcheck.runner import Priority, Role
 from flightcheck.checks.entra_app import run_entra_app_checks
@@ -252,7 +252,7 @@ _SPECS: list[CheckpointSpec] = [
     ),
     # ---- Native AgentBuilder readiness ----
     CheckpointSpec(
-        key="DA-AGENT-001",
+        key=resolve_setup_checkpoint("agent-access"),
         category_fn=run_native_agent_checks,
         category_label="Native Agent",
         clients=frozenset({AGENTBUILDER}),
@@ -262,13 +262,13 @@ _SPECS: list[CheckpointSpec] = [
         roles=(Role.ESS_MAKER.value,),
     ),
     CheckpointSpec(
-        key="DA-CONTENT-001",
+        key=resolve_setup_checkpoint("agent-content"),
         category_fn=run_native_agent_checks,
         category_label="Native Agent",
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.HIGH.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -279,7 +279,7 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-CONTENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-content"),),
         priority=Priority.HIGH.value,
         roles=(
             Role.ESS_MAKER.value,
@@ -505,7 +505,7 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -516,7 +516,7 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -958,8 +958,8 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         name="workday-da:setup-readiness",
         description="Selected native agent readiness for Workday Connect.",
         checkpoint_ids=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
         ),
     ),
     ProfileSpec(
@@ -1028,8 +1028,8 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         name="workday-da:final",
         description="Full DA Workday Connect final readiness profile.",
         checkpoint_ids=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
             "WD-DA-PKG-001",
             "WD-DA-FLOW-001",
             # Role-aware execution will trigger these live Entra API checks later.

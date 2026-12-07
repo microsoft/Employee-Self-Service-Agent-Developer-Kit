@@ -38,6 +38,69 @@ lands in two places:
 Prod project id: `311254257bbc417e860c76781d4863c8`.
 Dev project id:  `08e397b2c6c243eeaeb341e111c36167`.
 
+## Privacy tagging for new event classes
+
+**Every new telemetry event class requires a DataMap privacy-tagging review
+for its backing Kusto assets.** Adding an emitter, receiving HTTP 200/204 from
+OneCollector, or registering an Aria cube does not classify the stored table.
+Missing catalog tags can produce M365 Kusto GDPR Compliance findings in S360
+even when event payloads conform to the approved privacy scope.
+
+This is a **maintainer operation**, not a setup step for makers using the kit.
+It changes service-side catalog metadata; adding a property to an event
+envelope or merging a code-only PR does not remediate missing asset tags.
+
+When adding an event class, or changing the fields in an existing class:
+
+1. **Review the stored data against the approved privacy scope.** Include
+   pipeline-added fields, identifiers, error text, and retention, not just
+   properties explicitly emitted by the SDK. New or changed data outside that
+   scope needs privacy review before collection. Existing approval is not
+   blanket approval for future schemas.
+2. **Inventory the exact backing tables after ingestion.** Confirm the
+   physical cluster, database, table, and service ownership in the catalog.
+   The Aria query endpoint is not necessarily the canonical DataMap asset URI.
+   Check dev and prod separately; tags on one asset do not establish tags on
+   another. If the event reuses a table, revalidate that table's classification
+   against the changed schema.
+3. **Apply the reviewed classification with authorized DataMap tooling.**
+   For an asset confirmed to contain only data covered by the approved
+   nonpersonal scope, use `Privacy.Asset.NonPersonal`. If that classification
+   does not fit, obtain the appropriate privacy guidance and tags instead.
+   Do not tag an entire database or cluster to cover a new event class, and
+   preserve existing ownership, residency, lineage, and other metadata.
+4. **Read back the exact asset.** Verify that the intended tag is final and
+   applies to that table, there are no conflicting final privacy
+   classifications, and unrelated metadata is unchanged. Module installation
+   or a successful service-level permission check alone does not prove that
+   an asset write succeeded.
+5. **Verify downstream compliance separately.** Allow the catalog and S360
+   evaluator to refresh. Record the table URI, classification basis, write
+   and readback timestamps, and refreshed finding status in the appropriate
+   internal tracking item. Close a compliance bug only after the refreshed
+   finding is confirmed cleared, not merely because the tag write succeeded.
+   If access or propagation blocks completion, record an owner and follow-up
+   rather than claiming the event is fully onboarded.
+
+For a **single reviewed nonpersonal table**, the following illustrates the
+operation in an authenticated production session using the official
+`Microsoft.DataMap` PowerShell module. Replace the placeholder with the exact
+canonical table URI from the catalog; do not run it for an unreviewed asset.
+Capture the existing tags before writing and compare the readback afterward.
+
+```powershell
+$uri = '<canonical Kusto table URI from DataMap>'
+Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+Set-DataMapResourceTag -ResourceUri $uri -Store Kusto `
+    -TagName Privacy.Asset.NonPersonal -SkipPatternConversion
+Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+```
+
+In the PR, link the internal tracking item containing the classification and
+verification evidence, or an explicitly owned follow-up if the table does not
+exist yet. Do not publish raw telemetry or internal investigation details in
+public repository content.
+
 ## How to connect to Kusto
 
 - Cluster: `https://kusto.aria.microsoft.com`
