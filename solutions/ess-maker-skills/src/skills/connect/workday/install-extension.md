@@ -30,6 +30,12 @@ Dataverse address, keep the same agent, environment, ring, and maker. Explain
 that web and API addresses advertised for that exact environment are both
 accepted; an address for a different organization remains blocked.
 
+The controller classifies address-discovery failures with
+`targetRecovery.kind: dataverse-address-refresh` and records the selected agent,
+environment, tenant, and ring in the Preflight blocker. Verify that identity
+and the current maker before using a retained completed-Setup recovery handoff.
+Unclassified target conflicts do not authorize an address-only repair.
+
 Offer a scoped address repair, including when Setup's completed menu was the
 entry point. Do not rerun Setup or choose **Redo setup for this agent** for an
 address-only repair. Do not choose **Add or change an external HR or IT system**;
@@ -44,8 +50,12 @@ and run the following command using the recorded identities, not new selections:
 python scripts/workday_connect.py repair-dataverse-target --agent-id <recorded-bot-id> --environment-id <recorded-environment-id> --tenant-id <recorded-tenant-id> --ring <recorded-ring> --maker-username <recorded-maker>
 ```
 
-The controller verifies the exact target and maker before publishing fresh ring
-inventory and correcting only a conflicting `.local/config.json`
+The controller verifies the exact target and maker before refreshing only the
+selected environment record in a tenant- and ring-bound cache, preserving
+unrelated records and wrapper metadata. A missing, malformed, or unbound cache
+is replaced with verified evidence for only the selected environment. Identity
+may be proven by inventory wrapper or selected-record metadata; explicit
+conflicts remain blocked. Repair corrects only a conflicting `.local/config.json`
 `dataverseEndpoint`. Healthy endpoints are retained. It does not reset canonical
 Setup, completed administrator evidence, or Workday state. Keep the existing
 workspace and preserve local edits. Do not enable or provision Dataverse.

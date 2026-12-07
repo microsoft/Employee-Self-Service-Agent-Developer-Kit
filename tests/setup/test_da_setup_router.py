@@ -877,6 +877,7 @@ def test_foundation_routes_supported_da_setup_paths() -> None:
 
     assert set(_PATH_RE.findall(text)) == {
         "src/skills/agent-basics/SKILL.md",
+        "src/skills/connect/workday/install-extension.md",
         "src/skills/foundation-setup/da-alm-import.md",
         "src/skills/foundation-setup/da-environment-target.md",
         "src/skills/foundation-setup/da-existing-dev.md",
@@ -979,6 +980,21 @@ def test_native_setup_skills_pass_resolved_target_fields() -> None:
         assert "da-environment-target.md" in normalized_text
     assert "recognized Copilot Studio hostname" in environment_target
     assert "copilotstudio.preview.microsoft.com" in environment_target
+
+
+def test_completed_setup_routes_workday_address_blocker_before_ready_menu() -> None:
+    foundation = _FOUNDATION.read_text(encoding="utf-8")
+    recovery = foundation.split("### Workday address recovery handoff", 1)[1].split(
+        "For a usable local target whose canonical agent record has", 1,
+    )[0]
+    normalized = " ".join(recovery.split())
+    assert "`targetRecovery.kind: dataverse-address-refresh`" in normalized
+    assert "same agent, environment, tenant, ring, and maker" in normalized
+    assert "src/skills/connect/workday/install-extension.md" in recovery
+    assert "Do not rerun Setup" in recovery
+    assert "Do not enter the generic Connect picker" in recovery
+    assert "explicit approval" in recovery
+    assert "ordinary completed-Setup menu remains unchanged" in normalized
 
 
 def test_empty_setup_offers_recorded_agent_without_requesting_url() -> None:

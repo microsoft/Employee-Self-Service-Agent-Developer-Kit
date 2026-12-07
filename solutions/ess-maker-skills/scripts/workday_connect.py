@@ -1320,6 +1320,7 @@ def _repair_dataverse_target(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
 ) -> dict[str, Any]:
+    emit_lifecycle_event({}, {"event": "invoked", "phase": "preflight"})
     return repair_dataverse_target(
         Path(args.root), store=store, agent_id=args.agent_id,
         environment_id=args.environment_id, tenant_id=args.tenant_id,
@@ -1464,6 +1465,11 @@ def main() -> None:
                 remediation = str(getattr(exc, "customer_remediation", "") or "").strip()
                 if remediation:
                     blocker["remediation"] = remediation
+                details = getattr(exc, "details", None)
+                if phase_id == "preflight" and isinstance(details, dict):
+                    recovery = details.get("targetRecovery")
+                    if isinstance(recovery, dict):
+                        blocker["targetRecovery"] = recovery
                 if phase_id == "maker-validation":
                     existing_phase = (
                         store.load().get("phases", {}).get(phase_id, {})

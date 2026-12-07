@@ -1339,6 +1339,7 @@ def test_controller_public_command_and_result_contract_is_stable(
         "record-validation",
         "record-validation-failure",
         "preflight",
+        "repair-dataverse-target",
         "prepare-connections",
         "prepare-connections-approve",
     )
