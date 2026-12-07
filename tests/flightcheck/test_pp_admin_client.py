@@ -1150,7 +1150,7 @@ class TestGetEnvironmentSkuByDataverseUrl:
 
 class TestAuthenticateSilent:
     """authenticate_silent() must NEVER prompt interactively; when there is no
-    cached token it returns False so best-effort callers (push telemetry) fall
+    cached token it returns False so best-effort callers fall
     back cleanly instead of popping a browser."""
 
     def test_returns_false_when_no_token_cache(self, chdir_kit_root):
@@ -1166,10 +1166,10 @@ class TestAuthenticateSilent:
         {"access_token": "  "}, {"access_token": 7}, {"access_token": "bap-token"},
     ])
     @responses.activate
-    def test_optional_push_sku_uses_only_silent_bap(
-        self, isolated_msal, tmp_path, monkeypatch, result,
+    def test_silent_bap_authentication_supports_optional_sku_lookup(
+        self, isolated_msal, tmp_path, result,
     ):
-        import push
+        from flightcheck.pp_admin_client import PPAdminClient
 
         app, _, factory = isolated_msal
         local = tmp_path / ".local"
@@ -1177,12 +1177,15 @@ class TestAuthenticateSilent:
         (local / ".token_cache.bin").write_text("fake cache", encoding="utf-8")
         app.get_accounts.return_value = [_ACCOUNT]
         app.acquire_token_silent.return_value = result
-        monkeypatch.setattr("auth.discover_tenant", lambda _: _TENANT)
         valid = result == {"access_token": "bap-token"}
         if valid:
             responses.add(**pp.list_environments(environments=[pp.environment()]))
-        sku = push._lookup_environment_sku_silent("https://orgmocktenant.crm.dynamics.com")
-        assert sku == ("Production" if valid else None)
+        client = PPAdminClient(_TENANT)
+        assert client.authenticate_silent() is valid
+        if valid:
+            assert client.get_environment_sku_by_dataverse_url(
+                "https://orgmocktenant.crm.dynamics.com"
+            ) == "Production"
         app.acquire_token_silent.assert_called_once_with([_BAP_SCOPE], account=_ACCOUNT)
         app.acquire_token_interactive.assert_not_called()
         assert factory.call_args.args == ("417219b4-3a7d-42a2-bdb1-972bd8281a02",)
