@@ -74,6 +74,14 @@ must run in full without another per-check orchestration edit. Skills reference
 stable IDs/profiles; never copy producers or result interpretation into prose.
 Include the owner, ordered manual steps and missing-setting action with every
 admitted definition. Use the API tier mandated by the cassette index.
+Foundation setup checks declare a stable `setup_key` on their inventory row.
+Resolve it with `da_checks.resolve_setup_checkpoint`; use `setup:<key>` in
+inventory prerequisite/replacement references and `--setup-check <key>` in
+consumer commands. Producers, registrations and profiles must resolve the same
+definition rather than copy its checkpoint ID. Setup owns the stable-key-to-step
+assignment. Missing, duplicate or non-executable bindings are errors; do not
+fall back to another check or a full run. `--list-checkpoints` shows the current
+bindings without authentication.
 Denied reads and unsupported observations become scoped Manual findings;
 malformed responses, auth/service/program errors and missing/duplicate output
 remain explicit Errors. A failed identity/content guard prevents dependent
