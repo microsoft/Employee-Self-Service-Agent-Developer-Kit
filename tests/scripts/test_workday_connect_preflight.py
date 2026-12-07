@@ -37,6 +37,7 @@ def _write_foundation(
         "setup": "complete",
         "releaseLine": "da",
         "environmentId": "agent-environment",
+        "tenantId": "tenant-id",
         "powerPlatformApiEndpoint": "https://api.powerplatform.com",
         "ring": ring,
         "activeAgent": "ess-hr",
@@ -64,6 +65,9 @@ def _write_foundation(
         json.dumps(
             {
                 "schema_version": 4,
+                "environment": {
+                    "id": "agent-environment", "tenant_id": "tenant-id", "ring": ring,
+                },
                 "agents": {
                     BOT_ID: {
                         "agent": {
@@ -77,6 +81,11 @@ def _write_foundation(
         ),
         encoding="utf-8",
     )
+    if dataverse_url:
+        (setup / f"environment-list-{ring}.json").write_text(json.dumps({
+            "tenantId": "tenant-id", "ring": ring,
+            "environments": [{"id": "agent-environment", "url": dataverse_url}],
+        }), encoding="utf-8")
 
 
 def test_resolve_target_rejects_url_that_differs_from_setup(
@@ -129,6 +138,14 @@ def test_preflight_rejects_tenant_different_from_step_one_before_queries(tmp_pat
     setup = json.loads(setup_path.read_text(encoding="utf-8"))
     setup["environment"] = {"id": "agent-environment", "tenant_id": "setup-tenant"}
     setup_path.write_text(json.dumps(setup), encoding="utf-8")
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["tenantId"] = "setup-tenant"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    inventory_path = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    inventory["tenantId"] = "setup-tenant"
+    inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
 
     with pytest.raises(preflight.WorkdayConnectPreflightError, match="different tenant from Step 1"):
         preflight.run_preflight(
@@ -210,6 +227,7 @@ def test_resolve_target_ignores_stale_url_from_different_environment(
     inventory.write_text(
         json.dumps(
             {
+                "tenantId": "tenant-id", "ring": "prod",
                 "environments": [
                     {
                         "id": "agent-environment",
@@ -244,6 +262,7 @@ def test_resolve_target_reuses_setup_environment_inventory(
     inventory.write_text(
         json.dumps(
             {
+                "tenantId": "tenant-id", "ring": "prod",
                 "environments": [
                     {
                         "id": "agent-environment",
@@ -265,6 +284,92 @@ def test_resolve_target_reuses_setup_environment_inventory(
     assert target.dataverse_url == ENV_URL
 
 
+@pytest.mark.parametrize("foundation_field", ["instanceUrl", "instanceApiUrl"])
+@pytest.mark.parametrize("candidate_source", [None, "supplied", "stored"])
+@pytest.mark.parametrize("inventory_shape", ["linked", "flat"])
+def test_resolve_target_accepts_advertised_dataverse_aliases(
+    tmp_path: Path,
+    foundation_field: str,
+    candidate_source: str | None,
+    inventory_shape: str,
+) -> None:
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+
+    addresses = {
+        "instanceUrl": ENV_URL,
+        "instanceApiUrl": "https://target.api.crm.dynamics.com",
+    }
+    foundation_url = addresses[foundation_field]
+    other_url = next(
+        value for field, value in addresses.items() if field != foundation_field
+    ).upper() + "/"
+    _write_foundation(tmp_path, dataverse_url=foundation_url)
+    inventory = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+    inventory.write_text(
+        json.dumps({
+            "tenantId": "tenant-id", "ring": "prod",
+            "environments": [{
+                "id": "agent-environment",
+                **(
+                    {"properties": {"linkedEnvironmentMetadata": addresses}}
+                    if inventory_shape == "linked" else addresses
+                ),
+            }],
+        }),
+        encoding="utf-8",
+    )
+    state = model.default_state()
+    if candidate_source == "stored":
+        state["scope"].update({
+            "environmentId": "agent-environment",
+            "dataverseUrl": other_url,
+        })
+
+    target = preflight.resolve_target(
+        tmp_path,
+        dataverse_url=other_url if candidate_source == "supplied" else None,
+        state=state,
+    )
+
+    assert target.dataverse_url == (
+        other_url.rstrip("/") if candidate_source == "stored" else foundation_url
+    )
+    assert target.environment_id == "agent-environment"
+
+
+@pytest.mark.parametrize("inventory_environment", [None, "other-environment"])
+def test_resolve_target_does_not_invent_unadvertised_dataverse_alias(
+    tmp_path: Path,
+    inventory_environment: str | None,
+) -> None:
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    if inventory_environment:
+        inventory = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+        inventory.write_text(
+            json.dumps({
+                "tenantId": "tenant-id", "ring": "prod",
+                "environments": [{
+                    "id": inventory_environment,
+                    "instanceUrl": ENV_URL,
+                    "instanceApiUrl": "https://target.api.crm.dynamics.com",
+                }],
+            }),
+            encoding="utf-8",
+        )
+    with pytest.raises(
+        preflight.WorkdayConnectPreflightError, match="does not match|missing the selected",
+    ):
+        preflight.resolve_target(
+            tmp_path,
+            dataverse_url="https://target.api.crm.dynamics.com",
+            state=model.default_state(),
+        )
+
+
 def test_resolve_target_rejects_conflicting_setup_urls(
     tmp_path: Path,
 ) -> None:
@@ -278,6 +383,7 @@ def test_resolve_target_rejects_conflicting_setup_urls(
     inventory.write_text(
         json.dumps(
             {
+                "tenantId": "tenant-id", "ring": "prod",
                 "environments": [
                     {
                         "id": "agent-environment",
@@ -298,6 +404,31 @@ def test_resolve_target_rejects_conflicting_setup_urls(
             dataverse_url=None,
             state=model.default_state(),
         )
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tenantId": "another-tenant"}, {"ring": "test"},
+        {"tenantId": None}, {"ring": None},
+        {"environments": [{"id": "agent-environment", "tenantId": "other", "url": ENV_URL}]},
+        {"environments": [{"id": "agent-environment", "ring": "test", "url": ENV_URL}]},
+        {"environments": [{"id": "agent-environment", "url": "https://user@target.crm.dynamics.com"}]},
+        {"environments": [{"id": "agent-environment", "url": ENV_URL + "/api/data"}]},
+    ],
+)
+def test_preflight_rejects_unbound_or_invalid_inventory(tmp_path, change):
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    inventory = {
+        "tenantId": "tenant-id", "ring": "prod",
+        "environments": [{"id": "agent-environment", "url": ENV_URL}],
+        **change,
+    }
+    (tmp_path / ".local" / "setup" / "environment-list-prod.json").write_text(json.dumps(inventory))
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="inventory"):
+        preflight.resolve_target(tmp_path, dataverse_url=None, state=model.default_state())
 
 
 def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path) -> None:
@@ -333,6 +464,28 @@ def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path) -> None:
     )
 
     assert target.dataverse_url == ENV_URL
+
+
+@pytest.mark.parametrize("pac_url", [ENV_URL, "https://different.crm.dynamics.com"])
+def test_missing_inventory_requires_exact_id_proof_even_with_saved_endpoint(tmp_path, pac_url):
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    (tmp_path / ".local" / "setup" / "environment-list-prod.json").unlink()
+    kwargs = {
+        "dataverse_url": None, "state": model.default_state(),
+        "pac_resolver": lambda: Path("pac.exe"),
+        "pac_runner": lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0,
+            stdout=json.dumps({"EnvironmentId": "agent-environment", "OrgUrl": pac_url}),
+        ),
+    }
+    if pac_url != ENV_URL:
+        with pytest.raises(preflight.WorkdayConnectPreflightError, match="disagree"):
+            preflight.resolve_target(tmp_path, **kwargs)
+    else:
+        assert preflight.resolve_target(tmp_path, **kwargs).dataverse_url == ENV_URL
 
 
 def test_resolve_target_rejects_mismatched_pac_environment(

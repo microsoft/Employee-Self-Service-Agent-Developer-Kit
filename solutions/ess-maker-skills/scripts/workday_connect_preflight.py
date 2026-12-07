@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from auth import authenticate, query_all
 from install_workday_da_extension import (
@@ -36,6 +37,9 @@ class WorkdayConnectPreflightError(RuntimeError):
 
 
 SUPPORTED_POWER_PLATFORM_RINGS = frozenset({"prod", "preprod", "test"})
+SETUP_REFRESH_GUIDANCE = (
+    "Refresh authoritative environment inventory for the recorded target before continuing."
+)
 
 
 @dataclass(frozen=True)
@@ -133,23 +137,49 @@ def _require_materialized_workspace(
         )
 
 
-def _cached_dataverse_url(
+def _cached_dataverse_urls(
     workspace_root: Path,
     *,
     environment_id: str,
     ring: str,
-) -> str:
+    tenant_id: str | None,
+) -> list[str]:
     if not environment_id:
-        return ""
+        return []
     inventory = _read_json(
         workspace_root
         / ".local"
         / "setup"
         / f"environment-list-{ring}.json"
     )
+    if not inventory:
+        return []
+    return _inventory_dataverse_urls(
+        inventory, environment_id=environment_id, ring=ring, tenant_id=tenant_id,
+    )
+
+
+def _inventory_dataverse_urls(
+    inventory: dict[str, Any],
+    *,
+    environment_id: str,
+    ring: str,
+    tenant_id: str | None,
+) -> list[str]:
+    if (
+        not tenant_id
+        or str(inventory.get("tenantId") or "").casefold() != tenant_id.casefold()
+        or str(inventory.get("ring") or "").casefold() != ring.casefold()
+    ):
+        raise WorkdayConnectPreflightError(
+            "Environment inventory tenant or ring is missing or differs from "
+            f"the selected target. {SETUP_REFRESH_GUIDANCE}"
+        )
     environments = inventory.get("environments")
     if not isinstance(environments, list):
-        return ""
+        raise WorkdayConnectPreflightError(
+            f"Environment inventory is malformed. {SETUP_REFRESH_GUIDANCE}"
+        )
     matches = [
         environment
         for environment in environments
@@ -163,7 +193,9 @@ def _cached_dataverse_url(
             f"environment {environment_id}."
         )
     if not matches:
-        return ""
+        raise WorkdayConnectPreflightError(
+            f"Environment inventory is missing the selected environment. {SETUP_REFRESH_GUIDANCE}"
+        )
     match = matches[0]
     properties = match.get("properties")
     if not isinstance(properties, dict):
@@ -171,13 +203,42 @@ def _cached_dataverse_url(
     linked = properties.get("linkedEnvironmentMetadata")
     if not isinstance(linked, dict):
         linked = {}
-    return str(
-        match.get("url")
-        or match.get("instanceUrl")
-        or linked.get("instanceApiUrl")
-        or linked.get("instanceUrl")
-        or ""
-    ).strip()
+    for metadata in (match, properties, linked):
+        for key, expected in (("tenantId", tenant_id), ("ring", ring)):
+            if metadata.get(key) and str(metadata[key]).casefold() != expected.casefold():
+                raise WorkdayConnectPreflightError(
+                    f"Environment inventory entry has a conflicting {key}. {SETUP_REFRESH_GUIDANCE}"
+                )
+    urls = [
+        value.strip()
+        for value in (
+            match.get("url"),
+            match.get("instanceUrl"),
+            match.get("instanceApiUrl"),
+            linked.get("instanceApiUrl"),
+            linked.get("instanceUrl"),
+        )
+        if isinstance(value, str) and value.strip()
+    ]
+    for url in urls:
+        try:
+            parsed = urlparse(url)
+            valid = (
+                parsed.scheme.casefold() == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and parsed.port in (None, 443)
+                and parsed.path in ("", "/")
+                and not parsed.params and not parsed.query and not parsed.fragment
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise WorkdayConnectPreflightError(
+                f"Environment inventory contains an invalid Dataverse URL. {SETUP_REFRESH_GUIDANCE}"
+            )
+    return urls
 
 
 def _pac_dataverse_url(
@@ -237,20 +298,13 @@ def _normalize_dataverse_url(value: str | None) -> str:
     return str(value or "").strip().rstrip("/").casefold()
 
 
-def resolve_target(
-    workspace_root: Path,
+def _foundation_target(
+    foundation: dict[str, Any],
+    setup_state: dict[str, Any],
     *,
-    dataverse_url: str | None,
-    state: dict[str, Any],
     catalog: dict[str, Any] | None = None,
-    pac_resolver: Callable[[], Path] = resolve_pac_executable,
-    pac_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> PreflightTarget:
     active_catalog = catalog or load_catalog()
-    foundation = _read_json(workspace_root / ".local" / "config.json")
-    setup_state = _read_json(
-        workspace_root / ".local" / "setup" / "config.json"
-    )
     agent = _active_agent(foundation)
     schema = str(agent.get("schemaName") or "").casefold()
     supported = active_catalog["supportedAgents"].get(schema)
@@ -270,6 +324,11 @@ def resolve_target(
         raise WorkdayConnectPreflightError(
             f"Unsupported Power Platform ring: {foundation.get('ring')!r}."
         )
+    setup_ring = str((setup_state.get("environment") or {}).get("ring") or "").casefold()
+    if setup_ring and setup_ring != foundation_ring:
+        raise WorkdayConnectPreflightError(
+            "Foundation and setup state record different Power Platform rings."
+        )
     foundation_environment_id = str(
         foundation.get("environmentId") or ""
     ).strip()
@@ -284,7 +343,7 @@ def resolve_target(
     ):
         raise WorkdayConnectPreflightError(
             "Foundation and setup state record different Power Platform "
-            "environment IDs. Refresh setup before continuing."
+            "environment IDs. Reconcile the selected Setup target before continuing."
         )
     environment_id = foundation_environment_id or setup_environment_id
     if not environment_id:
@@ -302,16 +361,45 @@ def resolve_target(
     ):
         raise WorkdayConnectPreflightError(
             "Foundation and setup state record different Microsoft Entra tenants. "
-            "Refresh setup for the selected agent before continuing."
+            "Reconcile the selected Setup target before continuing."
         )
+    return PreflightTarget(
+        agent={
+            key: agent[key]
+            for key in ("slug", "botId", "schemaName", "name")
+            if agent.get(key)
+        },
+        environment_id=environment_id,
+        architecture=supported["architecture"],
+        package_flavor=supported["packageFlavor"],
+        dataverse_url="",
+        foundation_ring=foundation_ring,
+        tenant_id=foundation_tenant or setup_tenant or None,
+    )
+
+
+def resolve_target(
+    workspace_root: Path,
+    *,
+    dataverse_url: str | None,
+    state: dict[str, Any],
+    catalog: dict[str, Any] | None = None,
+    pac_resolver: Callable[[], Path] = resolve_pac_executable,
+    pac_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> PreflightTarget:
+    foundation = _read_json(workspace_root / ".local" / "config.json")
+    setup_state = _read_json(workspace_root / ".local" / "setup" / "config.json")
+    target = _foundation_target(foundation, setup_state, catalog=catalog)
+    environment_id = target.environment_id
 
     foundation_url = str(
         foundation.get("dataverseEndpoint") or ""
     ).strip()
-    inventory_url = _cached_dataverse_url(
+    inventory_urls = _cached_dataverse_urls(
         workspace_root,
         environment_id=environment_id,
-        ring=foundation_ring,
+        ring=target.foundation_ring,
+        tenant_id=target.tenant_id,
     )
     state_scope = state.get("scope") or {}
     stored_environment_id = str(
@@ -324,19 +412,11 @@ def resolve_target(
     )
     supplied_url = str(dataverse_url or "").strip()
 
-    authoritative_urls = [
-        value for value in (foundation_url, inventory_url) if value
-    ]
-    if len(
-        {_normalize_dataverse_url(value) for value in authoritative_urls}
-    ) > 1:
-        raise WorkdayConnectPreflightError(
-            "Foundation setup and environment inventory disagree on the "
-            "Dataverse URL for the recorded environment ID. Refresh setup "
-            "before continuing."
-        )
-    exact_url = foundation_url or inventory_url
-    if not exact_url:
+    verified_urls = {
+        _normalize_dataverse_url(value) for value in inventory_urls
+    }
+    exact_url = foundation_url or next(iter(inventory_urls), "")
+    if not verified_urls:
         pac_url = _pac_dataverse_url(
             environment_id,
             pac_resolver=pac_resolver,
@@ -346,22 +426,28 @@ def resolve_target(
             raise WorkdayConnectPreflightError(
                 "PAC could not prove the Dataverse URL for the recorded "
                 "environment ID. Refresh Power Platform authentication and "
-                "try again."
+                f"try again. {SETUP_REFRESH_GUIDANCE}"
             )
-        exact_url = pac_url
+        verified_urls.add(_normalize_dataverse_url(pac_url))
+        exact_url = exact_url or pac_url
+    if foundation_url and _normalize_dataverse_url(foundation_url) not in verified_urls:
+        raise WorkdayConnectPreflightError(
+            "Foundation setup and environment inventory or PAC identity disagree on the "
+            f"Dataverse URL for the recorded environment ID. {SETUP_REFRESH_GUIDANCE}"
+        )
     for candidate, source in (
         (stored_url, "stored Workday state"),
         (supplied_url, "supplied Dataverse URL"),
     ):
         if candidate and (
-            _normalize_dataverse_url(candidate)
-            != _normalize_dataverse_url(exact_url)
+            _normalize_dataverse_url(candidate) not in verified_urls
         ):
             raise WorkdayConnectPreflightError(
                 f"The {source} does not match the URL proven for the setup "
                 "environment ID."
             )
-    exact_url = exact_url.rstrip("/")
+    # Keep an already verified alias stable so rechecking does not reset handoffs.
+    exact_url = (stored_url or exact_url).rstrip("/")
     if not exact_url:
         raise WorkdayConnectPreflightError(
             "The setup environment does not have a resolved Dataverse URL. "
@@ -373,17 +459,13 @@ def resolve_target(
             "The Workday Dataverse environment URL must use HTTPS."
         )
     return PreflightTarget(
-        agent={
-            key: agent[key]
-            for key in ("slug", "botId", "schemaName", "name")
-            if agent.get(key)
-        },
+        agent=target.agent,
         environment_id=environment_id or None,
-        architecture=supported["architecture"],
-        package_flavor=supported["packageFlavor"],
+        architecture=target.architecture,
+        package_flavor=target.package_flavor,
         dataverse_url=exact_url,
-        foundation_ring=foundation_ring,
-        tenant_id=foundation_tenant or setup_tenant or None,
+        foundation_ring=target.foundation_ring,
+        tenant_id=target.tenant_id,
     )
 
 
