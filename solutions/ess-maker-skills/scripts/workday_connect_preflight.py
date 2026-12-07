@@ -12,6 +12,11 @@ import subprocess
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from agentbuilder import (
+    AgentBuilderError,
+    authenticate_agent_inventory,
+    list_environments,
+)
 from auth import authenticate, query_all
 from install_workday_da_extension import (
     PacCliError,
@@ -23,9 +28,9 @@ from workday_connect_auth import (
     authentication_plan,
     require_identity,
 )
-from workday_connect_model import load_catalog, plan_hash
+from workday_connect_model import default_state, load_catalog, plan_hash, validate_state
 from workday_connect_prerequisites import check_prerequisites
-from workday_connect_store import WorkdayConnectStore
+from workday_connect_store import WorkdayConnectStore, _atomic_write_json
 
 
 class WorkdayConnectPreflightError(RuntimeError):
@@ -38,7 +43,10 @@ class WorkdayConnectPreflightError(RuntimeError):
 
 SUPPORTED_POWER_PLATFORM_RINGS = frozenset({"prod", "preprod", "test"})
 SETUP_REFRESH_GUIDANCE = (
-    "Refresh authoritative environment inventory for the recorded target before continuing."
+    "Use the explicit Workday repair-dataverse-target command for the same "
+    "Development agent, environment, tenant, ring, and maker. Do not rerun "
+    "Setup or choose 'Add or change an external HR or IT system' to repair "
+    "a saved Dataverse address."
 )
 
 
@@ -467,6 +475,122 @@ def resolve_target(
         foundation_ring=target.foundation_ring,
         tenant_id=target.tenant_id,
     )
+
+
+def repair_dataverse_target(
+    workspace_root: Path,
+    *,
+    store: WorkdayConnectStore,
+    agent_id: str,
+    environment_id: str,
+    tenant_id: str,
+    ring: str,
+    maker_username: str,
+    authenticator: Callable[..., Any] = authenticate_agent_inventory,
+    environment_loader: Callable[..., Any] = list_environments,
+) -> dict[str, Any]:
+    """Refresh address evidence only; never reset Setup or Workday progress."""
+    config_path = workspace_root / ".local" / "config.json"
+    setup_path = workspace_root / ".local" / "setup" / "config.json"
+    foundation, setup = _read_json(config_path), _read_json(setup_path)
+    saved_state = _read_json(store.config_path)
+    state = validate_state(saved_state) if saved_state else default_state()
+    target = _foundation_target(foundation, setup)
+    if any(
+        not expected or str(actual or "").casefold() != expected.casefold()
+        for actual, expected in (
+            (target.agent["botId"], agent_id),
+            (target.environment_id, environment_id),
+            (target.tenant_id, tenant_id),
+            (target.foundation_ring, ring),
+            ((setup.get("environment") or {}).get("id"), environment_id),
+            ((setup.get("environment") or {}).get("tenant_id"), tenant_id),
+            ((setup.get("environment") or {}).get("ring"), ring),
+        )
+    ):
+        raise WorkdayConnectPreflightError(
+            "Repair requires the unchanged canonical agent, environment, tenant, and ring."
+        )
+    scope = state.get("scope") or {}
+    maker = (state.get("operators") or {}).get("powerPlatformMaker") or {}
+    if state.get("activeTargetRealm") != "dev" or any(
+        actual and str(actual).casefold() != str(expected).casefold()
+        for actual, expected in (
+            (scope.get("environmentId"), environment_id),
+            (scope.get("entraTenantId"), tenant_id),
+            (scope.get("ring"), ring),
+            ((scope.get("agent") or {}).get("botId"), agent_id),
+            ((scope.get("agent") or {}).get("slug"), target.agent["slug"]),
+            ((scope.get("agent") or {}).get("schemaName"), target.agent["schemaName"]),
+            (maker.get("username"), maker_username),
+            (maker.get("tenantId"), tenant_id),
+        )
+    ):
+        raise WorkdayConnectPreflightError(
+            "Repair cannot change the active Workday target or maker. Existing evidence is preserved."
+        )
+    if not maker_username.strip():
+        raise WorkdayConnectPreflightError("Repair requires the selected maker account.")
+    try:
+        token, observed_tenant, observed_maker = authenticator(
+            ring,
+            tenant_id=tenant_id,
+            account_hint=maker_username,
+            cache_path=workspace_root / ".local" / ".agentbuilder_token_cache.bin",
+            return_account_identity=True,
+            require_account_identity=True,
+        )
+        if (
+            observed_tenant.casefold() != tenant_id.casefold()
+            or str(observed_maker or "").casefold() != maker_username.casefold()
+        ):
+            raise WorkdayConnectPreflightError(
+                "Repair sign-in does not match the selected tenant and maker."
+            )
+        environments = environment_loader(token, ring)
+    except WorkdayConnectPreflightError:
+        raise
+    except (AgentBuilderError, OSError, RuntimeError, ValueError, SystemExit) as exc:
+        raise WorkdayConnectPreflightError(
+            "Repair discovery failed; saved configuration and progress are unchanged. "
+            "Retry after resolving Power Platform sign-in or inventory access."
+        ) from exc
+    inventory = {"tenantId": tenant_id, "ring": ring, "environments": environments}
+    urls = _inventory_dataverse_urls(
+        inventory, environment_id=environment_id, tenant_id=tenant_id, ring=ring,
+    )
+    verified = {_normalize_dataverse_url(url) for url in urls}
+    stored_url = str(scope.get("dataverseUrl") or "")
+    if not urls or (stored_url and _normalize_dataverse_url(stored_url) not in verified):
+        raise WorkdayConnectPreflightError(
+            "Discovery cannot prove the existing Workday organization. "
+            "Address repair cannot transfer administrator evidence to another organization."
+        )
+    endpoint = str(foundation.get("dataverseEndpoint") or "")
+    updated = dict(foundation)
+    if endpoint and _normalize_dataverse_url(endpoint) not in verified:
+        updated["dataverseEndpoint"] = stored_url or urls[0]
+    if (
+        _read_json(config_path) != foundation
+        or _read_json(setup_path) != setup
+        or _read_json(store.config_path) != saved_state
+    ):
+        raise WorkdayConnectPreflightError("Workspace target changed during discovery; retry repair.")
+    # Publish verified inventory first: an interrupted repair stays fail-closed.
+    _atomic_write_json(
+        workspace_root / ".local" / "setup" / f"environment-list-{ring}.json",
+        inventory,
+    )
+    if updated != foundation:
+        _atomic_write_json(config_path, updated)
+    return {
+        "repaired": updated != foundation,
+        "inventoryRefreshed": True,
+        "environmentId": environment_id,
+        "agentId": agent_id,
+        "ring": ring,
+        "nextAction": "Retry preflight for the same Development target and maker.",
+    }
 
 
 def _installed_solutions(

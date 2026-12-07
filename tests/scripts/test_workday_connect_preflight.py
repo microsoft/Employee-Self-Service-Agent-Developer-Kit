@@ -398,12 +398,16 @@ def test_resolve_target_rejects_conflicting_setup_urls(
     with pytest.raises(
         preflight.WorkdayConnectPreflightError,
         match="disagree",
-    ):
+    ) as error:
         preflight.resolve_target(
             tmp_path,
             dataverse_url=None,
             state=model.default_state(),
         )
+
+    assert "repair-dataverse-target" in str(error.value)
+    assert "Add or change an external HR or IT system" in str(error.value)
+
 
 @pytest.mark.parametrize(
     "change",
@@ -429,6 +433,199 @@ def test_preflight_rejects_unbound_or_invalid_inventory(tmp_path, change):
     (tmp_path / ".local" / "setup" / "environment-list-prod.json").write_text(json.dumps(inventory))
     with pytest.raises(preflight.WorkdayConnectPreflightError, match="inventory"):
         preflight.resolve_target(tmp_path, dataverse_url=None, state=model.default_state())
+
+
+@pytest.mark.parametrize("ring", ["prod", "preprod", "test"])
+@pytest.mark.parametrize(
+    "endpoint", [None, ENV_URL, "https://target.api.crm.dynamics.com", "https://stale.crm.dynamics.com"],
+)
+def test_cli_address_repair_and_preflight_preserve_completed_evidence(
+    tmp_path, monkeypatch, capsys, ring, endpoint,
+):
+    import functools
+    import sys
+    import workday_connect as controller
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL, ring=ring)
+    store = WorkdayConnectStore(tmp_path)
+    common = {
+        "dataverse_url": None, "maker_username": "maker@example.com", "store": store,
+        "token_provider": lambda *_args, **_kwargs: "token",
+        "identity_provider": lambda *_args, **_kwargs: {
+            "username": "maker@example.com", "tenantId": "tenant-id",
+        },
+        "query": lambda *_args: [{"uniquename": "msdyn_EssWorkdayRuntime"}],
+    }
+    preflight.run_preflight(tmp_path, **common)
+    for phase in ("entra", "workday-admin"):
+        for action in model.PHASE_REQUIRED_ACTIONS[phase]:
+            store.complete_action(phase, action, evidence={"outcome": "verified"})
+        store.set_phase_status(phase, "complete")
+    before = store.load()
+    setup_path = tmp_path / ".local" / "setup" / "config.json"
+    setup_bytes = setup_path.read_bytes()
+    config_path = tmp_path / ".local" / "config.json"
+    foundation = json.loads(config_path.read_text())
+    foundation["connections"] = {"unrelated": "preserved"}
+    foundation["agents"].append({"slug": "other-agent", "botId": "other-id"})
+    foundation.pop("dataverseEndpoint", None)
+    if endpoint:
+        foundation["dataverseEndpoint"] = endpoint
+    config_path.write_text(json.dumps(foundation))
+    inventory_path = tmp_path / ".local" / "setup" / f"environment-list-{ring}.json"
+    inventory_path.write_text('{"tenantId": "old-tenant", "environments": []}')
+    environments = [
+        {"id": "other-environment", "url": "https://other.crm.dynamics.com"},
+        {"id": "agent-environment", "instanceUrl": ENV_URL,
+         "instanceApiUrl": "https://target.api.crm.dynamics.com"},
+    ]
+
+    def authenticate(actual_ring, **kwargs):
+        assert actual_ring == ring
+        assert kwargs["tenant_id"] == "tenant-id"
+        assert kwargs["account_hint"] == "maker@example.com"
+        assert kwargs["require_account_identity"] is True
+        return "token", "tenant-id", "maker@example.com"
+
+    monkeypatch.setattr(controller, "repair_dataverse_target", functools.partial(
+        preflight.repair_dataverse_target, authenticator=authenticate,
+        environment_loader=lambda _token, actual_ring: environments if actual_ring == ring else [],
+    ))
+    monkeypatch.setattr(controller, "_ensure_migration_baseline",
+                        lambda *_: pytest.fail("Address repair must not migrate or reopen phases."))
+    monkeypatch.setattr(controller, "flush_lifecycle_telemetry", lambda: None)
+    monkeypatch.setattr(sys, "argv", [
+        "workday_connect.py", "--root", str(tmp_path), "repair-dataverse-target",
+        "--agent-id", BOT_ID, "--environment-id", "agent-environment",
+        "--tenant-id", "tenant-id", "--ring", ring,
+        "--maker-username", "maker@example.com",
+    ])
+    state_bytes = store.config_path.read_bytes()
+    for _ in range(2):
+        controller.main()
+        assert controller.RESULT_MARKER in capsys.readouterr().out
+        assert store.config_path.read_bytes() == state_bytes
+        assert setup_path.read_bytes() == setup_bytes
+        repaired = json.loads(config_path.read_text())
+        expected = dict(foundation)
+        if endpoint == "https://stale.crm.dynamics.com":
+            expected["dataverseEndpoint"] = ENV_URL
+        assert repaired == expected
+
+    monkeypatch.setattr(controller, "run_preflight", functools.partial(
+        preflight.run_preflight,
+        token_provider=common["token_provider"],
+        identity_provider=common["identity_provider"],
+        query=common["query"],
+    ))
+    monkeypatch.setattr(controller, "_ensure_migration_baseline", lambda *_args: None)
+    monkeypatch.setattr(controller, "_run_profile_gate", lambda *_args: None)
+    monkeypatch.setattr(sys, "argv", [
+        "workday_connect.py", "--root", str(tmp_path), "preflight",
+        "--maker-username", "maker@example.com",
+    ])
+    controller.main()
+    result = json.loads(capsys.readouterr().out.split(controller.RESULT_MARKER)[1])
+    after = store.load()
+    assert result["scope"]["dataverseUrl"] == ENV_URL
+    for phase in ("entra", "workday-admin"):
+        assert after["phases"][phase] == before["phases"][phase]
+    assert after["lifecycle"]["correlationId"] == before["lifecycle"]["correlationId"]
+    assert after["targets"]["test"] == before["targets"]["test"]
+    assert after["targets"]["prod"] == before["targets"]["prod"]
+
+
+@pytest.mark.parametrize(
+    "failure", ["auth", "discovery", "tenant", "maker", "missing", "malformed", "duplicate", "no-url",
+                "stored-org", "other-agent", "other-environment", "promoted", "wrong-argument"],
+)
+def test_address_repair_failure_preserves_all_saved_evidence(tmp_path, failure):
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url="https://stale.crm.dynamics.com")
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    if failure in ("stored-org", "other-agent", "other-environment"):
+        store.merge_section("scope", {
+            "stored-org": {"environmentId": "agent-environment", "dataverseUrl": "https://other.crm.dynamics.com"},
+            "other-agent": {"agent": {"botId": "other-id"}},
+            "other-environment": {"environmentId": "other-environment"},
+        }[failure])
+    if failure == "promoted":
+        state = store.load()
+        state["activeTargetRealm"] = "prod"
+        state["targets"]["prod"] = dict(state["targets"]["dev"], realm="prod")
+        store.config_path.write_text(json.dumps(state))
+    inventory_path = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+    inventory_path.write_text("invalid old inventory")
+    paths = [tmp_path / ".local" / "config.json", tmp_path / ".local" / "setup" / "config.json",
+             inventory_path, store.config_path]
+    before = {path: path.read_bytes() for path in paths}
+    environments = [{"id": "agent-environment", "url": ENV_URL}]
+    if failure == "missing":
+        environments = []
+    elif failure == "duplicate":
+        environments *= 2
+    elif failure == "no-url":
+        environments = [{"id": "agent-environment"}]
+    elif failure == "malformed":
+        environments = {"error": "inventory unavailable"}
+
+    def authenticate(*_args, **_kwargs):
+        if failure == "auth":
+            raise RuntimeError("Discovery unavailable")
+        return ("token", "other-tenant" if failure == "tenant" else "tenant-id",
+                "other@example.com" if failure == "maker" else "maker@example.com")
+
+    def discover(*_args):
+        if failure == "discovery":
+            raise RuntimeError("Inventory access denied")
+        return environments
+
+    with pytest.raises(preflight.WorkdayConnectPreflightError):
+        with store.operation_guard():
+            preflight.repair_dataverse_target(
+                tmp_path, store=store, agent_id="other" if failure == "wrong-argument" else BOT_ID,
+                environment_id="agent-environment", tenant_id="tenant-id", ring="prod",
+                maker_username="maker@example.com", authenticator=authenticate,
+                environment_loader=discover,
+            )
+    assert {path: path.read_bytes() for path in paths} == before
+
+
+def test_address_repair_refuses_target_changed_during_discovery(tmp_path):
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url="https://stale.crm.dynamics.com")
+    store = WorkdayConnectStore(tmp_path)
+    config_path = tmp_path / ".local" / "config.json"
+    config_before = config_path.read_bytes()
+    inventory_path = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+    inventory_before = inventory_path.read_bytes()
+
+    def discover(*_args):
+        setup_path = tmp_path / ".local" / "setup" / "config.json"
+        setup = json.loads(setup_path.read_text())
+        setup["environment"]["id"] = "new-selection"
+        setup_path.write_text(json.dumps(setup))
+        return [{"id": "agent-environment", "url": ENV_URL}]
+
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="changed during discovery"):
+        with store.operation_guard():
+            preflight.repair_dataverse_target(
+                tmp_path, store=store, agent_id=BOT_ID, environment_id="agent-environment",
+                tenant_id="tenant-id", ring="prod", maker_username="maker@example.com",
+                authenticator=lambda *_args, **_kwargs: ("token", "tenant-id", "maker@example.com"),
+                environment_loader=discover,
+            )
+    assert config_path.read_bytes() == config_before
+    assert inventory_path.read_bytes() == inventory_before
+    assert not store.config_path.exists()
 
 
 def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path) -> None:

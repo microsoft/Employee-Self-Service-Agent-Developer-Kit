@@ -1932,6 +1932,33 @@ def test_explicit_refresh_checkpoints_then_replaces_workspace(
     assert checkpointed[1] == "before DA setup refresh"
 
 
+@pytest.mark.parametrize(
+    "endpoint", ["https://wrong-org.crm.dynamics.com", "https://correct-org.crm.dynamics.com"],
+)
+def test_setup_redo_preserves_dataverse_url_and_local_edits(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    _attach(FakeClient(), tmp_path)
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["dataverseEndpoint"] = endpoint
+    config["connections"] = {"workday": {"connectionId": "keep-connection"}}
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    topic = _agent_root(tmp_path) / "topics" / "Greeting.mcs.yml"
+    local_content = "kind: AdaptiveDialog\nlocal: true\n"
+    topic.write_text(local_content, encoding="utf-8")
+    result = _attach(FakeClient(), tmp_path)
+
+    updated = json.loads(config_path.read_text(encoding="utf-8"))
+    assert result["status"] == "resumed"
+    assert updated["dataverseEndpoint"] == endpoint
+    assert updated["environmentId"] == ENVIRONMENT_ID
+    assert updated["agent"]["botId"] == AGENT_ID
+    assert updated["connections"] == config["connections"]
+    assert topic.read_text(encoding="utf-8") == local_content
+
+
 def test_older_projection_requires_explicit_refresh(tmp_path: Path) -> None:
     _attach(FakeClient(), tmp_path)
     metadata_path = _agent_root(tmp_path) / setup_existing_da.ATTACH_METADATA

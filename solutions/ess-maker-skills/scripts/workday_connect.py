@@ -47,6 +47,7 @@ from workday_connect_flightcheck import (
 from workday_connect_preflight import (
     WorkdayConnectPreflightError,
     prepare_connections_package,
+    repair_dataverse_target,
     run_preflight,
 )
 from workday_connect_readiness import (
@@ -300,6 +301,9 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = subparsers.add_parser("preflight")
     preflight.add_argument("--dataverse-url")
     preflight.add_argument("--maker-username")
+    repair = subparsers.add_parser("repair-dataverse-target")
+    for name in ("agent-id", "environment-id", "tenant-id", "ring", "maker-username"):
+        repair.add_argument(f"--{name}", required=True)
     prepare_connections = subparsers.add_parser("prepare-connections")
     prepare_connections.add_argument("--install-plan-hash")
     prepare_connections_approve = subparsers.add_parser(
@@ -1312,6 +1316,17 @@ def _preflight(
     return result
 
 
+def _repair_dataverse_target(
+    args: argparse.Namespace,
+    store: WorkdayConnectStore,
+) -> dict[str, Any]:
+    return repair_dataverse_target(
+        Path(args.root), store=store, agent_id=args.agent_id,
+        environment_id=args.environment_id, tenant_id=args.tenant_id,
+        ring=args.ring, maker_username=args.maker_username,
+    )
+
+
 def _prepare_connections(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
@@ -1368,6 +1383,7 @@ _COMMAND_HANDLERS: dict[
     "record-validation": _record_validation,
     "record-validation-failure": _record_validation_failure,
     "preflight": _preflight,
+    "repair-dataverse-target": _repair_dataverse_target,
     "prepare-connections": _prepare_connections,
     "prepare-connections-approve": _prepare_connections_approve,
 }
@@ -1416,7 +1432,8 @@ def main() -> None:
             result = handler(args, store)
         else:
             with store.operation_guard():
-                _ensure_migration_baseline(store)
+                if args.command != "repair-dataverse-target":
+                    _ensure_migration_baseline(store)
                 result = handler(args, store)
         _emit(args.command, result)
     except (
