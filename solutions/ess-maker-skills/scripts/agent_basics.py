@@ -751,9 +751,7 @@ def prepare(
     ):
         changes["name"] = desired["displayName"]
     if "logo" in desired:
-        desired_logo = _decode(desired["logo"])
-        if not current_logo or not _logos_identical(desired_logo, current_logo):
-            changes["logo"] = desired["logo"]
+        changes["logo"] = desired["logo"]
     agent_studio_url = _agent_studio_url(resolved_target)
     review_id = _digest(
         {

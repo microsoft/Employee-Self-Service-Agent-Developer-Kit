@@ -441,7 +441,7 @@ def test_exif_orientation_change_is_reviewed_and_uploaded(
 
 
 @pytest.mark.parametrize("format", ["JPEG", "PNG"])
-def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
+def test_exif_equivalent_logo_is_submitted_with_oriented_dimensions(
     client, tmp_path, format
 ):
     data = exif_logo((192, 96), format=format, orientation=6)
@@ -456,8 +456,8 @@ def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
 
     plan = basics.prepare(client, TARGET, logo=str(source))
     review = basics.review_output(plan, tmp_path)
-    assert review["status"] == "no_change"
-    assert review["changedProperties"] == []
+    assert review["status"] == "review"
+    assert review["changedProperties"] == ["logo"]
     assert review["proposed"]["logoDetails"] == {
         "format": format,
         "width": 96,
@@ -474,8 +474,10 @@ def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
     saved = basics.save(
         client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
     )
-    assert saved["status"] == "no_change"
-    assert not client.writes
+    assert saved["status"] == "saved"
+    assert saved["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(data)
     assert source.read_bytes() == data
 
 
@@ -1275,7 +1277,7 @@ def test_valid_png_over_one_mib_is_saved_without_conversion(client, tmp_path):
 
     assert result["status"] == "saved"
     assert client.writes[0]["iconBase64"] == encoded(data)
-    assert not basics.prepare(client, TARGET, logo=str(source))["changes"]
+    assert list(basics.prepare(client, TARGET, logo=str(source))["changes"]) == ["logo"]
 
 
 def test_animated_png_is_saved_without_conversion(client, tmp_path):
@@ -1290,7 +1292,7 @@ def test_animated_png_is_saved_without_conversion(client, tmp_path):
 
     assert result["status"] == "saved"
     assert client.writes[0]["iconBase64"] == encoded(data)
-    assert not basics.prepare(client, TARGET, logo=str(source))["changes"]
+    assert list(basics.prepare(client, TARGET, logo=str(source))["changes"]) == ["logo"]
 
 
 @pytest.mark.parametrize(
@@ -1370,8 +1372,7 @@ def test_save_preserves_full_entity_and_components(client, logos, properties, tm
 
 
 def test_noop_and_unapproved_changes_never_write(client, logos, tmp_path):
-    Path(logos["logo"]).write_bytes(png(192))
-    plan = basics.prepare(client, TARGET, name="Employee Support", **logos)
+    plan = basics.prepare(client, TARGET, name="Employee Support")
     assert not plan["changes"]
     assert (
         basics.save(
@@ -1654,7 +1655,7 @@ def test_malformed_readback_remains_unverified(client, tmp_path):
 
 
 @pytest.mark.parametrize("unapplied", ["name", "logo"])
-def test_partial_success_retry_omits_confirmed_property(
+def test_partial_success_retry_resubmits_explicit_logo(
     client, logos, tmp_path, unapplied
 ):
     original = copy.deepcopy(client.state)
@@ -1679,7 +1680,8 @@ def test_partial_success_retry_omits_confirmed_property(
         for field in ("name", "logo")
     }
     recheck = basics.prepare(client, TARGET, name="New Name", **logos)
-    assert set(recheck["changes"]) == {unapplied}
+    expected = {"logo", *(["name"] if unapplied == "name" else [])}
+    assert set(recheck["changes"]) == expected
     assert len(client.writes) == 1
 
 
@@ -2072,7 +2074,7 @@ def test_logo_readback_accepts_equivalent_aspect_reshape(client, logos, tmp_path
     assert len(client.writes) == 1
 
 
-def test_identical_source_pixels_are_a_noop_despite_png_encoding(
+def test_identical_source_pixels_are_submitted_despite_png_encoding(
     client, logos, tmp_path
 ):
     with Image.open(io.BytesIO(png(192))) as image:
@@ -2081,13 +2083,36 @@ def test_identical_source_pixels_are_a_noop_despite_png_encoding(
         encoded(Path(logos["logo"]).read_bytes()) != client.state["bot"]["iconBase64"]
     )
     plan = basics.prepare(client, TARGET, **logos)
-    assert not plan["changes"]
+    assert plan["changes"] == {
+        "logo": encoded(Path(logos["logo"]).read_bytes())
+    }
     result = basics.save(
         client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
     )
-    assert result["status"] == "no_change"
-    assert result["writeAttempted"] is False
-    assert not client.writes
+    assert result["status"] == "saved"
+    assert result["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+
+
+def test_exact_current_logo_is_submitted_when_explicitly_requested(
+    client, tmp_path
+):
+    source = tmp_path / "same-logo.png"
+    current = base64.b64decode(client.state["bot"]["iconBase64"])
+    source.write_bytes(current)
+
+    plan = basics.prepare(client, TARGET, logo=str(source))
+    review = basics.review_output(plan, tmp_path)
+    assert review["status"] == "review"
+    assert review["changedProperties"] == ["logo"]
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["status"] == "saved"
+    assert result["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(current)
 
 
 @pytest.mark.parametrize("combined", [False, True])
@@ -3864,7 +3889,7 @@ def test_cli_e2e_uncertain_save_rechecks_without_resending(
 
 
 @pytest.mark.parametrize("unapplied", ["name", "logo"])
-def test_cli_e2e_partial_success_recovery_only_saves_remaining_property(
+def test_cli_e2e_partial_success_recovery_resubmits_explicit_logo(
     cli, client, logos, capsys, unapplied
 ):
     before = copy.deepcopy(client.state)
@@ -3898,9 +3923,12 @@ def test_cli_e2e_partial_success_recovery_only_saves_remaining_property(
     assert len(client.writes) == 1
     assert basics.main(["preview", *arguments]) == 0
     remaining = result_json(capsys)
-    assert remaining["changedProperties"] == [unapplied]
+    expected = ["name", "logo"] if unapplied == "name" else ["logo"]
+    assert remaining["changedProperties"] == expected
     assert basics.main(["save", *arguments, "--approval", remaining["reviewId"]]) == 0
-    assert result_json(capsys)["properties"] == {unapplied: "saved"}
+    assert result_json(capsys)["properties"] == {
+        property_name: "saved" for property_name in expected
+    }
     assert len(client.writes) == 2
     assert client.state["bot"]["displayName"] == "dev1"
     assert client.state["bot"]["iconBase64"] == encoded(
