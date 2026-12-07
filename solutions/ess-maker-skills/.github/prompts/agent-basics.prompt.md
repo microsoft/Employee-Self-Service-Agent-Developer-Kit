@@ -10,6 +10,17 @@ description: "View ESS agent branding or author its Dev name/logo without publis
 
 Read `src/skills/agent-basics/SKILL.md` and follow it.
 
+For routine successful name-only, logo-only, and combined updates, treat the
+skill's three final chat response templates as mandatory output, not examples
+or general style guidance. Select the template that matches the properties
+actually verified as saved. Substitute only its documented placeholders with
+returned values. Preserve wording, punctuation, capitalization, paragraph
+breaks, table headers, row order, image placement, and final-sentence order.
+Do not paraphrase, summarize, shorten, expand, merge, reorder, add a preamble,
+or append commentary. This rule does not change other chat handling or any
+structured dialog box title, question, description, option, ordering, or
+behavior.
+
 For name-only, logo-only and combined updates, do not show confirmation dialogs
 or ask for approval or confirmation before or after saving. The explicit
 update request authorizes only its specified target, properties and exact
@@ -354,26 +365,73 @@ publish handoff, command, URL or navigation path and do not claim to perform
 publication. The exact combined-success publication sentence below is
 informational only.
 Use the property-specific completion copy from the skill; do not shorten it to
-a generic confirmation. Name-only success uses returned previous/current name
-values in four text-only paragraphs: the completed rename, the selected DEV
-environment/gate, the promotion-across-gates sentence, and the final
-not-published status. Logo-only success shows the verified previous logo,
-`To this:`, and the verified current logo without a table, followed by the
-existing three ending paragraphs. Use the returned `comparison.logo`
-preview Markdown only for verified logo-only success. Combined
-success uses the skill's exact final **Setting / Current / Updated** table with
-only **Display name** and **Logo**, followed by the exact three closing
-paragraphs. Do not add an opening completion sentence, Logo file, ALM gate or
-Environment row, filenames, dimensions, descriptions or bullets. A partial
-success with only one confirmed property still
+a generic confirmation. A routine successful save must use exactly one of the
+skill's three supplied completion templates, selected only by the properties
+actually verified as saved. Render it verbatim and do not compose an
+alternative success response.
+
+For name-only success, output exactly:
+
+```markdown
+Done! I updated the agent name to <current name> from <previous name> in the <environment> Power Platform environment.
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new name.
+```
+
+For logo-only success, output exactly:
+
+```markdown
+Done! I updated the agent logo from this:
+
+<previous logo preview>
+
+To this:
+
+<current logo preview>
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new logo.
+```
+
+For combined name-and-logo success, output exactly:
+
+Use the exact final **Setting / Current / Updated** table below.
+
+```markdown
+| Setting | Current | Updated |
+| --- | --- | --- |
+| Display name | <previous name> | <current name> |
+| Logo | <previous logo preview> | <current logo preview> |
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new agent name and logo.
+```
+
+Replace only the placeholders with returned comparison values and the selected
+environment. For logo-only success, use the returned `comparison.logo` preview
+Markdown without a table. Do not add an opening completion sentence to
+combined success, or add a Logo file, ALM gate or Environment row, filenames,
+dimensions, descriptions or bullets. A partial success with only one confirmed
+property still
 uses concise text without a table or image and explains the other property's
 outcome.
 Keep completion preview copies until the next maker interaction, following
 `completionPreviewRetained` and the skill's cleanup rule. Unverified proposals
 must not appear as saved current values; explain partial outcomes separately.
-Use the skill's property-specific result sentence after successful and
-uncertain results. For every successful name-only, logo-only and combined
-result, include these two paragraphs immediately before that final sentence:
+Use a property-specific result sentence for partial or uncertain results. Do
+not add one before a routine-success template. For every successful name-only,
+logo-only and combined result, include these two paragraphs immediately before
+that final sentence:
 "The changes were made in DEV gate within the <environment> environment."
 "To see these in other gates, you can promote DEV across other gates."
 Render them as separate paragraphs and replace `<environment>` with the
@@ -403,3 +461,71 @@ employee visibility; optional package diagnostics never gate a Dev save.
 On return from release work, distinguish reported publication, verified
 publication, pending approval and reported employee observations. Do not repeat
 the branding edit or infer that employees can see it.
+
+## Routine-success final output gate
+
+Immediately before sending a routine successful save response, validate the
+complete draft against the selected template:
+
+- Name-only must start with `Done! I updated the agent name to` and contain no
+  table or logo.
+- Logo-only must start with `Done! I updated the agent logo from this:`, place
+  the previous preview before `To this:`, place the current preview after it,
+  and contain no table.
+- Combined must start with `| Setting | Current | Updated |`. Its only table
+  rows must be `Display name` and `Logo`; it must have no opening sentence.
+- All three must contain the exact DEV-environment and promotion paragraphs
+  from the selected template and end with that template's exact publication
+  sentence.
+
+If any check fails, rebuild the response from the selected template before
+sending it. Never send the nonconforming draft.
+
+The following blocks are the final authority for routine successful save
+responses. Copy exactly one applicable block, replace only its placeholders,
+and output nothing before or after it.
+
+Name-only:
+
+```markdown
+Done! I updated the agent name to <current name> from <previous name> in the <environment> Power Platform environment.
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new name.
+```
+
+Logo-only:
+
+```markdown
+Done! I updated the agent logo from this:
+
+<previous logo preview>
+
+To this:
+
+<current logo preview>
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new logo.
+```
+
+Combined name and logo:
+
+```markdown
+| Setting | Current | Updated |
+| --- | --- | --- |
+| Display name | <previous name> | <current name> |
+| Logo | <previous logo preview> | <current logo preview> |
+
+The changes were made in DEV gate within the <environment> environment.
+
+To see these in other gates, you can promote DEV across other gates.
+
+You can also publish your DEV changes so your employees can see the new agent name and logo.
+```

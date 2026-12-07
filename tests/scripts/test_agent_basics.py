@@ -2090,6 +2090,38 @@ def test_identical_source_pixels_are_a_noop_despite_png_encoding(
     assert not client.writes
 
 
+@pytest.mark.parametrize("combined", [False, True])
+def test_visible_logo_overlay_is_uploaded_despite_tolerant_similarity(
+    client, tmp_path, combined
+):
+    current = png(192)
+    with Image.open(io.BytesIO(current)) as image:
+        proposed = image.convert("RGBA")
+    proposed.paste((50, 50, 50, 255), (122, 150, 192, 192))
+    stream = io.BytesIO()
+    proposed.save(stream, format="PNG")
+    proposed_bytes = stream.getvalue()
+    source = tmp_path / "badged-logo.png"
+    source.write_bytes(proposed_bytes)
+    client.state["bot"]["iconBase64"] = encoded(current)
+    assert basics._logos_equivalent(current, proposed_bytes)
+
+    changes = {"logo": str(source)}
+    if combined:
+        changes["name"] = "People Support"
+    plan = basics.prepare(client, TARGET, **changes)
+    review = basics.review_output(plan, tmp_path)
+    assert "logo" in review["changedProperties"]
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["status"] == "saved"
+    assert result["properties"]["logo"] == "saved"
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(proposed_bytes)
+
+
 def test_confirmed_absent_source_can_receive_first_logo(client, logos, tmp_path):
     client.state["bot"]["iconBase64"] = None
     plan = basics.prepare(client, TARGET, **logos)

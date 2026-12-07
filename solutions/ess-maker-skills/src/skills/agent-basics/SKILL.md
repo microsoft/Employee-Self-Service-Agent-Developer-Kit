@@ -20,6 +20,21 @@ Use `scripts/agent_basics.py` for all service operations;
 do not write raw HTTP, local branding replacements, or AgentConfiguration
 name/icon update payloads. Instructions are outside this skill's scope.
 
+## Final chat response consistency
+
+For routine successful name-only, logo-only, and combined updates, the final
+chat response templates in **Completion and recovery** are mandatory output,
+not examples or general style guidance. Select the template that matches the
+properties actually verified as saved. Substitute only its documented
+placeholders with returned values. Preserve its wording, punctuation,
+capitalization, paragraph breaks, table headers, row order, image placement,
+and final-sentence order. Do not paraphrase, summarize, shorten, expand, merge,
+reorder, add a preamble, or append commentary.
+
+This final-response rule does not change loading, input, validation, recovery,
+failure, or cancellation chat handling. It also does not change any structured
+dialog box title, question, description, option, ordering, or behavior.
+
 For name-only, logo-only and combined updates, do not show confirmation dialogs
 or ask the maker to approve or confirm the change before or after saving.
 An explicit update request authorizes only its specified target, properties
@@ -1096,9 +1111,14 @@ affected; do not route around the stop.
    may then save only proven-unapplied or explicitly corrective name/logo
    changes after a fresh preview. Never delete marker files manually.
 
-Lead with the requested property's verified result and selected Dev target.
-Use the property-specific completion copy below; do not shorten it to a generic
-confirmation.
+For partial, failed, or uncertain completion, lead with the requested
+property's verified result and selected Dev target. For routine success, use
+the property-specific completion copy below; do not add a separate lead-in or
+shorten it to a generic confirmation.
+A routine successful save must use exactly one of the three chat templates
+below, selected only by the properties that were actually verified as saved.
+Render that template verbatim under the final chat response consistency rule.
+Do not compose an alternative success response from these instructions.
 A confirmed Dev draft save completes this authoring task; the maker may stop
 there. Use the exact informational publication sentence at the end, but do not
 offer a handoff or claim that Agent Basics can perform publication. For combined
