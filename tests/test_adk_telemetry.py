@@ -1938,7 +1938,8 @@ def test_auth_emission_does_not_inherit_another_tenant(captured_post):
         tenant_id="organizations", error_category="secret text",
         adk_capability="connect", connector="workday",
         correlation_id="6f7c8f9c-1234-4abc-9def-0123456789ab",
-        step_id="runtime", block=True,
+        step_id="runtime", validation_realm="test", target_ring="prod",
+        block=True,
     )
     data = _last_activity(captured_post)["data"]
     assert data["tenant_id"] == ""
@@ -1951,17 +1952,22 @@ def test_auth_emission_does_not_inherit_another_tenant(captured_post):
     assert data["connector"] == "workday"
     assert data["correlation_id"] == "6f7c8f9c-1234-4abc-9def-0123456789ab"
     assert data["step_id"] == "runtime"
+    assert data["validation_realm"] == "test"
+    assert data["target_ring"] == "prod"
 
     adk.emit_auth_attempt(
         service="agentbuilder", outcome="failure",
         adk_capability="customer value", connector="customer value",
-        correlation_id="customer value", step_id="customer value", block=True,
+        correlation_id="customer value", step_id="customer value",
+        validation_realm="preprod", target_ring="dev", block=True,
     )
     invalid = _last_activity(captured_post)["data"]
     assert invalid["adk_capability"] == "unknown"
     assert invalid["connector"] == "unknown"
     assert invalid["correlation_id"] == ""
     assert invalid["step_id"] == ""
+    assert invalid["validation_realm"] == ""
+    assert invalid["target_ring"] == ""
 
 
 def test_historical_connect_target_does_not_inherit_cached_tenant(captured_post):

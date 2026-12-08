@@ -2570,6 +2570,8 @@ def emit_auth_attempt(
     connector: str = "",
     correlation_id: str = "",
     step_id: str = "",
+    validation_realm: str = "",
+    target_ring: str = "",
     block: bool = False,
 ) -> dict[str, Any]:
     """One terminal outcome per acquisition; never accept tokens or error text."""
@@ -2592,6 +2594,12 @@ def emit_auth_attempt(
         "adk_capability": normalize_capability(adk_capability),
         "connector": normalize_connector(connector),
         "correlation_id": _telemetry_guid(correlation_id),
+        "validation_realm": _bounded_value(
+            validation_realm, {"dev", "test", "prod"}
+        ),
+        "target_ring": _bounded_value(
+            target_ring, {"test", "preprod", "prod"}
+        ),
         "step_id": _bounded_value(step_id, {
             "preflight", "entra", "workday-admin", "connections", "runtime", "maker-validation",
             "plugin-prerequisites", "entra-registration", "servicenow-oidc", "credential",

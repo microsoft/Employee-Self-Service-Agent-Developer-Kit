@@ -282,7 +282,7 @@ Workday persists per-phase attempts across reloads and resets them for a new jou
 ServiceNow retains original contract steps rather than only their coarse legacy phase
 aliases. Truncated legacy histories and migrated journeys do not invent attempt baselines.
 Source timestamps and sequences, not upload order, determine transition order.
-The API ring in `target_ring` is the runtime platform realm. The
+The API ring in `target_ring` is the runtime service ring. The
 `validation_realm` is the separate Dev/Test/Prod agent target. Historical events
 are not backfilled, and target changes do not retroactively label old events.
 An `abandoned` transition can record target rotation; it is not proof of an explicit
@@ -292,10 +292,11 @@ user exit or an inactivity-based abandonment threshold.
 Dataverse or Flow token acquisition. A silent-cache miss followed by interactive
 success counts once. Fields are `auth_attempt_id`, `auth_service`, `auth_method`,
 `outcome`, `error_category`, `duration_ms`, `adk_capability`, `connector`,
-`correlation_id` and `step_id`, plus common dimensions. Capability attribution is
+`correlation_id`, `step_id`, `target_ring` and `validation_realm`, plus common
+dimensions. Capability attribution is
 derived from the bounded SDK entry point or an explicit operation context. Connect
-adds its current Workday or ServiceNow journey and step when lifecycle state is
-available. Categories, services and operation labels are bounded; credentials,
+adds its current Workday or ServiceNow journey, step, service ring and agent target
+when lifecycle state is available. Categories, services and operation labels are bounded; credentials,
 user identity and raw error text are not collected. A failed acquisition must not
 inherit another tenant's cached identity. Emission is fail-open and does not change
 sign-in return values or exceptions.

@@ -1443,11 +1443,18 @@ def _auth_attribution(
 ) -> dict[str, str]:
     state = store.load()
     lifecycle = state.get("lifecycle") or {}
+    scope = state.get("scope") or {}
     return {
         "adk_capability": "connect",
         "connector": "workday",
         "correlation_id": str(lifecycle.get("correlationId") or ""),
         "step_id": str(_COMMAND_PHASES.get(command) or ""),
+        "validation_realm": str(
+            state.get("activeTargetRealm")
+            or scope.get("validationRealm")
+            or ""
+        ),
+        "target_ring": str(scope.get("ring") or ""),
     }
 
 

@@ -85,6 +85,8 @@ def _process_attribution() -> dict[str, str]:
         "connector": connector,
         "correlation_id": "",
         "step_id": "",
+        "validation_realm": "",
+        "target_ring": "",
     }
 
 
@@ -111,6 +113,8 @@ def auth_context(
     connector: str = "",
     correlation_id: str = "",
     step_id: str = "",
+    validation_realm: str = "",
+    target_ring: str = "",
     provider: Callable[[], Mapping[str, str]] | None = None,
 ) -> Iterator[None]:
     """Bind bounded operation context to nested shared authentication."""
@@ -120,6 +124,8 @@ def auth_context(
         "connector": connector,
         "correlation_id": correlation_id,
         "step_id": step_id,
+        "validation_realm": validation_realm,
+        "target_ring": target_ring,
     }
     token = _ATTRIBUTION.set(value)
     try:

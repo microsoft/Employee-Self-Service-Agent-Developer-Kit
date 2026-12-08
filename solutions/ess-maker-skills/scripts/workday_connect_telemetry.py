@@ -45,7 +45,11 @@ def emit_lifecycle_event(
                 else ""
             ),
             environment_id=str(scope.get("environmentId") or "") if current_target else "",
-            validation_realm=str(scope.get("validationRealm") or "") if current_target else "",
+            validation_realm=str(
+                state.get("activeTargetRealm")
+                or scope.get("validationRealm")
+                or ""
+            ) if current_target else "",
             target_ring=str(scope.get("ring") or "") if current_target else "",
             step_id=phase,
             step_index=steps.index(phase) + 1 if phase in steps else 0,

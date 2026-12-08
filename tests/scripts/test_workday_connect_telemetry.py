@@ -106,7 +106,9 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
     )
     workday_connect_telemetry.emit_lifecycle_event(
         {
+            "activeTargetRealm": "test",
             "scope": {
+                "ring": "prod",
                 "agent": {
                     "botId": "7f7c8f9c-1234-4abc-9def-0123456789ab",
                 }
@@ -121,6 +123,8 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
         observed[1][1]["agent_id"]
         == "7f7c8f9c-1234-4abc-9def-0123456789ab"
     )
+    assert observed[1][1]["validation_realm"] == "test"
+    assert observed[1][1]["target_ring"] == "prod"
 
 
 def test_projection_and_flush_are_fail_open(monkeypatch):

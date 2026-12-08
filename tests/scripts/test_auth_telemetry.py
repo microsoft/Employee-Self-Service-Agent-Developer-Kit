@@ -118,6 +118,8 @@ def test_explicit_connect_context_overrides_process_inference(monkeypatch):
         connector="workday",
         correlation_id=correlation_id,
         step_id="runtime",
+        validation_realm="test",
+        target_ring="prod",
     ):
         assert authenticate() == "token"
 
@@ -125,6 +127,8 @@ def test_explicit_connect_context_overrides_process_inference(monkeypatch):
     assert events[0]["connector"] == "workday"
     assert events[0]["correlation_id"] == correlation_id
     assert events[0]["step_id"] == "runtime"
+    assert events[0]["validation_realm"] == "test"
+    assert events[0]["target_ring"] == "prod"
 
 
 def test_attribution_provider_failure_does_not_change_auth(monkeypatch):

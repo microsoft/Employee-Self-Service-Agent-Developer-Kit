@@ -17420,12 +17420,36 @@ def test_auth_attribution_uses_servicenow_journey_and_current_phase(
         encoding="utf-8",
     )
     monkeypatch.setattr(snow, "_lifecycle_state_path", lambda _context: state_path)
+    monkeypatch.setattr(
+        snow.realms,
+        "load_registry",
+        lambda *_args: {"activeTargetRealm": "test"},
+    )
 
-    assert snow._servicenow_auth_attribution({}) == {
+    assert snow._servicenow_auth_attribution(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        }
+    ) == {
         "adk_capability": "connect",
         "connector": "servicenow",
         "correlation_id": correlation_id,
         "step_id": "servicenow-oidc",
+        "validation_realm": "test",
+        "target_ring": "prod",
+    }
+    assert snow._servicenow_lifecycle_telemetry_state(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        },
+        {"ring": "test"},
+    ) == {
+        "activeTargetRealm": "test",
+        "ring": "prod",
     }
 
 
