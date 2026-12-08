@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -130,6 +128,76 @@ def test_session_keeps_scenario_per_set_until_that_set_is_deleted(tmp_path):
     assert str(second.resolve()) not in session.set_details("agent-a")
     with pytest.raises(session.EvaluationSessionError, match="needs --set-folder"):
         session.set_context("agent-b", {"scenario": "Orphan"})
+
+
+@pytest.mark.parametrize("run_folder", ["other", None])
+def test_session_run_does_not_change_another_sets_context(tmp_path, run_folder):
+    selected = tmp_path / "selected"
+    session.set_context("agent-a", {
+        "setFolder": str(selected), "stage": "created", "pendingAction": "review",
+    })
+    before = session.get_context("agent-a")
+    source = tmp_path / run_folder if run_folder else None
+
+    session.record_run("agent-a", {"runId": "other-run"}, source_folder=source)
+    session.observe_run("agent-a", "other-run", {"state": "Completed"})
+
+    assert session.get_context("agent-a") == before
+    assert session.adk_runs("agent-a")[0]["lastObserved"]["state"] == "Completed"
+
+
+def test_session_switch_resets_set_specific_context_and_restores_only_selected_details(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    session.set_context("agent-a", {"setFolder": str(second), "scenario": "Second scenario"})
+    session.set_context("agent-a", {
+        "setFolder": str(first), "setName": "First", "scenario": "First scenario",
+        "stage": "created", "pendingAction": "delete",
+    })
+    session.record_run("agent-a", {"runId": "first-run"}, source_folder=first)
+
+    context = session.set_context("agent-a", {"setFolder": str(second)})
+
+    assert context["scenario"] == "Second scenario"
+    assert context["setFolder"] == str(second.resolve())
+    for field in ("lastRunId", "pendingAction", "setName", "stage"):
+        assert field not in context
+    before = session.get_context("agent-a")
+    session.observe_run("agent-a", "first-run", {"state": "Completed"})
+    assert session.get_context("agent-a") == before
+
+    context = session.set_context("agent-a", {
+        "setFolder": str(first), "setName": "Renamed", "stage": "created",
+    })
+    assert context["scenario"] == "First scenario"
+    assert context["setName"] == "Renamed"
+    assert "lastRunId" not in context
+    assert "pendingAction" not in context
+
+
+def test_session_same_resolved_folder_retains_active_run_and_pending_action(tmp_path):
+    folder = tmp_path / "first"
+    session.set_context("agent-a", {"setFolder": str(folder), "pendingAction": "review"})
+    session.record_run("agent-a", {"runId": "run"}, source_folder=folder)
+
+    context = session.set_context("agent-a", {
+        "setFolder": str(folder / "nested" / ".."), "setName": "Updated name",
+    })
+
+    assert context["lastRunId"] == "run"
+    assert context["stage"] == "running"
+    assert context["pendingAction"] == "review"
+
+
+def test_session_observation_requires_matching_set_even_for_a_stale_run_id(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    session.record_run("agent-a", {"runId": "run"}, source_folder=first)
+    session.set_context("agent-a", {
+        "setFolder": str(second), "lastRunId": "run", "stage": "created",
+    })
+
+    session.observe_run("agent-a", "run", {"state": "Completed"})
+
+    assert session.get_context("agent-a")["stage"] == "created"
 
 
 def test_session_agent_key_prefers_active_agent_and_falls_back_to_workspace():

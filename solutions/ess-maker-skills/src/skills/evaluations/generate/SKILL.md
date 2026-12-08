@@ -291,6 +291,10 @@ verbatim. Preserve the exact opening paragraphs, case-count line, optional
 improvements, and local-only warning. Do not display internal scores, score bars,
 rating labels, or gate classifications. Keep the shared four maker actions
 unchanged. Do not add a table, filename callout, summary, or second preamble.
+Do not append a next-steps heading or action questions to the report. Leave
+next-step selection to this skill's maker-action step after its quality gate
+and selected fix/revalidation flow, using **Four maker actions** from the same
+contract.
 The generated-case tables from Step 6 appear once only; never repeat them during
 or after quality validation unless a fix changed specific rows, in which case
 show only those changed rows.

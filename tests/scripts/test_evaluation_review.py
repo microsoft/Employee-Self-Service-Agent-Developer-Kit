@@ -10,7 +10,7 @@ import sys
 
 import evaluation_review
 import minimalbot_evaluation
-import push
+import checkpoint
 import pytest
 
 
@@ -172,7 +172,7 @@ def shared_native_review(tmp_path, monkeypatch):
         minimalbot_evaluation.MinimalBotEvaluationClient, "from_config",
         classmethod(lambda cls, config: client),
     )
-    monkeypatch.setattr(push, "run_checkpoint", lambda *args: None)
+    monkeypatch.setattr(checkpoint, "create_checkpoint", lambda *args: None)
     return config_path, agent, remote
 
 
@@ -213,6 +213,81 @@ def test_native_review_refresh_skips_locally_deleted_set(shared_native_review):
     shutil.rmtree(folder)
     evaluation_review.refresh_native_review_sets(config)
     assert not folder.exists()
+
+
+def test_native_review_refresh_preserves_sidecars_for_locally_deleted_set(shared_native_review):
+    config, agent, remote = shared_native_review
+    evaluation_review.refresh_native_review_sets(config)
+    folder = agent / "evaluations" / "native-shared-set"
+    for path in folder.iterdir():
+        path.unlink()
+    sidecar = folder / "case-categories.json"
+    sidecar.write_text('{"saved": true}', encoding="utf-8")
+    other_parent = json.loads(json.dumps(remote["botComponentChanges"][0]))
+    other_parent["component"]["id"] = "other-set"
+    other_case = json.loads(json.dumps(remote["botComponentChanges"][1]))
+    other_case["component"].update({"id": "other-case", "parentBotComponentId": "other-set"})
+    remote["botComponentChanges"].extend([other_parent, other_case])
+
+    evaluation_review.refresh_native_review_sets(config)
+
+    assert list(folder.iterdir()) == [sidecar]
+    assert sidecar.read_text(encoding="utf-8") == '{"saved": true}'
+    sets = evaluation_review.discover_review_sets(agent.parents[1], config)
+    assert [item["name"] for item in sets] == ["native-other-set"]
+
+
+@pytest.mark.parametrize("local_edit", [False, True])
+def test_native_review_refresh_reconciles_remotely_deleted_set(
+    shared_native_review, local_edit,
+):
+    config, agent, remote = shared_native_review
+    evaluation_review.refresh_native_review_sets(config)
+    folder = agent / "evaluations" / "native-shared-set"
+    baseline = agent / ".baseline" / "evaluations" / folder.name
+    sidecar = folder / "case-categories.json"
+    sidecar.write_text('{"saved": true}', encoding="utf-8")
+    if local_edit:
+        case = folder / "case-shared-case.mcs.yml"
+        case.write_text(
+            case.read_text(encoding="utf-8").replace("Question", "Edited question"),
+            encoding="utf-8",
+        )
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    remote["botComponentChanges"] = []
+
+    evaluation_review.refresh_native_review_sets(config)
+
+    assert evaluation_review.discover_review_sets(agent.parents[1], config) == []
+    assert list(baseline.iterdir()) == []
+    assert json.loads((agent / ".component-map.json").read_text(encoding="utf-8")) == {}
+    if local_edit:
+        assert before == {path.name: path.read_bytes() for path in folder.iterdir()}
+        sets = evaluation_review.discover_evaluation_sets(agent.parents[1], config)
+        assert len(sets) == 1
+        assert sets[0]["deployedStatus"] == evaluation_review.NOT_DEPLOYED
+        assert sets[0]["nextAction"] == "push_review_request"
+    else:
+        assert list(folder.iterdir()) == [sidecar]
+
+    evaluation_review.refresh_native_review_sets(config)
+    assert evaluation_review.discover_review_sets(agent.parents[1], config) == []
+
+
+def test_native_review_refresh_rejects_missing_parent_from_another_target(shared_native_review):
+    config, agent, remote = shared_native_review
+    evaluation_review.refresh_native_review_sets(config)
+    path = agent / ".component-map.json"
+    tracking = json.loads(path.read_text(encoding="utf-8"))
+    tracking["evaluations/native-shared-set/set.mcs.yml"]["nativeTarget"]["botId"] = "other"
+    path.write_text(json.dumps(tracking), encoding="utf-8")
+    before = {path: path.read_bytes() for path in agent.rglob("*") if path.is_file()}
+    remote["botComponentChanges"] = []
+
+    with pytest.raises(evaluation_review.ReviewMetadataError, match="different target"):
+        evaluation_review.refresh_native_review_sets(config)
+
+    assert before == {path: path.read_bytes() for path in agent.rglob("*") if path.is_file()}
 
 
 def test_native_list_all_stays_offline(shared_native_review, monkeypatch, capsys):

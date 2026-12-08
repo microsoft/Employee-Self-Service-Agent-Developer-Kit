@@ -546,7 +546,8 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
     from minimalbot_evaluation import (
         MinimalBotEvaluationClient, MinimalBotEvaluationError, is_minimalbot,
     )
-    from push import _atomic_write_text, run_checkpoint
+    from checkpoint import create_checkpoint
+    from workspace_state import _atomic_write_text
 
     config_path = Path(config_path).resolve()
     if not config_path.is_file():
@@ -595,7 +596,31 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
             return [yaml_document(item) for item in value]
         return value
 
+    def tracked_folder(path):
+        relative = Path(path)
+        if len(relative.parts) != 3 or relative.suffix != ".yml":
+            raise ReviewMetadataError("Invalid native evaluation parent path.")
+        folder = (agent / relative).resolve().parent
+        if folder.parent != (agent / "evaluations").resolve():
+            raise ReviewMetadataError("Native evaluation path leaves the configured agent.")
+        return folder
+
     planned = []
+    removed = []
+    for path, entry in component_map.items():
+        if (
+            not path.startswith("evaluations/") or not isinstance(entry, dict)
+            or not entry.get("botcomponentid") or entry.get("parentbotcomponentid")
+            or entry["botcomponentid"] in components
+        ):
+            continue
+        if entry.get("nativeTarget") and entry["nativeTarget"] != target:
+            raise ReviewMetadataError("Native evaluation tracking belongs to a different target.")
+        folder = tracked_folder(path)
+        baseline = agent / ".baseline" / "evaluations" / folder.name
+        working, previous = local_files(folder), local_files(baseline)
+        removed.append((folder, baseline, working, previous))
+
     for parent_id, parent in components.items():
         if parent.get("$kind") != "TestCaseComponent" or (
             parent.get("definition") or {}
@@ -610,11 +635,7 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
             raise ReviewMetadataError("Native evaluation parent tracking is ambiguous.")
         if mapped:
             relative = Path(mapped[0])
-            if len(relative.parts) != 3 or relative.suffix != ".yml":
-                raise ReviewMetadataError("Invalid native evaluation parent path.")
-            folder = (agent / relative).resolve().parent
-            if folder.parent != (agent / "evaluations").resolve():
-                raise ReviewMetadataError("Native evaluation path leaves the configured agent.")
+            folder = tracked_folder(mapped[0])
             parent_name = relative.name
         else:
             slug = re.sub(r"[^a-zA-Z0-9-]", "-", parent_id)
@@ -627,7 +648,7 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
         if metadata is None and not (baseline / REVIEW_FILENAME).is_file():
             continue
         working, previous = local_files(folder), local_files(baseline)
-        if previous and not folder.exists():
+        if previous and not any(name.endswith(".mcs.yml") for name in working):
             # The maker deleted this set locally; deletion is local-only, so
             # leave it deleted instead of restoring it or blocking review.
             continue
@@ -673,10 +694,20 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
             files[REVIEW_FILENAME] = json.dumps(metadata, indent=2) + "\n"
         planned.append((folder, baseline, working, files, entries))
 
-    if not planned:
+    if not planned and not removed:
         return
     with redirect_stdout(sys.stderr):
-        run_checkpoint("pre-refresh-native-evaluation-review")
+        create_checkpoint(str(agent), "pre-refresh-native-evaluation-review")
+    for folder, baseline, working, previous in removed:
+        if working == previous:
+            for name in working:
+                (folder / name).unlink(missing_ok=True)
+        for name in previous:
+            (baseline / name).unlink(missing_ok=True)
+        prefix = f"evaluations/{folder.name}/"
+        component_map = {
+            path: entry for path, entry in component_map.items() if not path.startswith(prefix)
+        }
     for folder, baseline, working, files, entries in planned:
         for location in (folder, baseline):
             location.mkdir(parents=True, exist_ok=True)

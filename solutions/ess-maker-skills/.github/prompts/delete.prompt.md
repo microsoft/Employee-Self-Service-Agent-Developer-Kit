@@ -1,11 +1,12 @@
 ---
 mode: agent
-description: "Type Enter to delete a topic, workflow, or evaluation test set from your agent"
+description: "Review topic deletion or check another component's deletion options"
 ---
 
 # Delete
 
-You are helping a customer delete a component from their ESS agent.
+Use the selected component's owner. Topic deletion can be pushed to the agent,
+kept local for a later Push, or limited to discarding an unsaved draft.
 
 **Route before checking setup.** Evaluation test-set and test-case deletion is
 local-only. For an explicit evaluation deletion request, immediately read
@@ -28,8 +29,8 @@ and STOP. Otherwise proceed.
 
 ## Flow
 
-1. Ask the user: "What would you like to delete - a **topic**, a **workflow**, or an **evaluation** test set?"
-2. Wait for the user to answer.
+1. Infer the component type from the request when unambiguous. Otherwise ask what the maker wants to delete.
+2. Carry a known selection forward. For topics, let the delete owner resolve missing or ambiguous identity through its shared selection control. For other components, resolve a missing selection before continuing.
 3. Route based on their answer:
    - **topic**
      -> Read `src/skills/topics/delete/SKILL.md` and follow its instructions.
@@ -39,3 +40,8 @@ and STOP. Otherwise proceed.
      -> Read `src/skills/evaluations/delete/SKILL.md` and follow its instructions.
 
 Do NOT proceed without reading the appropriate skill file first.
+
+For topics, carry existing scoped authorization and reporting context to the delete owner. Reuse its status updates, reviews and decisions without emitting a second copy.
+
+Topic support does not enable deployed workflow or evaluation-set deletion.
+Preserve those owners' availability boundaries and do not fall back to Dataverse.

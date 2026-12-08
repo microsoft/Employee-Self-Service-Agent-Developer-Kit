@@ -1,4 +1,4 @@
-# Delete Evaluation Skill
+# Delete evaluations
 
 Delete evaluation test sets, individual test cases, several selected cases, or
 a group of cases identified by category (for example, all negative cases)
@@ -8,6 +8,11 @@ Studio API calls. The only network use is a best-effort anonymous usage event.
 It is available for workspace-owned and current-agent sets, including
 DA-GA/MinimalBot agents, without completed setup, authentication, or backend
 availability checks.
+
+Deployed evaluation-set deletion is not available through ADK. For an explicit
+remote-deletion request, explain the boundary and direct cleanup to the
+confirmed agent's evaluation view in Copilot Studio; stop before changing local
+files. Never equate local removal or a new deployed copy with remote deletion.
 
 ## Rules
 

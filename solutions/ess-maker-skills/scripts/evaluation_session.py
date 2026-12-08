@@ -93,6 +93,10 @@ def _agent(data: dict[str, Any], key: str) -> dict[str, Any]:
     return entry
 
 
+def _same_set(first: str | None, second: str | None) -> bool:
+    return bool(first and second and Path(first).resolve() == Path(second).resolve())
+
+
 def record_run(
     key: str,
     result: dict[str, Any],
@@ -118,7 +122,7 @@ def record_run(
     entry["runs"] = [item for item in entry["runs"] if item.get("runId") != run_id]
     entry["runs"].append(run)
     context = entry.get("context")
-    if isinstance(context, dict):
+    if isinstance(context, dict) and _same_set(context.get("setFolder"), run["sourceFolder"]):
         context.update({"lastRunId": run_id, "stage": "running", "updatedAt": _now()})
     _write(data)
     return run
@@ -139,6 +143,7 @@ def observe_run(key: str, run_id: str, result: dict[str, Any]) -> bool:
     context = entry.get("context")
     if (
         isinstance(context, dict) and context.get("lastRunId") == run_id
+        and _same_set(context.get("setFolder"), run.get("sourceFolder"))
         and str(state or "").casefold() == "completed"
     ):
         context.update({"stage": "complete", "updatedAt": _now()})
@@ -163,7 +168,8 @@ def set_context(key: str, updates: dict[str, Any]) -> dict[str, Any]:
     """Merge workflow context such as the selected set, stage, and pending action.
 
     A ``scenario`` update is also kept per set so overviews can show it after
-    the maker moves on to another set.
+    the maker moves on to another set. Switching sets clears the previous
+    selection's run, stage, name, and pending action.
     """
     stage = updates.get("stage")
     if stage is not None and stage not in STAGES:
@@ -174,11 +180,14 @@ def set_context(key: str, updates: dict[str, Any]) -> dict[str, Any]:
     entry = _agent(data, key)
     context = dict(entry.get("context") or {})
     previous_folder = context.get("setFolder")
+    selected_folder = updates.get("setFolder", previous_folder)
+    if selected_folder:
+        selected_folder = str(Path(selected_folder).resolve())
+    if selected_folder != previous_folder and not _same_set(selected_folder, previous_folder):
+        context = dict(entry["sets"].get(selected_folder) or {})
     context.update(updates)
-    if context.get("setFolder"):
-        context["setFolder"] = str(Path(context["setFolder"]).resolve())
-    if context.get("setFolder") != previous_folder and not updates.get("scenario"):
-        context["scenario"] = entry["sets"].get(context.get("setFolder"), {}).get("scenario")
+    if selected_folder:
+        context["setFolder"] = selected_folder
     scenario = updates.get("scenario")
     if scenario:
         if not context.get("setFolder"):

@@ -1340,6 +1340,8 @@ def prepared_run(monkeypatch, tmp_path, deployed_dataverse):
 
 @pytest.mark.parametrize("status", ["pushed", "up_to_date"])
 def test_prepared_run_consumes_verified_actual_id_once(prepared_run, capsys, status):
+    import evaluation_session
+
     args, config, deployment, client, calls = prepared_run
     deployment["status"] = status
     assert evaluation_runs._prepared_run_command(args, config) == 0
@@ -1355,6 +1357,40 @@ def test_prepared_run_consumes_verified_actual_id_once(prepared_run, capsys, sta
         "action": "run", "confirmation_token": "confirmed-preview-token",
         "yes": True, "force_delete": False, "replace": False, "config": config,
     })]
+    recorded = evaluation_session.adk_runs(evaluation_session.agent_key(config))
+    assert len(recorded) == 1
+    assert recorded[0]["sourceFolder"] == str(Path(deployment["sets"][0]["agentSetFolder"]).resolve())
+    assert recorded[0]["sourceFolder"] != str(Path(args.set_folder).resolve())
+
+
+@pytest.mark.parametrize("selected_source", [True, False])
+def test_prepared_run_promotes_only_its_own_workflow_context(
+    prepared_run, capsys, tmp_path, selected_source,
+):
+    import evaluation_session
+
+    args, config, deployment, client, calls = prepared_run
+    key = evaluation_session.agent_key(config)
+    selected_folder = args.set_folder if selected_source else str(tmp_path / "other")
+    evaluation_session.set_context(key, {
+        "setFolder": selected_folder, "setName": "Pay", "scenario": "Pay requests",
+        "stage": "created", "pendingAction": "run",
+    })
+    before = evaluation_session.get_context(key)
+
+    assert evaluation_runs._prepared_run_command(args, config) == 0
+    capsys.readouterr()
+
+    context = evaluation_session.get_context(key)
+    if selected_source:
+        assert context["setFolder"] == str(Path(deployment["sets"][0]["agentSetFolder"]).resolve())
+        assert context["scenario"] == "Pay requests"
+        assert context["setName"] == "Pay"
+        assert context["stage"] == "running"
+        assert context["lastRunId"] == "run-1"
+        assert "pendingAction" not in context
+    else:
+        assert context == before
 
 
 def test_prepared_dataverse_run_matches_active_environment_precedence(prepared_run, capsys):

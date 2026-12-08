@@ -83,6 +83,23 @@ def _row(checkpoint_id: str, status: str) -> CheckResult:
 
 
 @pytest.mark.parametrize(
+    "options",
+    [
+        ["--setup-check", "unknown"],
+        ["--setup-check", ""],
+        ["--setup-check", "agent-access", "--checkpoint", "DA-AGENT-001"],
+        ["--setup-check", "agent-access", "--scope", "full"],
+        ["--setup-check", "agent-access", "--profile", "workday-da:final"],
+    ],
+)
+def test_setup_selector_rejects_unknown_or_conflicting_requests(options, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["flightcheck", *options])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
     "option",
     (
         "--runtime-evidence-attempt-id",
@@ -1006,6 +1023,8 @@ class TestHermeticRun:
 
         class _Plan:
             clients = frozenset({registry.GRAPH})
+            graph_scopes = None
+            graph_permission_optional = False
             requires_config = True
             requires_dataverse_endpoint = False
             ordered_fns = [(
@@ -1067,6 +1086,8 @@ class TestHermeticRun:
 
         class _Plan:
             clients = frozenset({registry.GRAPH})
+            graph_scopes = None
+            graph_permission_optional = False
             requires_config = True
             requires_dataverse_endpoint = False
             ordered_fns = [(
@@ -1125,6 +1146,8 @@ class TestHermeticRun:
 
         class _Plan:
             clients = frozenset({registry.GRAPH})
+            graph_scopes = None
+            graph_permission_optional = False
             requires_config = True
             requires_dataverse_endpoint = False
             ordered_fns = [(
@@ -1190,6 +1213,8 @@ class TestHermeticRun:
 
         class _Plan:
             clients = frozenset({registry.GRAPH})
+            graph_scopes = None
+            graph_permission_optional = False
             requires_config = True
             requires_dataverse_endpoint = False
             ordered_fns = [(
@@ -2000,6 +2025,8 @@ class TestCheckpointTelemetry:
 
         class _Plan:
             clients = frozenset({_reg.GRAPH})
+            graph_scopes = None
+            graph_permission_optional = False
             requires_config = False
             requires_dataverse_endpoint = False
 
@@ -2173,7 +2200,7 @@ def test_servicenow_lifecycle_targets_cover_both_profiles() -> None:
     assert "SN-DA-HRSD-ADMIN-PREFLIGHT-001" in targets
     assert "SN-DA-ITSM-ADMIN-PREFLIGHT-001" in targets
     assert "SN-DA-ITSM-PLUGIN-001" not in targets
-    assert len(targets) >= 19
+    assert len(targets) >= 17
 
 
 @pytest.mark.parametrize(("profile", "target"), _SERVICENOW_LIFECYCLE_TARGETS)

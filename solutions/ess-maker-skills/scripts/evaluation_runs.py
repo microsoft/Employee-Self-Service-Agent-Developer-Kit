@@ -39,8 +39,10 @@ from evaluation_session import (
     EvaluationSessionError,
     adk_runs,
     agent_key,
+    get_context,
     observe_run,
     record_run,
+    set_context,
 )
 from flightcheck.pp_admin_client import PPAdminClient
 from flightcheck.powerplatform_client import PowerPlatformClient
@@ -1407,10 +1409,23 @@ def _record_started_run(
     config: dict[str, Any],
     result: dict[str, Any],
     source_folder: str | Path | None = None,
+    *,
+    promoted_from: str | Path | None = None,
 ) -> None:
     """Save a confirmed run start locally; never fail the start because of it."""
     try:
-        record_run(agent_key(config), result, source_folder=source_folder)
+        key = agent_key(config)
+        context = get_context(key)
+        if (
+            promoted_from and source_folder and isinstance(context, dict)
+            and context.get("setFolder")
+            and Path(context["setFolder"]).resolve() == Path(promoted_from).resolve()
+        ):
+            set_context(key, {
+                **{field: context[field] for field in ("setName", "scenario") if field in context},
+                "setFolder": str(source_folder),
+            })
+        record_run(key, result, source_folder=source_folder)
     except (EvaluationSessionError, OSError) as exc:
         result["sessionWarning"] = SESSION_WARNING.format(error=exc)
 
@@ -1657,7 +1672,9 @@ def _prepared_run_command(args: argparse.Namespace, config: dict[str, Any]) -> i
                 result = _start_dataverse_run(
                     client, environment_id, bot_id, agent_folder, run_args, config,
                 )
-        _record_started_run(config, result, source_folder=args.set_folder)
+        _record_started_run(
+            config, result, source_folder=destination, promoted_from=args.set_folder,
+        )
         _print_json({**result, "deployment": deployment})
         return 0
     except (
