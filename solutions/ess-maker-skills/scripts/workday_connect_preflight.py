@@ -28,7 +28,13 @@ from workday_connect_auth import (
     authentication_plan,
     require_identity,
 )
-from workday_connect_model import default_state, load_catalog, plan_hash, validate_state
+from workday_connect_model import (
+    default_state,
+    environment_id_key,
+    load_catalog,
+    plan_hash,
+    validate_state,
+)
 from workday_connect_prerequisites import check_prerequisites
 from workday_connect_store import WorkdayConnectStore, _atomic_write_json
 
@@ -183,8 +189,8 @@ def _inventory_dataverse_urls(
         environment
         for environment in environments
         if isinstance(environment, dict)
-        and str(environment.get("id") or "").casefold()
-        == environment_id.casefold()
+        and environment_id_key(environment.get("id"))
+        == environment_id_key(environment_id)
     ]
     if len(matches) > 1:
         raise WorkdayConnectPreflightError(
@@ -291,7 +297,7 @@ def _pac_dataverse_url(
             "PAC returned an invalid environment identity result."
         )
     observed_id = str(identity.get("EnvironmentId") or "").strip()
-    if observed_id.casefold() != environment_id.casefold():
+    if environment_id_key(observed_id) != environment_id_key(environment_id):
         raise WorkdayConnectPreflightError(
             "PAC resolved a different environment than setup recorded."
         )
@@ -342,14 +348,14 @@ def _foundation_target(
     if (
         foundation_environment_id
         and setup_environment_id
-        and foundation_environment_id.casefold()
-        != setup_environment_id.casefold()
+        and environment_id_key(foundation_environment_id)
+        != environment_id_key(setup_environment_id)
     ):
         raise WorkdayConnectPreflightError(
             "Foundation and setup state record different Power Platform "
             "environment IDs. Reconcile the selected Setup target before continuing."
         )
-    environment_id = foundation_environment_id or setup_environment_id
+    environment_id = environment_id_key(foundation_environment_id or setup_environment_id)
     if not environment_id:
         raise WorkdayConnectPreflightError(
             "The setup state does not contain an exact Power Platform "
@@ -423,7 +429,7 @@ def resolve_target(
     ).strip()
     stored_url = (
         str(state_scope.get("dataverseUrl") or "").strip()
-        if stored_environment_id.casefold() == environment_id.casefold()
+        if environment_id_key(stored_environment_id) == environment_id_key(environment_id)
         else ""
     )
     supplied_url = str(dataverse_url or "").strip()
@@ -506,17 +512,20 @@ def repair_dataverse_target(
     saved_state = _read_json(store.config_path)
     state = validate_state(saved_state) if saved_state else default_state()
     target = _foundation_target(foundation, setup)
+    canonical_ring = target.foundation_ring
+    environment_id = environment_id_key(environment_id)
     if any(
         not expected or str(actual or "").casefold() != expected.casefold()
         for actual, expected in (
             (target.agent["botId"], agent_id),
-            (target.environment_id, environment_id),
             (target.tenant_id, tenant_id),
             (target.foundation_ring, ring),
-            ((setup.get("environment") or {}).get("id"), environment_id),
             ((setup.get("environment") or {}).get("tenant_id"), tenant_id),
             ((setup.get("environment") or {}).get("ring"), ring),
         )
+    ) or not environment_id or any(
+        environment_id_key(actual) != environment_id
+        for actual in (target.environment_id, (setup.get("environment") or {}).get("id"))
     ):
         raise WorkdayConnectPreflightError(
             "Repair requires the unchanged canonical agent, environment, tenant, and ring."
@@ -526,7 +535,6 @@ def repair_dataverse_target(
     if state.get("activeTargetRealm") != "dev" or any(
         actual and str(actual).casefold() != str(expected).casefold()
         for actual, expected in (
-            (scope.get("environmentId"), environment_id),
             (scope.get("entraTenantId"), tenant_id),
             (scope.get("ring"), ring),
             ((scope.get("agent") or {}).get("botId"), agent_id),
@@ -535,17 +543,20 @@ def repair_dataverse_target(
             (maker.get("username"), maker_username),
             (maker.get("tenantId"), tenant_id),
         )
+    ) or (
+        scope.get("environmentId")
+        and environment_id_key(scope["environmentId"]) != environment_id
     ):
         raise WorkdayConnectPreflightError(
             "Repair cannot change the active Workday target or maker. Existing evidence is preserved."
         )
     if not maker_username.strip():
         raise WorkdayConnectPreflightError("Repair requires the selected maker account.")
-    inventory_path = workspace_root / ".local" / "setup" / f"environment-list-{ring}.json"
+    inventory_path = workspace_root / ".local" / "setup" / f"environment-list-{canonical_ring}.json"
     inventory_before = inventory_path.read_bytes() if inventory_path.exists() else None
     try:
         token, observed_tenant, observed_maker = authenticator(
-            ring,
+            canonical_ring,
             tenant_id=tenant_id,
             account_hint=maker_username,
             cache_path=workspace_root / ".local" / ".agentbuilder_token_cache.bin",
@@ -559,7 +570,7 @@ def repair_dataverse_target(
             raise WorkdayConnectPreflightError(
                 "Repair sign-in does not match the selected tenant and maker."
             )
-        environments = environment_loader(token, ring)
+        environments = environment_loader(token, canonical_ring)
     except WorkdayConnectPreflightError:
         raise
     except (AgentBuilderError, OSError, RuntimeError, ValueError, SystemExit) as exc:
@@ -567,9 +578,9 @@ def repair_dataverse_target(
             "Repair discovery failed; saved configuration and progress are unchanged. "
             "Retry after resolving Power Platform sign-in or inventory access."
         ) from exc
-    inventory = {"tenantId": tenant_id, "ring": ring, "environments": environments}
+    inventory = {"tenantId": tenant_id, "ring": canonical_ring, "environments": environments}
     urls = _inventory_dataverse_urls(
-        inventory, environment_id=environment_id, tenant_id=tenant_id, ring=ring,
+        inventory, environment_id=environment_id, tenant_id=tenant_id, ring=canonical_ring,
     )
     verified = {_normalize_dataverse_url(url) for url in urls}
     stored_url = str(scope.get("dataverseUrl") or "")
@@ -585,7 +596,7 @@ def repair_dataverse_target(
     selected = next(
         entry for entry in environments
         if isinstance(entry, dict)
-        and str(entry.get("id") or "").casefold() == environment_id.casefold()
+        and environment_id_key(entry.get("id")) == environment_id
     )
     scoped_inventory = {**inventory, "environments": [selected]}
     try:
@@ -595,7 +606,7 @@ def repair_dataverse_target(
     if (
         isinstance(cached, dict)
         and str(cached.get("tenantId") or "").casefold() == tenant_id.casefold()
-        and str(cached.get("ring") or "").casefold() == ring.casefold()
+        and str(cached.get("ring") or "").casefold() == canonical_ring
         and isinstance(cached.get("environments"), list)
     ):
         scoped_inventory = {
@@ -604,7 +615,7 @@ def repair_dataverse_target(
                 entry for entry in cached["environments"]
                 if not (
                     isinstance(entry, dict)
-                    and str(entry.get("id") or "").casefold() == environment_id.casefold()
+                    and environment_id_key(entry.get("id")) == environment_id
                 )
             ],
         }
@@ -612,7 +623,7 @@ def repair_dataverse_target(
             (
                 index for index, entry in enumerate(cached["environments"])
                 if isinstance(entry, dict)
-                and str(entry.get("id") or "").casefold() == environment_id.casefold()
+                and environment_id_key(entry.get("id")) == environment_id
             ),
             len(scoped_inventory["environments"]),
         )
@@ -636,7 +647,7 @@ def repair_dataverse_target(
         "inventoryRefreshed": True,
         "environmentId": environment_id,
         "agentId": agent_id,
-        "ring": ring,
+        "ring": canonical_ring,
         "nextAction": "Retry preflight for the same Development target and maker.",
     }
 

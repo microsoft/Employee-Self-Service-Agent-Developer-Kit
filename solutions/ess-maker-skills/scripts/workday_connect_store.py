@@ -38,6 +38,7 @@ from workday_connect_model import (
     canonical_plan,
     default_administrator_state,
     default_state,
+    environment_id_key,
     next_phase_summary,
     plan_hash,
     progress_text,
@@ -1306,6 +1307,13 @@ class WorkdayConnectStore:
             changed_keys = {
                 key for key, value in values.items() if state[section].get(key) != value
             }
+            if (
+                section == "scope"
+                and "environmentId" in changed_keys
+                and environment_id_key(state[section].get("environmentId"))
+                == environment_id_key(values["environmentId"])
+            ):
+                changed_keys.remove("environmentId")
             invalidation_phase = _section_invalidation_phase(
                 section,
                 changed_keys,

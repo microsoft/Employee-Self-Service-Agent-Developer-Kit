@@ -53,6 +53,10 @@ class WorkdayConnectModelError(ValueError):
     """Raised when lifecycle data violates the Workday connect contract."""
 
 
+def environment_id_key(value: Any) -> str:
+    return str(value or "").strip().casefold().removeprefix("default-")
+
+
 class Phase(str, Enum):
     PREFLIGHT = "preflight"
     ENTRA = "entra"

@@ -29,6 +29,7 @@ def _write_foundation(
     dataverse_url: str | None = None,
     schema_name: str = "gptagent_copilotforemployeeselfservicehr",
     ring: str = "prod",
+    environment_id: str = "agent-environment",
 ) -> None:
     local = root / ".local"
     local.mkdir(parents=True, exist_ok=True)
@@ -36,7 +37,7 @@ def _write_foundation(
         "configVersion": 1,
         "setup": "complete",
         "releaseLine": "da",
-        "environmentId": "agent-environment",
+        "environmentId": environment_id,
         "tenantId": "tenant-id",
         "powerPlatformApiEndpoint": "https://api.powerplatform.com",
         "ring": ring,
@@ -66,7 +67,7 @@ def _write_foundation(
             {
                 "schema_version": 4,
                 "environment": {
-                    "id": "agent-environment", "tenant_id": "tenant-id", "ring": ring,
+                    "id": environment_id, "tenant_id": "tenant-id", "ring": ring,
                 },
                 "agents": {
                     BOT_ID: {
@@ -84,7 +85,7 @@ def _write_foundation(
     if dataverse_url:
         (setup / f"environment-list-{ring}.json").write_text(json.dumps({
             "tenantId": "tenant-id", "ring": ring,
-            "environments": [{"id": "agent-environment", "url": dataverse_url}],
+            "environments": [{"id": environment_id, "url": dataverse_url}],
         }), encoding="utf-8")
 
 
@@ -516,6 +517,86 @@ def test_controller_persists_target_specific_address_recovery(tmp_path, monkeypa
     assert blocker["targetRecovery"]["kind"] == "dataverse-address-refresh"
 
 
+@pytest.mark.parametrize("record_prefix", ["Default-", "DEFAULT-"])
+@pytest.mark.parametrize("target_prefix", ["", "Default-"])
+def test_default_environment_ids_resolve_and_repair_without_duplicate_records(
+    tmp_path, record_prefix, target_prefix,
+):
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    environment_id = "00000000-0000-4000-8000-000000000002"
+    _write_foundation(
+        tmp_path, dataverse_url=ENV_URL, environment_id=target_prefix + environment_id,
+    )
+    path = tmp_path / ".local" / "setup" / "environment-list-prod.json"
+    selected = {"id": record_prefix + environment_id, "url": ENV_URL}
+    other = {"id": "other-environment", "url": "https://other.crm.dynamics.com"}
+    path.write_text(json.dumps({
+        "tenantId": "tenant-id", "ring": "prod", "environments": [selected, other],
+    }), encoding="utf-8")
+    assert preflight.resolve_target(
+        tmp_path, dataverse_url=None, state=model.default_state(),
+    ).dataverse_url == ENV_URL
+    store = WorkdayConnectStore(tmp_path)
+    refreshed = {"id": environment_id, "instanceUrl": ENV_URL}
+    with store.operation_guard():
+        preflight.repair_dataverse_target(
+            tmp_path, store=store, agent_id=BOT_ID, environment_id=environment_id,
+            tenant_id="tenant-id", ring="prod", maker_username="maker@example.com",
+            authenticator=lambda *_args, **_kwargs: ("token", "tenant-id", "maker@example.com"),
+            environment_loader=lambda *_args: [refreshed],
+        )
+    assert json.loads(path.read_text(encoding="utf-8"))["environments"] == [refreshed, other]
+
+
+def test_inventory_rejects_duplicate_default_and_bare_environment_ids():
+    import workday_connect_preflight as preflight
+
+    environment_id = "00000000-0000-4000-8000-000000000002"
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="duplicate"):
+        preflight._inventory_dataverse_urls(
+            {"tenantId": "tenant-id", "ring": "prod", "environments": [
+                {"id": environment_id, "url": ENV_URL},
+                {"id": "Default-" + environment_id, "url": ENV_URL},
+            ]},
+            environment_id=environment_id, tenant_id="tenant-id", ring="prod",
+        )
+
+
+@pytest.mark.parametrize("ring", ["prod", "preprod", "test"])
+def test_repair_uses_canonical_ring_for_discovery_and_cache(tmp_path, ring):
+    import agentbuilder
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL, ring=ring)
+    seen = []
+
+    def authenticate(actual_ring, **_kwargs):
+        agentbuilder.agent_inventory_read_scopes(actual_ring)
+        seen.append(("auth", actual_ring))
+        return "token", "tenant-id", "maker@example.com"
+
+    def discover(_token, actual_ring):
+        seen.append(("inventory", actual_ring))
+        return [{"id": "agent-environment", "url": ENV_URL}]
+
+    store = WorkdayConnectStore(tmp_path)
+    with store.operation_guard():
+        result = preflight.repair_dataverse_target(
+            tmp_path, store=store, agent_id=BOT_ID, environment_id="agent-environment",
+            tenant_id="tenant-id", ring=ring.upper(), maker_username="maker@example.com",
+            authenticator=authenticate, environment_loader=discover,
+        )
+    assert seen == [("auth", ring), ("inventory", ring)]
+    assert result["ring"] == ring
+    paths = list((tmp_path / ".local" / "setup").glob("environment-list-*.json"))
+    assert [path.name for path in paths] == [f"environment-list-{ring}.json"]
+    assert json.loads(paths[0].read_text(encoding="utf-8"))["ring"] == ring
+
+
 @pytest.mark.parametrize("cache_kind", ["missing", "malformed", "unbound"])
 def test_address_repair_rebuilds_untrusted_cache_with_selected_evidence_only(tmp_path, cache_kind):
     import workday_connect_preflight as preflight
@@ -745,16 +826,18 @@ def test_address_repair_refuses_target_changed_during_discovery(tmp_path, change
     assert not store.config_path.exists()
 
 
-def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path) -> None:
+@pytest.mark.parametrize("observed_prefix", ["", "Default-"])
+def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path, observed_prefix) -> None:
     import workday_connect_model as model
     import workday_connect_preflight as preflight
 
-    _write_foundation(tmp_path)
+    environment_id = "00000000-0000-4000-8000-000000000002"
+    _write_foundation(tmp_path, environment_id=environment_id)
 
     def runner(command, **_kwargs):
         assert command[-3:] == [
             "--environment",
-            "agent-environment",
+            environment_id,
             "--json",
         ]
         return subprocess.CompletedProcess(
@@ -762,7 +845,7 @@ def test_resolve_target_reuses_exact_pac_environment(tmp_path: Path) -> None:
             0,
             stdout=json.dumps(
                 {
-                    "EnvironmentId": "agent-environment",
+                    "EnvironmentId": observed_prefix + environment_id,
                     "OrgUrl": f"{ENV_URL}/",
                 }
             ),
