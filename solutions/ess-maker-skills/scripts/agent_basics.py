@@ -1208,6 +1208,7 @@ def _verified_properties(
             original_logo = plan["currentLogo"]
             original_pixels = _image(original_logo) if original_logo else b""
             expected_logo = _decode(changes["logo"])
+            expected_pixels = _image(expected_logo)
         except AgentBasicsError as exc:
             property_issues["logo"] = {
                 "errorType": type(exc).__name__,
@@ -1218,6 +1219,10 @@ def _verified_properties(
                 later_revision
                 and actual_logo
                 and _logos_equivalent(actual_logo, expected_logo)
+                and (
+                    expected_pixels == original_pixels
+                    or actual_pixels != original_pixels
+                )
             ):
                 results["logo"] = "saved"
             elif (
@@ -1350,16 +1355,12 @@ def save(
             "writesDisabled": _writes_disabled(root),
             "writeStopIssue": write_stop_issue,
         }
-    oversized_logo_rejected = status_code == 413 and "logo" in changes
-    results = {
-        field: "failed" if oversized_logo_rejected else "unverified"
-        for field in changes
-    }
-    preserved = oversized_logo_rejected
+    results = {field: "unverified" for field in changes}
+    preserved = False
     read_back_issue: dict[str, Any] | None = None
     last_revision: int | None = None
     observed_state = None
-    for attempt in range(0 if oversized_logo_rejected else 2):
+    for attempt in range(2):
         _progress(
             "rechecking_saved_changes" if attempt else "verifying_saved_changes",
             properties=list(changes),

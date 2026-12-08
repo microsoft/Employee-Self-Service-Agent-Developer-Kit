@@ -1450,10 +1450,11 @@ def test_rejected_saves_are_not_success_or_retried(client, status, tmp_path):
     assert len(client.writes) == 1
 
 
-def test_logo_413_releases_pending_marker_without_readback(client, logos, tmp_path):
+def test_logo_413_releases_pending_marker_after_confirmed_readback(
+    client, logos, tmp_path
+):
     plan = basics.prepare(client, TARGET, **logos)
     client.status = 413
-    client.fail_after_write = True
 
     result = basics.save(
         client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
@@ -1466,6 +1467,25 @@ def test_logo_413_releases_pending_marker_without_readback(client, logos, tmp_pa
     assert result["writesDisabled"] is False
     assert "readBackIssue" not in result
     assert not (tmp_path / basics.WRITE_PENDING_FILE).exists()
+    assert len(client.writes) == 1
+
+
+def test_logo_413_readback_failure_keeps_writes_disabled(client, logos, tmp_path):
+    plan = basics.prepare(client, TARGET, **logos)
+    client.status = 413
+    client.fail_after_write = True
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+
+    assert result["status"] == "unverified"
+    assert result["properties"] == {"logo": "unverified"}
+    assert result["preservation"] == "unverified"
+    assert result["httpStatus"] == 413
+    assert result["writesDisabled"] is True
+    assert result["readBackIssue"]["httpStatus"] == 403
+    assert (tmp_path / basics.WRITE_PENDING_FILE).exists()
     assert len(client.writes) == 1
 
 
@@ -2032,6 +2052,33 @@ def test_logo_readback_does_not_confirm_a_mismatched_source(
     assert result["status"] == ("unverified" if observed == "invalid" else "unfinished")
     if observed == "invalid":
         assert "logo" in result["readBackIssue"]["properties"]
+    assert result["writesDisabled"] is True
+    assert len(client.writes) == 1
+
+
+def test_logo_readback_does_not_confirm_visually_similar_previous_logo(
+    client, tmp_path
+):
+    current = png(192)
+    with Image.open(io.BytesIO(current)) as image:
+        proposed = image.convert("RGBA")
+    proposed.paste((50, 50, 50, 255), (122, 150, 192, 192))
+    stream = io.BytesIO()
+    proposed.save(stream, format="PNG")
+    proposed_bytes = stream.getvalue()
+    source = tmp_path / "badged-logo.png"
+    source.write_bytes(proposed_bytes)
+    client.state["bot"]["iconBase64"] = encoded(current)
+    client.mutate = lambda state: state["bot"].update(iconBase64=encoded(current))
+    assert basics._logos_equivalent(current, proposed_bytes)
+
+    plan = basics.prepare(client, TARGET, logo=str(source))
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+
+    assert result["properties"] == {"logo": "unverified"}
+    assert result["status"] == "unfinished"
     assert result["writesDisabled"] is True
     assert len(client.writes) == 1
 
