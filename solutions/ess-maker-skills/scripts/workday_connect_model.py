@@ -1270,11 +1270,12 @@ def _validate_phase_state(phase_id: str, value: Any) -> None:
         if field in {
             "functionalAreaScopes",
             "applicationIdentifierUris",
+            "applicationSamlIdentifiers",
             "applicationReplyUrls",
         }:
             if (
                 not isinstance(field_value, list)
-                or not field_value
+                or (not field_value and field != "applicationReplyUrls")
                 or any(
                     not isinstance(item, str) or not item.strip()
                     for item in field_value

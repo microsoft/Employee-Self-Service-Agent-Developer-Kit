@@ -1320,6 +1320,13 @@ class WorkdayConnectStore:
             changed_keys = {
                 key for key, value in values.items() if state[section].get(key) != value
             }
+            clear_reply_url = (
+                section == "identifiers"
+                and "replyUrls" in values
+                and "replyUrl" not in values
+            )
+            if clear_reply_url and "replyUrl" in state[section]:
+                changed_keys.add("replyUrl")
             invalidation_phase = _section_invalidation_phase(
                 section,
                 changed_keys,
@@ -1343,6 +1350,8 @@ class WorkdayConnectStore:
                 or (section == "endpoints" and bool(changed_keys))
             ):
                 state["tenantFoundation"] = None
+            if clear_reply_url:
+                state[section].pop("replyUrl", None)
             state[section].update(dict(values))
             if section == "operators":
                 phases = {

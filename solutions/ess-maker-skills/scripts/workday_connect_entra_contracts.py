@@ -156,6 +156,12 @@ def parse_entra_return_worksheet(
         },
         optional_labels=frozenset((*_ENTRA_LEGACY_OPTIONAL_WORKSHEET_LABELS, "Reply URLs")),
     )
+    if validated.get("Selected Reply URL") and "Reply URLs" not in values:
+        raise WorkdayConnectContractError(
+            "The worksheet contains a Selected Reply URL but no registered Reply URLs "
+            "list. Complete the Reply URLs field in the updated workbook with all "
+            "registered URLs."
+        )
     checks = {
         "connectorResourceUri": _administrator_attestation(
             observed_value=validated["Connector resource URI"],
@@ -201,8 +207,8 @@ def parse_entra_return_worksheet(
         },
         "checks": checks,
     }
-    if "Reply URLs" in validated:
-        result["application"]["replyUrls"] = validated["Reply URLs"]
+    if "Reply URLs" in values:
+        result["application"]["replyUrls"] = validated.get("Reply URLs", [])
     if validated.get("Selected Reply URL"):
         result["replyUrl"] = validated["Selected Reply URL"]
     directory_name = values.get("Directory name", "").strip()

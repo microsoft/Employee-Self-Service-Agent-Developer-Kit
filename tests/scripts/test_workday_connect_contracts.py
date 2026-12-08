@@ -355,6 +355,48 @@ Connector resource URI: http://www.workday.com/contoso_impl
 """
 
 
+@pytest.mark.parametrize("legacy_label", ["Reply URL", "Selected Reply URL"])
+def test_legacy_reply_url_worksheet_requests_registered_list(legacy_label) -> None:
+    worksheet = _entra_worksheet().replace("Reply URLs:", f"{legacy_label}:")
+    with pytest.raises(WorkdayConnectContractError, match="Reply URLs.*updated workbook"):
+        parse_entra_return_worksheet(_state(), worksheet)
+
+    updated = parse_entra_return_worksheet(_state(), _entra_worksheet())
+    verified = validate_entra_verification(_state(), updated)
+    assert verified["identifiers"]["replyUrls"] == ["https://www.workday.com/saml/acs"]
+
+
+@pytest.mark.parametrize(
+    "mismatched",
+    [
+        ("samlIdentifier",),
+        ("connectorResourceUri",),
+        ("samlIdentifier", "connectorResourceUri"),
+    ],
+)
+def test_partial_entra_identifier_mismatches_preserve_sibling_checks(mismatched) -> None:
+    checks = _entra_checks()
+    fields = {
+        field: checks[field]["observedValue"]
+        for field in ("samlIdentifier", "connectorResourceUri")
+    }
+    for field in mismatched:
+        fields[field] = "https://example.com/different"
+    fields["entraChecks"] = checks
+    result = validate_administrator_partial_evidence(_state(), "entra", fields)
+
+    assert set(result["fieldErrors"]) == set(mismatched)
+    for field in ("samlIdentifier", "connectorResourceUri"):
+        if field in mismatched:
+            assert field not in result["validFields"]
+            assert field not in result["validFields"]["entraChecks"]
+        else:
+            assert result["validFields"][field] == checks[field]["observedValue"]
+            assert field in result["validFields"]["entraChecks"]
+    assert "samlMode" in result["validFields"]["entraChecks"]
+    assert all(field in checks for field in mismatched)
+
+
 def _workday_worksheet() -> str:
     return """SAML row settings: Yes, issuer, SP ID, and SSO URL match exactly
 Workday Service Provider ID: http://www.workday.com/contoso_impl
@@ -1203,6 +1245,7 @@ Application name: Workday MSFT DPT6
 App ID: d64a50b6-f92c-43af-be17-53132d75b94d
 SAML Identifier (Entity ID): http://www.workday.com/contoso_impl
 Connector resource URI: http://www.workday.com/contoso_impl
+Reply URLs: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
 Reply URL: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
 Name ID source: user.userprincipalname
 SAML signing: Sign SAML response and assertion
@@ -1223,6 +1266,7 @@ Existing configuration: Preserved without changes
         "d64a50b6-f92c-43af-be17-53132d75b94d"
     )
     assert parsed["certificate"]["validTo"] == "2028-06-23"
+    assert parsed["replyUrl"] in parsed["application"]["replyUrls"]
     assert parsed["checks"]["existingScopesPreserved"]["observedValue"] == (
         "preserved"
     )

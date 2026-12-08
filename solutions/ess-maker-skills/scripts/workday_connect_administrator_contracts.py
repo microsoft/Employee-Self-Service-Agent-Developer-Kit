@@ -354,16 +354,22 @@ def validate_administrator_partial_evidence(
             valid_fields[name] = validate_field(name, value)
         except WorkdayConnectContractError as exc:
             field_errors[name] = str(exc)
+    checks = dict(valid_fields.get("entraChecks") or {})
     for field in ENTRA_OBSERVED_IDENTIFIERS:
-        check = (valid_fields.get("entraChecks") or {}).get(field)
+        check = checks.get(field)
         if not check:
             continue
         if field in valid_fields and valid_fields[field] != check["observedValue"]:
             valid_fields.pop(field, None)
-            valid_fields.pop("entraChecks", None)
+            checks.pop(field)
             field_errors[field] = f"{field} does not match its observed evidence."
         else:
             valid_fields[field] = check["observedValue"]
+    if "entraChecks" in valid_fields:
+        if checks:
+            valid_fields["entraChecks"] = checks
+        else:
+            valid_fields.pop("entraChecks")
     combined = {
         **dict(administrator.get("partialEvidence") or {}),
         **valid_fields,

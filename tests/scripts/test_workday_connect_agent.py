@@ -1682,12 +1682,93 @@ def test_entra_cannot_reuse_saml_proof_for_changed_application(
     assert entra_evidence_store.load() == before
 
 
+@pytest.mark.parametrize("reply_urls_present", [True, False])
+def test_entra_workbook_clears_reply_urls_only_when_explicitly_blank(
+    entra_evidence_store, tmp_path, reply_urls_present,
+):
+    import workday_connect
+    from workday_connect_workbook import write_administrator_workbook
+
+    store = entra_evidence_store
+    partial = _entra_partial_evidence()
+    reply_url = partial["applicationReplyUrls"][0]
+    answers = {
+        "Application ID": partial["applicationId"],
+        "SAML Identifier (Entity ID)": partial["samlIdentifier"],
+        "Connector resource URI": partial["connectorResourceUri"],
+        "Reply URLs": reply_url,
+        "Selected Reply URL": reply_url,
+        "NameID source": "user.userPrincipalName",
+        "SAML signing": "Sign SAML response and assertion",
+        "Certificate thumbprint (active certificate row)": partial["certificateThumbprint"],
+        "Certificate expiration date (active certificate row)": partial["certificateValidTo"],
+        "SAML configuration": "Yes, confirmed",
+        "Signing certificate": "Yes, confirmed",
+        "Authorized connector": "Yes, confirmed",
+        "Permissions and consent": "Yes, permissions and consent are confirmed",
+        "Employee assignment": "Yes, access is confirmed or assignment is not required",
+    }
+
+    def workbook_args(name):
+        path = write_administrator_workbook(
+            tmp_path / name,
+            title="Microsoft Entra administrator handoff",
+            administrator_role="Microsoft Entra administrator",
+            actions=["Record the current application configuration."],
+            capture_instructions=[
+                {
+                    "information": label,
+                    "portalLocation": "Microsoft Entra admin center",
+                    "instruction": "Record the current value.",
+                    "exampleValue": "Copy the observed value",
+                }
+                for label in answers
+            ],
+            answers=answers,
+        )
+        return workday_connect.build_parser().parse_args([
+            "record-entra", "--verification-worksheet-file", str(path),
+        ])
+
+    assert workday_connect._record_entra(workbook_args("initial.xlsx"), store)["verified"]
+    assert store.load()["identifiers"]["replyUrl"] == reply_url
+    answers.pop("Selected Reply URL")
+    if reply_urls_present:
+        answers["Reply URLs"] = ""
+    else:
+        answers.pop("Reply URLs")
+    args = workbook_args("updated.xlsx")
+    result = workday_connect._record_entra(args, store)
+    if reply_urls_present:
+        assert result.get("replayed") is not True
+        assert result["driftDetected"] is True
+        assert store.load()["identifiers"]["replyUrls"] == []
+        assert "replyUrl" not in store.load()["identifiers"]
+        _advance_administrator_to_completion(store, "entra")
+        assert workday_connect._record_entra(args, store)["verified"] is True
+    else:
+        assert result["replayed"] is True
+    reloaded = type(store)(store.workspace_root).load()
+    expected = [] if reply_urls_present else [reply_url]
+    assert reloaded["identifiers"]["replyUrls"] == expected
+    assert reloaded["phases"]["entra"]["administrator"]["partialEvidence"][
+        "applicationReplyUrls"
+    ] == expected
+    assert workday_connect._record_entra(args, store)["replayed"] is True
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        ["https://example.workday.com/acs-one", "https://example.workday.com/acs-two"],
+        [],
+    ],
+)
 def test_fresh_reply_url_capture_does_not_inherit_legacy_acs_selection(
-    entra_evidence_store,
+    entra_evidence_store, replies,
 ):
     import workday_connect
 
-    replies = ["https://example.workday.com/acs-one", "https://example.workday.com/acs-two"]
     args = SimpleNamespace(
         verification_file=None,
         verification_json=json.dumps({"application": {"replyUrls": replies}}),
@@ -1698,6 +1779,44 @@ def test_fresh_reply_url_capture_does_not_inherit_legacy_acs_selection(
     assert "replyUrl" not in state["phases"]["entra"]["administrator"]["partialEvidence"]
     args.verification_json = "{}"
     assert workday_connect._record_entra(args, entra_evidence_store)["replayed"] is True
+
+
+@pytest.mark.parametrize("via_partial", [False, True])
+def test_entra_saml_identifier_list_persists_through_completion_and_reload(
+    entra_evidence_store, via_partial,
+):
+    import workday_connect
+
+    store = entra_evidence_store
+    identifiers = [
+        "http://www.workday.com/OTHER",
+        _entra_partial_evidence()["samlIdentifier"],
+    ]
+    if via_partial:
+        result = workday_connect._record_administrator_evidence(
+            SimpleNamespace(
+                phase="entra", evidence_file=None,
+                evidence_json=json.dumps({
+                    "fields": {"applicationSamlIdentifiers": identifiers},
+                }),
+            ),
+            store,
+        )
+        assert not result.get("fieldErrors")
+        payload = {}
+    else:
+        payload = {"application": {"samlIdentifiers": identifiers}}
+    args = SimpleNamespace(
+        verification_file=None, verification_json=json.dumps(payload),
+    )
+    assert workday_connect._record_entra(args, store)["verified"] is True
+    reloaded = type(store)(store.workspace_root).load()
+    for container in [reloaded, *reloaded["targets"].values()]:
+        if container is not None:
+            assert container["phases"]["entra"]["administrator"]["partialEvidence"][
+                "applicationSamlIdentifiers"
+            ] == identifiers
+    assert workday_connect._record_entra(args, store)["replayed"] is True
 
 
 
