@@ -1935,7 +1935,10 @@ def test_auth_emission_does_not_inherit_another_tenant(captured_post):
     adk.set_identity(tenant_id="7f7c8f9c-1234-4abc-9def-0123456789ab", tenant_name="Cached tenant")
     adk.emit_auth_attempt(
         service="agentbuilder", method="interactive", outcome="failure",
-        tenant_id="organizations", error_category="secret text", block=True,
+        tenant_id="organizations", error_category="secret text",
+        adk_capability="connect", connector="workday",
+        correlation_id="6f7c8f9c-1234-4abc-9def-0123456789ab",
+        step_id="runtime", block=True,
     )
     data = _last_activity(captured_post)["data"]
     assert data["tenant_id"] == ""
@@ -1944,6 +1947,21 @@ def test_auth_emission_does_not_inherit_another_tenant(captured_post):
     assert data["auth_service"] == "agentbuilder"
     assert data["outcome"] == "failure"
     assert data["auth_attempt_id"]
+    assert data["adk_capability"] == "connect"
+    assert data["connector"] == "workday"
+    assert data["correlation_id"] == "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    assert data["step_id"] == "runtime"
+
+    adk.emit_auth_attempt(
+        service="agentbuilder", outcome="failure",
+        adk_capability="customer value", connector="customer value",
+        correlation_id="customer value", step_id="customer value", block=True,
+    )
+    invalid = _last_activity(captured_post)["data"]
+    assert invalid["adk_capability"] == "unknown"
+    assert invalid["connector"] == "unknown"
+    assert invalid["correlation_id"] == ""
+    assert invalid["step_id"] == ""
 
 
 def test_historical_connect_target_does_not_inherit_cached_tenant(captured_post):

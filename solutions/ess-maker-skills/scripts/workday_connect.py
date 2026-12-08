@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping
 
+from auth_telemetry import auth_context
 from workday_connect_agent import (
     WorkdayConnectAgentError,
     verify_agent_binding,
@@ -1436,6 +1437,20 @@ _COMMAND_PHASES = {
 }
 
 
+def _auth_attribution(
+    store: WorkdayConnectStore,
+    command: str,
+) -> dict[str, str]:
+    state = store.load()
+    lifecycle = state.get("lifecycle") or {}
+    return {
+        "adk_capability": "connect",
+        "connector": "workday",
+        "correlation_id": str(lifecycle.get("correlationId") or ""),
+        "step_id": str(_COMMAND_PHASES.get(command) or ""),
+    }
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -1444,23 +1459,29 @@ def main() -> None:
         event_sink=emit_lifecycle_event,
     )
     try:
-        if args.command == "status":
-            store.record_lifecycle_event(
-                "invoked",
-                once_per_lifecycle=True,
-            )
-        handler = _COMMAND_HANDLERS.get(args.command)
-        if handler is None:
-            parser.error(f"Unsupported command: {args.command}")
-        if args.command == "status":
-            result = handler(args, store)
-        else:
-            with store.operation_guard():
-                if args.command not in {"preflight", "repair-dataverse-target"}:
-                    store.require_address_recovery_resolved()
-                if args.command != "repair-dataverse-target":
-                    _ensure_migration_baseline(store)
+        with auth_context(
+            provider=lambda: _auth_attribution(store, args.command)
+        ):
+            if args.command == "status":
+                store.record_lifecycle_event(
+                    "invoked",
+                    once_per_lifecycle=True,
+                )
+            handler = _COMMAND_HANDLERS.get(args.command)
+            if handler is None:
+                parser.error(f"Unsupported command: {args.command}")
+            if args.command == "status":
                 result = handler(args, store)
+            else:
+                with store.operation_guard():
+                    if args.command not in {
+                        "preflight",
+                        "repair-dataverse-target",
+                    }:
+                        store.require_address_recovery_resolved()
+                    if args.command != "repair-dataverse-target":
+                        _ensure_migration_baseline(store)
+                    result = handler(args, store)
         _emit(args.command, result)
     except (
         OSError,

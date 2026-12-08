@@ -42,6 +42,7 @@ from agentbuilder import (
     derive_environment_host,
     validate_environment_host,
 )
+from auth_telemetry import auth_context
 from servicenow_connect_telemetry import (
     emit_lifecycle_event as emit_servicenow_lifecycle_event,
     prepare_lifecycle_projection,
@@ -4978,16 +4979,17 @@ def _authenticate_maker(
     environment = context["environment"]
     extra: dict[str, Any] = {} if scopes is None else {"scopes": scopes}
     try:
-        result = authenticate(
-            environment["tenant_id"],
-            environment["ring"],
-            cache_path=TOKEN_CACHE,
-            force_account_selection=force_account_selection,
-            account_hint=context.get("account"),
-            require_account_identity=True,
-            return_account_identity=True,
-            **extra,
-        )
+        with auth_context(provider=lambda: _servicenow_auth_attribution(context)):
+            result = authenticate(
+                environment["tenant_id"],
+                environment["ring"],
+                cache_path=TOKEN_CACHE,
+                force_account_selection=force_account_selection,
+                account_hint=context.get("account"),
+                require_account_identity=True,
+                return_account_identity=True,
+                **extra,
+            )
     except AgentBuilderAccountMismatch as exc:
         pinned = context.get("accountPin")
         expected = context.get("account")
@@ -5002,6 +5004,38 @@ def _authenticate_maker(
     token, account = result if isinstance(result, tuple) else (result, None)
     _record_verified_maker_account(context, account)
     return token
+
+
+def _servicenow_auth_attribution(
+    context: dict[str, Any],
+) -> dict[str, str]:
+    attribution = {
+        "adk_capability": "connect",
+        "connector": "servicenow",
+        "correlation_id": "",
+        "step_id": "",
+    }
+    path = _lifecycle_state_path(context)
+    if not path.is_file():
+        return attribution
+    try:
+        state = _load_json(path)
+    except ServiceNowConnectError:
+        return attribution
+    telemetry = state.get("telemetry")
+    if isinstance(telemetry, dict):
+        attribution["correlation_id"] = str(
+            telemetry.get("correlationId") or ""
+        )
+    progress = state.get("progress")
+    current = (
+        progress.get("currentPhase")
+        if isinstance(progress, dict)
+        else None
+    )
+    if isinstance(current, dict):
+        attribution["step_id"] = str(current.get("id") or "")
+    return attribution
 
 
 def _record_verified_maker_account(

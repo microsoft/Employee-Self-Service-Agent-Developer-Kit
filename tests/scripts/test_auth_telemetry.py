@@ -3,7 +3,7 @@
 
 import adk_telemetry
 import pytest
-from auth_telemetry import observe_auth, record_auth_result
+from auth_telemetry import auth_context, observe_auth, record_auth_result
 
 
 @pytest.mark.parametrize(
@@ -62,6 +62,89 @@ def test_silent_miss_then_success_is_not_two_attempts(monkeypatch):
     assert events[0]["method"] == "interactive"
     assert events[0]["error_category"] == ""
     assert "must not emit" not in str(events)
+
+
+@pytest.mark.parametrize(
+    "argv,capability,connector",
+    [
+        (["scripts/setup_existing_da.py", "attach"], "setup", ""),
+        ([r"scripts\flightcheck\cli.py", "run"], "flightcheck", ""),
+        ([r"scripts\planner\cli.py", "status"], "planner", ""),
+        (["scripts/evaluation_runs.py", "run-prepared"], "evaluation_validate", ""),
+        (["scripts/flow_run_inspect.py"], "workflow_test", ""),
+        (["scripts/workday_connect.py", "status"], "connect", "workday"),
+        (
+            ["scripts/connect_servicenow_da.py", "status"],
+            "connect",
+            "servicenow",
+        ),
+    ],
+)
+def test_auth_attempt_infers_skill_from_process(
+    monkeypatch, argv, capability, connector
+):
+    events = []
+    monkeypatch.setattr(
+        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
+    )
+    monkeypatch.setattr("sys.argv", argv)
+
+    @observe_auth("agentbuilder")
+    def authenticate():
+        return "token"
+
+    assert authenticate() == "token"
+    assert events[0]["adk_capability"] == capability
+    assert events[0]["connector"] == connector
+
+
+def test_explicit_connect_context_overrides_process_inference(monkeypatch):
+    events = []
+    correlation_id = "11111111-2222-3333-4444-555555555555"
+    monkeypatch.setattr(
+        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        ["scripts/setup_existing_da.py", "attach"],
+    )
+
+    @observe_auth("agentbuilder")
+    def authenticate():
+        return "token"
+
+    with auth_context(
+        adk_capability="connect",
+        connector="workday",
+        correlation_id=correlation_id,
+        step_id="runtime",
+    ):
+        assert authenticate() == "token"
+
+    assert events[0]["adk_capability"] == "connect"
+    assert events[0]["connector"] == "workday"
+    assert events[0]["correlation_id"] == correlation_id
+    assert events[0]["step_id"] == "runtime"
+
+
+def test_attribution_provider_failure_does_not_change_auth(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
+    )
+    monkeypatch.setattr("sys.argv", ["scripts/discover_inventory.py"])
+
+    @observe_auth("dataverse")
+    def authenticate():
+        return "token"
+
+    with auth_context(
+        provider=lambda: (_ for _ in ()).throw(RuntimeError("state unavailable"))
+    ):
+        assert authenticate() == "token"
+
+    assert events[0]["adk_capability"] == "discover"
+    assert events[0]["correlation_id"] == ""
 
 
 @pytest.mark.parametrize(

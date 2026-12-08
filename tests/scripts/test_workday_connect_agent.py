@@ -1183,6 +1183,22 @@ def test_controller_records_invocation_only_at_status_boundary(
     assert [event["event"] for event in events] == ["invoked"]
 
 
+def test_auth_attribution_uses_workday_journey_and_command_phase() -> None:
+    import workday_connect
+
+    correlation_id = "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    store = SimpleNamespace(
+        load=lambda: {"lifecycle": {"correlationId": correlation_id}}
+    )
+
+    assert workday_connect._auth_attribution(store, "runtime-apply") == {
+        "adk_capability": "connect",
+        "connector": "workday",
+        "correlation_id": correlation_id,
+        "step_id": "runtime",
+    }
+
+
 def test_controller_parser_accepts_labeled_worksheet_files() -> None:
     import workday_connect
 

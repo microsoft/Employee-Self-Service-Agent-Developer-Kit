@@ -290,14 +290,18 @@ user exit or an inactivity-based abandonment threshold.
 `adk_auth_attempt` records one terminal outcome for a complete shared AgentBuilder,
 Dataverse or Flow token acquisition. A silent-cache miss followed by interactive
 success counts once. Fields are `auth_attempt_id`, `auth_service`, `auth_method`,
-`outcome`, `error_category` and `duration_ms`, plus common dimensions. Categories
-and services are bounded; credentials, user identity and raw error text are not
-collected. A failed acquisition must not inherit another tenant's cached identity.
-Emission is fail-open and does not change sign-in return values or exceptions.
+`outcome`, `error_category`, `duration_ms`, `adk_capability`, `connector`,
+`correlation_id` and `step_id`, plus common dimensions. Capability attribution is
+derived from the bounded SDK entry point or an explicit operation context. Connect
+adds its current Workday or ServiceNow journey and step when lifecycle state is
+available. Categories, services and operation labels are bounded; credentials,
+user identity and raw error text are not collected. A failed acquisition must not
+inherit another tenant's cached identity. Emission is fail-open and does not change
+sign-in return values or exceptions.
 
 This first pass supports observed usage, step progress, cohort completion-to-date,
 retries and bounded blockers/sign-in outcomes. It does not instrument every Graph,
-ARM, PAC, provider or manual sign-in, nor attribute shared sign-ins to Connect steps.
+ARM, PAC, provider or manual sign-in.
 Explicit prompt/wait/exit attribution, full restart linkage, first-ever customer
 classification, inactivity/return thresholds, feedback/exit-reason collection,
 post-setup runtime use and platform realm enrichment remain follow-up work.

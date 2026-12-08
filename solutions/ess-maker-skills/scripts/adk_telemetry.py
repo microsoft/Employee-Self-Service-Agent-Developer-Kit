@@ -2566,6 +2566,10 @@ def emit_auth_attempt(
     error_category: str = "",
     duration_ms: int = 0,
     tenant_id: str = "",
+    adk_capability: str = "",
+    connector: str = "",
+    correlation_id: str = "",
+    step_id: str = "",
     block: bool = False,
 ) -> dict[str, Any]:
     """One terminal outcome per acquisition; never accept tokens or error text."""
@@ -2585,6 +2589,14 @@ def emit_auth_attempt(
             "authentication", "consent", "permissions", "account_mismatch", "network", "unknown",
         }),
         "duration_ms": max(0, int(duration_ms)),
+        "adk_capability": normalize_capability(adk_capability),
+        "connector": normalize_connector(connector),
+        "correlation_id": _telemetry_guid(correlation_id),
+        "step_id": _bounded_value(step_id, {
+            "preflight", "entra", "workday-admin", "connections", "runtime", "maker-validation",
+            "plugin-prerequisites", "entra-registration", "servicenow-oidc", "credential",
+            "topics", "portal-url", "agent-connection", "test",
+        }),
     })
     return _emit(EVENT_AUTH_ATTEMPT, data, block=block)
 
