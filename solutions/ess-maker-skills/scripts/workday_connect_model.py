@@ -1400,9 +1400,11 @@ def _validate_tenant_foundation(value: Any) -> None:
             raise WorkdayConnectModelError(
                 f"Workday tenantFoundation.scope.{key} is required."
             )
+    # Legacy snapshots can load without a resource; capture and reuse remain strict.
     missing_identifiers = sorted(
         key
         for key in TENANT_FOUNDATION_REQUIRED_IDENTIFIER_KEYS
+        if key != "connectorResourceUri" or key in value["identifiers"]
         if value["identifiers"].get(key) is None or value["identifiers"].get(key) == ""
     )
     if missing_identifiers:

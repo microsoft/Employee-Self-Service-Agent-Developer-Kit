@@ -1327,6 +1327,17 @@ class WorkdayConnectStore:
             )
             if clear_reply_url and "replyUrl" in state[section]:
                 changed_keys.add("replyUrl")
+            legacy_identifier_capture = (
+                section == "identifiers"
+                and verified_phase == "entra"
+                and "connectorResourceUri" in changed_keys
+                and changed_keys <= {"connectorResourceUri", "replyUrls"}
+                and all(key not in state[section] for key in changed_keys)
+                and any(
+                    record.get("action") == "legacy-connectorResourceUri-unconfirmed"
+                    for record in state["phases"]["entra"]["evidence"]
+                )
+            )
             invalidation_phase = _section_invalidation_phase(
                 section,
                 changed_keys,
@@ -1337,7 +1348,9 @@ class WorkdayConnectStore:
             ):
                 _rotate_lifecycle(state)
             if invalidation_phase:
-                if verified_phase == invalidation_phase:
+                if legacy_identifier_capture:
+                    _invalidate_after_phase(state, "workday-admin")
+                elif verified_phase == invalidation_phase:
                     _invalidate_after_phase(state, invalidation_phase)
                 else:
                     _invalidate_from_phase(state, invalidation_phase)

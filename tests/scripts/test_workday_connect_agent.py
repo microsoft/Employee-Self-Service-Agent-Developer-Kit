@@ -2052,6 +2052,152 @@ def test_legacy_saml_resource_confirmation_preserves_workday_evidence(
     assert confirmed["phases"]["workday-admin"]["status"] == "active"
 
 
+def test_base_version_foundation_loads_and_preserves_evidence_on_confirmation(
+    tmp_path, monkeypatch,
+):
+    import workday_connect
+    from workday_connect_state_policy import tenant_foundation_from_state
+    from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
+
+    fixture = json.loads((
+        Path(__file__).parents[1] / "fixtures" / "workday_connect_main_v12_foundation.json"
+    ).read_text(encoding="utf-8"))
+    original = fixture["state"]
+    store = WorkdayConnectStore(tmp_path)
+    store.config_path.parent.mkdir(parents=True)
+    store.config_path.write_text(json.dumps(original), encoding="utf-8")
+    resumed = store.load()
+    assert store.status()["nextPhaseId"] == "entra"
+    assert resumed == store.load()
+    assert resumed["tenantFoundation"] == original["tenantFoundation"]
+    assert resumed["identifiers"] == original["identifiers"]
+    assert tenant_foundation_from_state(original) is None
+    for container in [resumed, *resumed["targets"].values()]:
+        if container is not None:
+            assert {"samlIdentifier", "connectorResourceUri"} <= set(
+                container["phases"]["entra"]["administrator"]["invalidFields"]
+            )
+    target = {
+        "environmentId": "test-environment-id",
+        "environmentUrl": "https://contoso-test.crm.dynamics.com",
+        "tenantId": original["scope"]["entraTenantId"],
+        "agentId": "test-agent-id",
+        "agentSchemaName": "gptagent_copilotforemployeeselfservicehr",
+        "agentSlug": "ess-hr",
+        "almFamilyId": "family-id",
+        "commitSha": "abc123",
+        "sourceAgentId": "dev-agent-id",
+    }
+    saved = store.config_path.read_bytes()
+    with pytest.raises(WorkdayConnectStoreError, match="legacy tenant foundation"):
+        store.record_and_initialize_promoted_target("test", target, ring="test")
+    assert store.config_path.read_bytes() == saved
+
+    checks = _entra_partial_evidence()["entraChecks"]
+    args = SimpleNamespace(verification_file=None, verification_json=json.dumps({
+        "checks": {field: checks[field] for field in ("samlIdentifier", "connectorResourceUri")},
+    }))
+    assert workday_connect._record_entra(args, store)["verified"] is True
+    confirmed = store.load()
+    for container in [confirmed, *confirmed["targets"].values()]:
+        if container is not None:
+            assert container["phases"]["workday-admin"]["evidence"] == (
+                original["phases"]["workday-admin"]["evidence"]
+            )
+            assert container["phases"]["workday-admin"]["administrator"]["partialEvidence"] == (
+                original["phases"]["workday-admin"]["administrator"]["partialEvidence"]
+            )
+    assert confirmed["tenantFoundation"] == original["tenantFoundation"]
+
+    monkeypatch.setattr(
+        workday_connect, "_run_profile_gate",
+        lambda *_args, **_kwargs: {"checkpointStatuses": {}},
+    )
+    assert workday_connect._record_workday_admin(
+        SimpleNamespace(response_file=None, response_json="{}"), store,
+    )["verified"] is True
+    captured = store.load()["tenantFoundation"]
+    assert captured["identifiers"]["connectorResourceUri"] == checks[
+        "connectorResourceUri"
+    ]["observedValue"]
+    _, reused = store.record_and_initialize_promoted_target("test", target, ring="test")
+    assert reused is True
+
+
+@pytest.mark.parametrize(
+    ("existing_resource", "values", "verified_phase"),
+    [
+        (None, {
+            "connectorResourceUri": "https://example.com/resource",
+            "workdaySamlEntityId": "http://www.workday.com/changed",
+        }, "entra"),
+        ("https://example.com/old-resource", {
+            "connectorResourceUri": "https://example.com/new-resource",
+        }, "entra"),
+        (None, {"connectorResourceUri": "https://example.com/resource"}, None),
+        (None, {
+            "connectorResourceUri": "https://example.com/resource",
+            "replyUrls": [],
+        }, "entra"),
+    ],
+)
+def test_base_version_foundation_identifier_changes_still_clear_workday_evidence(
+    tmp_path, existing_resource, values, verified_phase,
+):
+    from workday_connect_store import WorkdayConnectStore
+
+    original = json.loads((
+        Path(__file__).parents[1] / "fixtures" / "workday_connect_main_v12_foundation.json"
+    ).read_text(encoding="utf-8"))["state"]
+    if existing_resource is not None:
+        original["identifiers"]["connectorResourceUri"] = existing_resource
+    store = WorkdayConnectStore(tmp_path)
+    store.config_path.parent.mkdir(parents=True)
+    store.config_path.write_text(json.dumps(original), encoding="utf-8")
+    assert store.load()["phases"]["workday-admin"]["evidence"]
+
+    store.merge_section("identifiers", values, verified_phase=verified_phase)
+
+    for container in [store.load(), *store.load()["targets"].values()]:
+        if container is not None:
+            assert container["phases"]["workday-admin"]["evidence"] == []
+            assert container["phases"]["workday-admin"]["administrator"]["partialEvidence"] == {}
+
+
+@pytest.mark.parametrize("field", ["entraAppId", "workdaySamlEntityId", "oauthClientId"])
+def test_base_version_foundation_still_requires_other_identifiers(tmp_path, field):
+    from workday_connect_model import WorkdayConnectModelError
+    from workday_connect_store import WorkdayConnectStore
+
+    original = json.loads((
+        Path(__file__).parents[1] / "fixtures" / "workday_connect_main_v12_foundation.json"
+    ).read_text(encoding="utf-8"))["state"]
+    original["tenantFoundation"]["identifiers"].pop(field)
+    store = WorkdayConnectStore(tmp_path)
+    store.config_path.parent.mkdir(parents=True)
+    store.config_path.write_text(json.dumps(original), encoding="utf-8")
+
+    with pytest.raises(WorkdayConnectModelError, match=field):
+        store.load()
+
+
+@pytest.mark.parametrize("resource", [None, ""])
+def test_base_version_foundation_rejects_present_but_empty_resource(tmp_path, resource):
+    from workday_connect_model import WorkdayConnectModelError
+    from workday_connect_store import WorkdayConnectStore
+
+    original = json.loads((
+        Path(__file__).parents[1] / "fixtures" / "workday_connect_main_v12_foundation.json"
+    ).read_text(encoding="utf-8"))["state"]
+    original["tenantFoundation"]["identifiers"]["connectorResourceUri"] = resource
+    store = WorkdayConnectStore(tmp_path)
+    store.config_path.parent.mkdir(parents=True)
+    store.config_path.write_text(json.dumps(original), encoding="utf-8")
+
+    with pytest.raises(WorkdayConnectModelError, match="connectorResourceUri"):
+        store.load()
+
+
 
 
 def test_workday_finalization_uses_retained_partial_evidence_and_replays(
