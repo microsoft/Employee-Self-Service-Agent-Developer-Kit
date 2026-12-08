@@ -59,7 +59,7 @@ from workday_connect_state_policy import (
     invalidate_after_phase as _invalidate_after_phase,
     invalidate_from_phase as _invalidate_from_phase,
     normalize_lifecycle_history,
-    reopen_unconfirmed_saml_value,
+    reopen_unconfirmed_saml_values,
     reset_phase as _reset_phase,
     tenant_foundation_from_state as _tenant_foundation_from_state,
 )
@@ -383,27 +383,14 @@ def _normalize_current_state(
     discard_legacy_workday_admin_authorization(state)
     normalize_lifecycle_history(state)
     _reopen_unconfirmed_workday_administrator(state)
-    for field, identifier in (
-        ("samlIdentifier", "workdaySamlEntityId"),
-        ("connectorResourceUri", "connectorResourceUri"),
-    ):
-        reopen_unconfirmed_saml_value(
-            state, state.get("identifiers") or {}, field=field, identifier=identifier
-        )
+    reopen_unconfirmed_saml_values(state, state.get("identifiers") or {})
     targets = state.get("targets")
     if isinstance(targets, dict):
         for target in targets.values():
             if isinstance(target, dict):
                 normalize_lifecycle_history(target)
                 _reopen_unconfirmed_workday_administrator(target)
-                for field, identifier in (
-                    ("samlIdentifier", "workdaySamlEntityId"),
-                    ("connectorResourceUri", "connectorResourceUri"),
-                ):
-                    reopen_unconfirmed_saml_value(
-                        target, state.get("identifiers") or {},
-                        field=field, identifier=identifier,
-                    )
+                reopen_unconfirmed_saml_values(target, state.get("identifiers") or {})
     synchronize_active_target(state)
     return state
 

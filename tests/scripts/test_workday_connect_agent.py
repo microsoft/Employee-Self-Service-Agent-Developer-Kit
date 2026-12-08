@@ -1869,9 +1869,16 @@ def test_entra_signoff_requires_fresh_workday_handoff_despite_matching_foundatio
 
 
 
-@pytest.mark.parametrize("field", ["samlIdentifier", "connectorResourceUri"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        ("samlIdentifier",),
+        ("connectorResourceUri",),
+        ("samlIdentifier", "connectorResourceUri"),
+    ],
+)
 def test_legacy_saml_resource_confirmation_preserves_workday_evidence(
-    entra_evidence_store, field,
+    entra_evidence_store, fields,
 ):
     import workday_connect
     import workday_connect_model as model
@@ -1888,20 +1895,34 @@ def test_legacy_saml_resource_confirmation_preserves_workday_evidence(
         if container is None:
             continue
         phase = container["phases"]["entra"]
-        phase["administrator"]["partialEvidence"].pop(field)
-        phase["administrator"]["partialEvidence"]["entraChecks"].pop(field)
-        for record in phase["evidence"]:
-            (record.get("checks") or {}).pop(field, None)
+        for field in fields:
+            phase["administrator"]["partialEvidence"].pop(field)
+            phase["administrator"]["partialEvidence"]["entraChecks"].pop(field)
+            for record in phase["evidence"]:
+                (record.get("checks") or {}).pop(field, None)
     store.config_path.write_text(json.dumps(original), encoding="utf-8")
     resumed = store.load()
     assert resumed == store.load()
     assert resumed["identifiers"] == original["identifiers"]
     assert resumed["phases"]["entra"]["status"] == "active"
     assert resumed["phases"]["workday-admin"]["status"] == "active"
-    with pytest.raises(WorkdayConnectContractError, match=field):
+    for container in [resumed, *resumed["targets"].values()]:
+        if container is None:
+            continue
+        phase = container["phases"]["entra"]
+        assert set(fields) <= set(phase["administrator"]["invalidFields"])
+        for field in fields:
+            assert sum(
+                record.get("action") == f"legacy-{field}-unconfirmed"
+                for record in phase["evidence"]
+            ) == 1
+    with pytest.raises(WorkdayConnectContractError, match=fields[0]):
         workday_connect._record_entra(args, store)
     args.verification_json = json.dumps({
-        "checks": {field: _entra_partial_evidence()["entraChecks"][field]},
+        "checks": {
+            field: _entra_partial_evidence()["entraChecks"][field]
+            for field in fields
+        },
     })
     assert workday_connect._record_entra(args, store)["verified"] is True
     confirmed = store.load()

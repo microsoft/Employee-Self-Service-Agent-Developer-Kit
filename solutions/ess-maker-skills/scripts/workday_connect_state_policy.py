@@ -358,20 +358,23 @@ def has_confirmed_saml_identifiers(
     )
 
 
-def reopen_unconfirmed_saml_value(
+def reopen_unconfirmed_saml_values(
     container: dict[str, Any],
     identifiers: Mapping[str, Any],
-    *,
-    field: str,
-    identifier: str,
 ) -> None:
     phase = (container.get("phases") or {}).get("entra")
     if (
         not isinstance(phase, dict)
         or phase.get("status") != PhaseStatus.COMPLETE.value
-        or not (identifiers.get(identifier) or identifiers.get("entraAppId"))
-        or has_confirmed_entra_value(container, identifiers, field, identifier)
     ):
+        return
+    unconfirmed = [
+        (field, identifier)
+        for field, identifier in ENTRA_OBSERVED_IDENTIFIERS.items()
+        if (identifiers.get(identifier) or identifiers.get("entraAppId"))
+        and not has_confirmed_entra_value(container, identifiers, field, identifier)
+    ]
+    if not unconfirmed:
         return
     administrator = phase["administrator"]
     administrator["partialEvidence"] = {
@@ -381,19 +384,23 @@ def reopen_unconfirmed_saml_value(
         **administrator["partialEvidence"],
     }
     partial = administrator["partialEvidence"]
-    phase["evidence"].append({
-        "action": f"legacy-{field}-unconfirmed",
-        "provenance": "legacy-unconfirmed",
-        "savedValue": identifiers.get(identifier),
-        "previousCheck": copy.deepcopy(
-            (partial.get("entraChecks") or {}).get(field)
-        ),
-    })
-    partial.pop(field, None)
-    if isinstance(partial.get("entraChecks"), dict):
-        partial["entraChecks"].pop(field, None)
+    for field, identifier in unconfirmed:
+        phase["evidence"].append({
+            "action": f"legacy-{field}-unconfirmed",
+            "provenance": "legacy-unconfirmed",
+            "savedValue": identifiers.get(identifier),
+            "previousCheck": copy.deepcopy(
+                (partial.get("entraChecks") or {}).get(field)
+            ),
+        })
+        partial.pop(field, None)
+        if isinstance(partial.get("entraChecks"), dict):
+            partial["entraChecks"].pop(field, None)
     administrator["invalidFields"] = list(
-        dict.fromkeys([*administrator["invalidFields"], field])
+        dict.fromkeys([
+            *administrator["invalidFields"],
+            *(field for field, _ in unconfirmed),
+        ])
     )
     administrator["substage"] = "collecting-evidence"
     phase["status"] = PhaseStatus.ACTIVE.value
