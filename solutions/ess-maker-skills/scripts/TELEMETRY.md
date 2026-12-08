@@ -275,15 +275,16 @@ Time column on every table: `EventInfo_Time` (UTC).
 |---|---|
 | `correlation_id`, `event_id`, `event_sequence`, `event_timestamp`, `journey_started_at` | Durable journey identity, repeat-delivery identity and source chronology, independent of the 30-minute CLI session |
 | `step_id`, `step_index`, `step_attempt`, `flow_version`, `journey_schema_version` | Original connector step and comparable flow revision; a zero attempt/index/version is unknown, not a measured zero |
-| `environment_id`, `validation_realm`, `target_ring` | Selected environment, dev/test/prod validation target and test/preprod/prod API ring, when available |
+| `environment_id`, `validation_realm`, `target_ring` | Selected environment, dev/test/prod agent validation realm and test/preprod/prod platform realm (API ring), when available |
 | `duration_kind` | Phase pause/completion durations are unpaused elapsed time, not measured human effort |
 
 Workday persists per-phase attempts across reloads and resets them for a new journey.
 ServiceNow retains original contract steps rather than only their coarse legacy phase
 aliases. Truncated legacy histories and migrated journeys do not invent attempt baselines.
 Source timestamps and sequences, not upload order, determine transition order.
-The validation target/API ring is **not the runtime platform realm**. Historical
-events are not backfilled, and target changes do not retroactively label old events.
+The API ring in `target_ring` is the runtime platform realm. The
+`validation_realm` is the separate Dev/Test/Prod agent target. Historical events
+are not backfilled, and target changes do not retroactively label old events.
 An `abandoned` transition can record target rotation; it is not proof of an explicit
 user exit or an inactivity-based abandonment threshold.
 
@@ -303,8 +304,8 @@ This first pass supports observed usage, step progress, cohort completion-to-dat
 retries and bounded blockers/sign-in outcomes. It does not instrument every Graph,
 ARM, PAC, provider or manual sign-in.
 Explicit prompt/wait/exit attribution, full restart linkage, first-ever customer
-classification, inactivity/return thresholds, feedback/exit-reason collection,
-post-setup runtime use and platform realm enrichment remain follow-up work.
+classification, inactivity/return thresholds, feedback/exit-reason collection
+and post-setup runtime use remain follow-up work.
 No new maker prompts, approved thresholds or Aria chart changes are introduced.
 
 ## Internal test-tenant attribution
