@@ -32,8 +32,12 @@ accepted; an address for a different organization remains blocked.
 
 The controller classifies address-discovery failures with
 `targetRecovery.kind: dataverse-address-refresh` and records the selected agent,
-environment, tenant, and ring in the Preflight blocker. Verify that identity
-and the current maker before using a retained completed-Setup recovery handoff.
+environment, tenant, and ring in the Preflight blocker. For an already completed
+Preflight, it instead preserves phase completion and administrator evidence in
+place, storing the issue in `phases.preflight.addressRecovery`. Controller
+status exposes its `targetRecovery` and requires Preflight recovery before other
+operations; historical completion is not current clearance to continue. Verify
+that identity and the current maker before using a retained completed-Setup recovery handoff.
 Unclassified target conflicts do not authorize an address-only repair.
 
 Offer a scoped address repair, including when Setup's completed menu was the
@@ -68,6 +72,9 @@ retry Preflight for the same target and maker. Do not report recovery as
 successful until that retry passes. If a local file write was interrupted, retry
 the explicit repair; each file is published atomically, inventory before config,
 so a partial repair remains blocked rather than silently accepting a new URL.
+Repair alone does not clear a saved address-recovery record; only a successful
+Preflight retry does. Genuine target or maker changes retain the existing
+evidence-invalidation rules.
 
 ## Discovery
 

@@ -1433,6 +1433,8 @@ def main() -> None:
             result = handler(args, store)
         else:
             with store.operation_guard():
+                if args.command not in {"preflight", "repair-dataverse-target"}:
+                    store.require_address_recovery_resolved()
                 if args.command != "repair-dataverse-target":
                     _ensure_migration_baseline(store)
                 result = handler(args, store)
@@ -1487,11 +1489,15 @@ def main() -> None:
                     ):
                         if key in existing_blocker:
                             blocker[key] = existing_blocker[key]
-                store.set_phase_status(
-                    phase_id,
-                    "blocked",
-                    blocker=blocker,
+                preserved = phase_id == "preflight" and store.record_address_recovery(
+                    blocker, maker_username=getattr(args, "maker_username", None),
                 )
+                if not preserved:
+                    store.set_phase_status(
+                        phase_id,
+                        "blocked",
+                        blocker=blocker,
+                    )
             except (
                 OSError,
                 WorkdayConnectModelError,

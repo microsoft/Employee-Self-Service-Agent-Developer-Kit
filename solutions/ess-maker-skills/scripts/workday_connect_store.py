@@ -39,6 +39,7 @@ from workday_connect_model import (
     default_administrator_state,
     default_state,
     environment_id_key,
+    lifecycle_status,
     next_phase_summary,
     plan_hash,
     progress_text,
@@ -528,6 +529,8 @@ def _transition_phase_state(
             administrator["invalidFields"] = []
             administrator["updatedAt"] = utc_now()
     previous_status = phase["status"]
+    if phase_id == "preflight":
+        phase.pop("addressRecovery", None)
     phase["status"] = status
     phase["blocker"] = dict(blocker) if blocker else None
     phase["updatedAt"] = utc_now()
@@ -1221,14 +1224,7 @@ class WorkdayConnectStore:
             journal = state["lifecycle"]["journal"]
             previous_sequence = int(journal[-1]["sequence"]) if journal else 0
             mutation(state)
-            state["status"] = (
-                "ready"
-                if all(
-                    phase["status"] == PhaseStatus.COMPLETE.value
-                    for phase in state["phases"].values()
-                )
-                else "in-progress"
-            )
+            state["status"] = lifecycle_status(state["phases"])
             state["updatedAt"] = utc_now()
             synchronize_active_target(state)
             validate_state(state)
@@ -1679,6 +1675,77 @@ class WorkdayConnectStore:
 
         return self._mutate(mutation)
 
+    def record_address_recovery(
+        self,
+        blocker: Mapping[str, Any],
+        *,
+        maker_username: str | None = None,
+    ) -> bool:
+        recorded = False
+
+        def mutation(state: dict[str, Any]) -> None:
+            nonlocal recorded
+            phase = state["phases"]["preflight"]
+            previous = phase.get("addressRecovery") or {}
+            recovery = blocker.get("targetRecovery") or previous.get("targetRecovery")
+            scope = state["scope"]
+            maker = state["operators"].get("powerPlatformMaker") or {}
+            if (
+                phase["status"] != PhaseStatus.COMPLETE.value
+                or state["activeTargetRealm"] != "dev"
+                or not isinstance(recovery, Mapping)
+                or recovery.get("kind") != "dataverse-address-refresh"
+                or not maker.get("username")
+                or (
+                    maker_username
+                    and maker_username.casefold() != str(maker["username"]).casefold()
+                )
+                or not environment_id_key(scope.get("environmentId"))
+                or environment_id_key(scope.get("environmentId"))
+                != environment_id_key(recovery.get("environmentId"))
+                or any(
+                    not expected or str(actual or "").casefold() != str(expected).casefold()
+                    for actual, expected in (
+                        (recovery.get("agentId"), (scope.get("agent") or {}).get("botId")),
+                        (recovery.get("tenantId"), scope.get("entraTenantId")),
+                        (maker.get("tenantId"), scope.get("entraTenantId")),
+                        (recovery.get("makerUsername") or maker["username"], maker["username"]),
+                        (recovery.get("ring"), scope.get("ring")),
+                    )
+                )
+            ):
+                return
+            phase["addressRecovery"] = {
+                **copy.deepcopy(dict(blocker)),
+                "targetRecovery": {
+                    **dict(recovery),
+                    "ring": str(scope["ring"]).casefold(),
+                    "makerUsername": maker["username"],
+                },
+                "remediation": (
+                    "Refresh the saved Dataverse address for the same Development "
+                    "target and maker, then retry Preflight."
+                ),
+            }
+            _append_lifecycle_event(
+                state, "blocked", phase="preflight", outcome="blocked",
+                blocker_category="state",
+            )
+            recorded = True
+
+        self._mutate(mutation)
+        return recorded
+
+    def require_address_recovery_resolved(self) -> None:
+        recovery = self.load()["phases"]["preflight"].get("addressRecovery")
+        if recovery:
+            error = WorkdayConnectStoreError(
+                "Run repair-dataverse-target and retry Preflight for the same "
+                "Development target and maker before continuing."
+            )
+            error.suppress_blocker_persistence = True
+            raise error
+
     def set_phase_status(
         self,
         phase_id: str,
@@ -2100,6 +2167,7 @@ class WorkdayConnectStore:
         from workday_connect_readiness_policy import PHASE_REQUIRED_PROFILES
 
         state = self.load()
+        address_recovery = state["phases"]["preflight"].get("addressRecovery")
         effective_state = effective_validation_state(
             self.workspace_root,
             state,
@@ -2134,6 +2202,8 @@ class WorkdayConnectStore:
                 if profile_name in current_profiles
             )
             readiness_accepted = (
+                not address_recovery
+                and
                 bool(required_profiles)
                 and
                 phase["status"] == PhaseStatus.COMPLETE.value
@@ -2202,14 +2272,20 @@ class WorkdayConnectStore:
                 for realm in TARGET_REALMS
             ],
             "phases": phases,
-            "nextPhaseId": next_phase,
+            "nextPhaseId": "preflight" if address_recovery else next_phase,
             "nextPhaseSummary": next_phase_summary(state),
             "progressText": progress_text(state),
             "blocker": self._customer_safe_blocker(
-                next_phase,
-                state["phases"][next_phase]["blocker"]
-                if next_phase is not None
-                else None
+                "preflight" if address_recovery else next_phase,
+                address_recovery or (
+                    state["phases"][next_phase]["blocker"]
+                    if next_phase is not None
+                    else None
+                ),
+            ),
+            **(
+                {"targetRecovery": dict(address_recovery["targetRecovery"])}
+                if address_recovery else {}
             ),
         }
 

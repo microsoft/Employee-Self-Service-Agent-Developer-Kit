@@ -517,6 +517,106 @@ def test_controller_persists_target_specific_address_recovery(tmp_path, monkeypa
     assert blocker["targetRecovery"]["kind"] == "dataverse-address-refresh"
 
 
+def test_cli_address_recovery_preserves_completed_evidence_until_success(
+    tmp_path, monkeypatch, capsys,
+):
+    import functools
+    import sys
+    import workday_connect as controller
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    store = WorkdayConnectStore(tmp_path)
+    common = {
+        "token_provider": lambda *_args, **_kwargs: "token",
+        "identity_provider": lambda *_args, **_kwargs: {
+            "username": "maker@example.com", "tenantId": "tenant-id",
+        },
+        "query": lambda *_args: [{"uniquename": "msdyn_EssWorkdayRuntime"}],
+    }
+    preflight.run_preflight(
+        tmp_path, dataverse_url=None, maker_username="maker@example.com", store=store, **common,
+    )
+    for phase in ("entra", "workday-admin"):
+        for action in model.PHASE_REQUIRED_ACTIONS[phase]:
+            store.complete_action(phase, action, evidence={"outcome": "verified"})
+        store.set_phase_status(phase, "complete")
+    before = store.load()
+    setup_path = tmp_path / ".local" / "setup" / "config.json"
+    setup_before = setup_path.read_bytes()
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["dataverseEndpoint"] = "https://stale.crm.dynamics.com"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(controller, "_ensure_migration_baseline", lambda *_args: None)
+    monkeypatch.setattr(controller, "_run_profile_gate", lambda *_args: None)
+    monkeypatch.setattr(controller, "flush_lifecycle_telemetry", lambda: None)
+    monkeypatch.setattr(controller, "run_preflight", functools.partial(preflight.run_preflight, **common))
+
+    def invoke(*arguments, fails=False):
+        monkeypatch.setattr(sys, "argv", ["workday_connect.py", "--root", str(tmp_path), *arguments])
+        if fails:
+            with pytest.raises(SystemExit) as failure:
+                controller.main()
+            assert failure.value.code == 1
+            return json.loads(capsys.readouterr().err.split(controller.ERROR_MARKER)[1])
+        controller.main()
+        return json.loads(capsys.readouterr().out.split(controller.RESULT_MARKER)[1])
+
+    invoke("preflight", fails=True)
+    after_failure = store.load()
+    for phase in ("entra", "workday-admin"):
+        assert after_failure["phases"][phase] == before["phases"][phase]
+    assert after_failure["phases"]["preflight"]["status"] == "complete"
+    assert after_failure["phases"]["preflight"]["blocker"] is None
+    recovery = after_failure["phases"]["preflight"]["addressRecovery"]["targetRecovery"]
+    assert recovery["kind"] == "dataverse-address-refresh"
+    assert recovery["makerUsername"] == "maker@example.com"
+    status = invoke("status")
+    assert status["nextPhaseId"] == "preflight"
+    assert status["status"] == "in-progress"
+    assert status["targetRecovery"] == recovery
+    assert "recovery" in status["progressText"].casefold()
+    assert status["blocker"]
+    state_bytes = store.config_path.read_bytes()
+    blocked = invoke("set-workday-tenant", "--tenant", "different", fails=True)
+    assert "repair-dataverse-target" in blocked["error"]
+    assert store.config_path.read_bytes() == state_bytes
+    monkeypatch.setattr(controller, "repair_dataverse_target", functools.partial(
+        preflight.repair_dataverse_target,
+        authenticator=lambda *_args, **_kwargs: ("token", "tenant-id", "maker@example.com"),
+        environment_loader=lambda *_args: [{"id": "agent-environment", "url": ENV_URL}],
+    ))
+    invoke(
+        "repair-dataverse-target", "--agent-id", BOT_ID,
+        "--environment-id", "agent-environment", "--tenant-id", "tenant-id",
+        "--ring", "prod", "--maker-username", "maker@example.com",
+    )
+    assert store.config_path.read_bytes() == state_bytes
+
+    def failed_auth(*_args, **_kwargs):
+        raise RuntimeError("Temporary sign-in failure")
+
+    monkeypatch.setattr(controller, "run_preflight", functools.partial(
+        preflight.run_preflight, **{**common, "token_provider": failed_auth},
+    ))
+    invoke("preflight", fails=True)
+    assert store.load()["phases"]["preflight"]["addressRecovery"]["targetRecovery"] == recovery
+    monkeypatch.setattr(controller, "run_preflight", functools.partial(preflight.run_preflight, **common))
+    invoke("preflight")
+    final = store.load()
+    assert "addressRecovery" not in final["phases"]["preflight"]
+    for phase in ("entra", "workday-admin"):
+        assert final["phases"][phase] == before["phases"][phase]
+    assert final["targets"]["test"] == before["targets"]["test"]
+    assert final["targets"]["prod"] == before["targets"]["prod"]
+    assert setup_path.read_bytes() == setup_before
+    assert "targetRecovery" not in store.status()
+    assert store.status()["nextPhaseId"] == "connections"
+
+
 @pytest.mark.parametrize("record_prefix", ["Default-", "DEFAULT-"])
 @pytest.mark.parametrize("target_prefix", ["", "Default-"])
 def test_default_environment_ids_resolve_and_repair_without_duplicate_records(

@@ -1238,6 +1238,106 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
     store.set_phase_status(phase_id, "complete")
 
 
+def _address_recovery_target(tmp_path, *, fully_complete=False):
+    import workday_connect_model as model
+    import workday_connect_store as store_module
+
+    store = store_module.WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", {
+        "agent": {"botId": "agent-id"},
+        "environmentId": "00000000-0000-4000-8000-000000000002",
+        "entraTenantId": "tenant-id", "ring": "prod",
+    })
+    store.merge_section("operators", {
+        "powerPlatformMaker": {"username": "maker@example.com", "tenantId": "tenant-id"},
+    })
+    phases = list(model.PHASE_REQUIRED_ACTIONS) if fully_complete else ["preflight", "entra", "workday-admin"]
+    for phase in phases:
+        _complete_phase(store, phase, set(model.PHASE_REQUIRED_ACTIONS[phase]))
+    blocker = {
+        "operation": "preflight", "errorType": "WorkdayConnectPreflightError",
+        "message": "Saved Dataverse address differs from verified inventory.",
+        "targetRecovery": {
+            "kind": "dataverse-address-refresh", "agentId": "agent-id",
+            "environmentId": "00000000-0000-4000-8000-000000000002",
+            "tenantId": "tenant-id", "ring": "prod",
+        },
+    }
+    return store, blocker
+
+
+@pytest.mark.parametrize("change", [
+    {"agentId": "other-agent"}, {"environmentId": "other-environment"},
+    {"tenantId": "other-tenant"}, {"ring": "test"},
+    {"makerUsername": "other@example.com"},
+])
+def test_address_recovery_never_preserves_evidence_for_a_different_identity(tmp_path, change):
+    store, blocker = _address_recovery_target(tmp_path)
+    before = store.load()
+    blocker["targetRecovery"].update(change)
+    assert store.record_address_recovery(blocker) is False
+    after = store.load()
+    assert after["phases"] == before["phases"]
+    assert "addressRecovery" not in after["phases"]["preflight"]
+
+
+def test_address_recovery_rejects_a_different_requested_maker(tmp_path):
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker, maker_username="other@example.com") is False
+    assert "addressRecovery" not in store.load()["phases"]["preflight"]
+
+
+def test_address_recovery_blocks_otherwise_ready_connection_without_resetting_phases(tmp_path):
+    import workday_connect_model as model
+
+    store, blocker = _address_recovery_target(tmp_path, fully_complete=True)
+    before = store.load()
+    assert before["status"] == "ready"
+    assert store.record_address_recovery(blocker) is True
+    after = store.load()
+    assert after["status"] == "in-progress"
+    assert after["targets"]["dev"]["deploymentStatus"] == "blocked"
+    assert model.next_phase_id(after) == "preflight"
+    assert store.status()["nextPhaseId"] == "preflight"
+    for phase in ("entra", "workday-admin", "connections", "runtime", "maker-validation"):
+        assert after["phases"][phase] == before["phases"][phase]
+    model.validate_state(after)
+    store.set_phase_status("preflight", "complete")
+    assert store.status()["status"] == "ready"
+    assert "targetRecovery" not in store.status()
+
+
+def test_environment_id_alias_preserves_evidence_but_actual_change_invalidates(tmp_path):
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker)
+    before = store.load()
+    store.merge_section("scope", {"environmentId": "Default-" + before["scope"]["environmentId"]})
+    aliased = store.load()
+    assert aliased["phases"] == before["phases"]
+    assert aliased["lifecycle"]["correlationId"] == before["lifecycle"]["correlationId"]
+    store.merge_section("scope", {"environmentId": "00000000-0000-4000-8000-000000000003"})
+    changed = store.load()
+    assert "addressRecovery" not in changed["phases"]["preflight"]
+    assert changed["phases"]["entra"]["status"] == "pending"
+    assert changed["phases"]["entra"]["evidence"] == []
+
+
+@pytest.mark.parametrize("invalid", [
+    {"makerUsername": ""}, {"ring": "unsupported"},
+])
+def test_invalid_address_recovery_is_rejected_by_state_validation(tmp_path, invalid):
+    import workday_connect_model as model
+
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker)
+    state = store.load()
+    state["phases"]["preflight"]["addressRecovery"]["targetRecovery"].update(invalid)
+    model.synchronize_active_target(state)
+    with pytest.raises(model.WorkdayConnectModelError, match="address recovery"):
+        model.validate_state(state)
+
+
 def _set_foundation_data(store, *, workday_tenant: str = "contoso") -> None:
     store.merge_section(
         "identifiers",

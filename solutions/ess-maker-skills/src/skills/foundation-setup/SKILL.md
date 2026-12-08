@@ -690,7 +690,8 @@ but no target-side mutation may precede the workspace choice.
 ### Workday address recovery handoff
 
 Before showing the completed-Setup menu, inspect a supplied Workday Preflight
-blocker, or the selected target's persisted Preflight blocker when the current
+blocker, or the selected target's persisted Preflight `addressRecovery` record
+(ordinary blocker if Preflight is not complete) when the current
 request explicitly asks to recover that Workday failure. Only
 `targetRecovery.kind: dataverse-address-refresh` selects this handoff. Verify
 the same agent, environment, tenant, ring, and maker against canonical Setup
