@@ -68,8 +68,8 @@ def test_silent_miss_then_success_is_not_two_attempts(monkeypatch):
     "argv,capability,connector",
     [
         (["scripts/setup_existing_da.py", "attach"], "setup", ""),
-        ([r"scripts\flightcheck\cli.py", "run"], "flightcheck", ""),
-        ([r"scripts\planner\cli.py", "status"], "planner", ""),
+        (["scripts/flightcheck/cli.py", "run"], "flightcheck", ""),
+        (["scripts/planner/cli.py", "status"], "planner", ""),
         (["scripts/evaluation_runs.py", "run-prepared"], "evaluation_validate", ""),
         (["scripts/flow_run_inspect.py"], "workflow_test", ""),
         (["scripts/workday_connect.py", "status"], "connect", "workday"),
