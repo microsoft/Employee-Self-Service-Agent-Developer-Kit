@@ -196,7 +196,7 @@ unchanged generated-case table later in the same flow.
 If the validator returns `status=authentication_required`, do not fabricate or
 display a quality score and do not silently start manual scoring. Follow the
 validator's **Authentication recovery** contract: explain the effective GitHub
-credential requirement, invoke its structured authentication/manual-scoring
+credential requirement, invoke its structured authentication/manual-review
 choice, and preserve its explicit `authenticationRetry` or
 `manualFallbackAuthorized` continuation input when re-invoking the validator for
 the exact selected set. Retry at most once after authentication. Manual scoring
@@ -205,31 +205,19 @@ retry still fails.
 
 Immediately after the generated-case preview, invoke the validator without a
 separate progress message or preamble. When it returns, render the following
-compact scorecard exactly. Replace only brace-delimited values, repeat one score
-line per standard dimension in the order shown, and preserve capitalization,
+compact report exactly. Replace only brace-delimited values and preserve capitalization,
 punctuation, blank lines, symbols, and section order. Do not use a Markdown
 table, category heading, source-path banner, filename callout, scoring-method
 banner, or a second disclaimer. The generated-case tables were already shown;
 quality validation must not reproduce, quote, summarize as a table, or otherwise
-repeat them. Render only this scorecard.
+repeat them. Render only this report.
 
 ```text
-I ran a quality report to make sure this eval follows best practices — realistic inputs, expected outputs, and a balanced mix of positive, boundary, negative, and out-of-scope cases. A high score means the eval is well-constructed, not that the agent will pass. It tells you the test set is trustworthy, so results will be meaningful.
+I ran a quality report to make sure this eval follows best practices — realistic inputs, expected outputs, and a balanced mix of positive, boundary, negative, and out-of-scope cases.
 
 We're reviewing how effectively your test set covers positive, negative, boundary, and out-of-scope scenarios. This is a review of the test set itself, not confirmation that the tests will work in your tenant. You'll get that information from running the eval set in your tenant.
 
-OVERALL EVAL QUALITY: {overall}/5 {overall-label}
-
 Positive: {positive-count} | Boundary: {boundary-count} | Negative: {negative-count} | Out of scope: {out-of-scope-count} | Total: {total-count}
-
-Validity          {validity-bar} {validity}/5 {validity-label}
-Realism           {realism-bar} {realism}/5 {realism-label}
-Assertion Quality {assertion-quality-bar} {assertion-quality}/5 {assertion-quality-label}
-Coverage          {coverage-bar} {coverage}/5 {coverage-label}
-Diversity         {diversity-bar} {diversity}/5 {diversity-label}
-Redundancy        {redundancy-bar} {redundancy}/5 {redundancy-label}
-Failure Modes     {failure-modes-bar} {failure-modes}/5 {failure-modes-label}
-Discriminative    {discriminative-bar} {discriminative}/5 {discriminative-label}
 
 What to improve (optional)
 
@@ -238,10 +226,15 @@ What to improve (optional)
 ⚠ This test set is local only. You’ll need to say “Mark it for review” or “Run eval” to make it available in Copilot Studio.
 ```
 
-Use `█` for earned score blocks and `░` for remaining blocks, always five blocks
-total. Labels are exactly `✓ Excellent`, `✓ Good`, `⚠ Fair`, `✗ Weak`, and
-`✗ Poor` for scores 5 through 1. Under **What to improve (optional)**, include
-one `•` line for each dimension scoring 3 or below, in scorecard order. Keep the
+Never display quality scores, score bars, rating labels, or internal
+Pass/Review/Fail classifications in chat or terminal output, including during
+authentication recovery, fixes, and repeat reviews. Do not quote scores from
+internal JSON or use them in improvement text. This presentation-only change
+does not alter Copilot Studio runtime grading, thresholds, or run results.
+Under **What to improve (optional)**, include one `•` line for each dimension
+scoring 3 or below, in this order: Validity, Realism, Assertion Quality,
+Coverage, Diversity, Redundancy, Failure Modes, Discriminative. Map Failure Mode
+Coverage and Discriminative Power to the shortened display names. Keep the
 validator's flagged filenames and detailed evidence internally for the fix flow;
 do not insert them into this compact report. When every dimension scores 4 or
 5, render exactly `• No improvements suggested.` so the section is never empty.
@@ -252,14 +245,15 @@ Keep out-of-scope cases separate from the negative count.
 This report reviews construction quality, not tenant execution. Human/SME review
 is a different workflow, not another name for quality scoring. Preserve all raw
 scores and flagged cases for gating and fixes even though the maker-facing
-scorecard is compact. Keep the complete quality report separate from the case
+report is score-free. Internal thresholds, fix decisions, and optional-improvement
+selection remain unchanged. Keep the complete quality report separate from the case
 preview, and never repeat the preview's tables inside or after validation. Follow
 `src/skills/evaluations/quality-fix-flow.md` and wait for any selected
 fixes/revalidation.
 
 ## Four maker actions
 
-After rendering the scorecard, invoke the structured question control with
+After rendering the report, invoke the structured question control with
 both `header` and `question` set to
 `Choose the next step for {actual test-set name}.` so it appears once in the
 pinned top row without a generic title or repeated body text. Use these exact

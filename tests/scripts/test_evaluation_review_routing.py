@@ -268,8 +268,8 @@ def test_evaluation_validator_recovers_auth_before_manual_fallback():
 
     assert "status=authentication_required" in validator
     assert "Do not perform manual scoring yet" in normalized
-    assert "Sign in or switch GitHub account and retry automated scoring" in validator
-    assert "Continue with manual scoring" in validator
+    assert "Sign in or switch GitHub account and retry automated review" in validator
+    assert "Continue with manual review" in validator
     assert "gh auth status --hostname github.com" in validator
     assert "gh auth switch --hostname github.com --user" in validator
     assert "gh auth login --hostname github.com --web" in validator
@@ -279,7 +279,7 @@ def test_evaluation_validator_recovers_auth_before_manual_fallback():
     assert "`manualFallbackAuthorized=true`" in validator
     assert '`fallbackReason="{reason}"`' in validator
     assert "Skip Step 1 and begin at Step 2" in normalized
-    assert "explicitly selected manual scoring or declined authentication" in normalized
+    assert "explicitly selected manual review or declined authentication" in normalized
     assert "Incomplete login, installation, restart, or identity verification never" in normalized
     assert "Do not launch either interactive browser command" in normalized
     assert "restart VS Code and resume the same selected set" in normalized

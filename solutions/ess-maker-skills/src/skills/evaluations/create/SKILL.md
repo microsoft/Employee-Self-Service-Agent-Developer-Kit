@@ -631,10 +631,10 @@ passing every `.mcs.yml` path. Its first action must be to read
 progress message or preamble after the generated-case preview.
 
 **After the subagent returns, display its Post-generation quality report
-scorecard verbatim. Preserve its exact
-opening paragraph, overall line, case-count line, eight score rows, optional
-improvements, local-only warning, next-steps heading, and four closing
-questions. Do not add a table, filename callout, summary, or second preamble.**
+verbatim. Preserve its exact opening paragraphs, case-count line, optional
+improvements, and local-only warning. Do not display internal scores, score bars,
+rating labels, or gate classifications. Keep the shared four maker actions
+unchanged. Do not add a table, filename callout, summary, or second preamble.**
 The generated-case tables from step 4.2 appear once only; never repeat them
 during or after quality validation unless a fix changed specific rows, in which
 case show only those changed rows.

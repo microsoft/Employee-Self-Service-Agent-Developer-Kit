@@ -3,7 +3,8 @@
 evaluate_evals.py — Quality validation for generated evaluation test sets.
 
 Reads eval YAML files from an agent's evaluations/ folder, sends them to a
-LLM judge via GitHub Copilot API, and reports quality scores per dimension.
+LLM judge via GitHub Copilot API, and reports actionable quality findings.
+Scores remain in the optional JSON results for internal gating, not terminal output.
 
 Uses the effective github.com credential from GitHub CLI. The account must have
 GitHub Copilot access; authentication failures are returned as structured JSON.
@@ -71,9 +72,7 @@ QUALITY_DIMENSIONS = {
     "Discriminative Power": "Inputs are clearly scoped to what the topic handles. Positive inputs would not accidentally trigger a different topic; negative inputs would not accidentally pass.",
 }
 
-SCORE_LABELS = {5: "✓ Excellent", 4: "✓ Good", 3: "⚠ Fair", 2: "✗ Weak", 1: "✗ Poor"}
-
-# Short one-liner shown under each dimension score in the report
+# Short one-liner describing each reviewed dimension in the report
 QUALITY_DIMENSION_HINTS = {
     "Validity": "Inputs are grammatically correct and plausible as real user utterances",
     "Realism": "Inputs sound like things real employees would say, not formal policy language",
@@ -270,7 +269,7 @@ def get_gh_credential() -> GitHubCredential:
     except FileNotFoundError as exc:
         raise EvaluationAuthenticationError(
             "gh_cli_missing",
-            "GitHub CLI is required for automated scoring but was not found.",
+            "GitHub CLI is required for automated quality review but was not found.",
             environment_override=environment_override,
         ) from exc
     except subprocess.TimeoutExpired as exc:
@@ -473,6 +472,8 @@ Notes:
 - For "Topic Alignment", if topic definitions were not provided, score it null.
 - Keep "flagged" to the top 10 most important issues only.
 - "recommendation" should be actionable and specific to this category.
+- Keep numeric scores and rating labels only in "scores" and "overall";
+  do not include them in "issue" or "recommendation", which are shown to users.
 """
 
 
@@ -516,7 +517,6 @@ def render_report(results: list[dict], agent_name: str, total_cases: int) -> Non
             continue
 
         scores = result.get("scores", {})
-        overall = result.get("overall", "?")
         flagged = result.get("flagged", [])
         recommendation = result.get("recommendation", "")
 
@@ -525,17 +525,11 @@ def render_report(results: list[dict], agent_name: str, total_cases: int) -> Non
         for f in flagged:
             flagged_by_dim.setdefault(f["dimension"], []).append(f)
 
-        label = SCORE_LABELS.get(overall, "")
-        print(f"  Overall quality: {overall}/5  {label}")
-        print()
-
         for dim, score in scores.items():
             if score is None:
                 continue
-            bar = "█" * score + "░" * (5 - score)
-            dim_label = SCORE_LABELS.get(score, "")
             hint = QUALITY_DIMENSION_HINTS.get(dim, "")
-            print(f"  {dim:<28} {bar}  {score}/5  {dim_label}")
+            print(f"  {dim}")
             if hint:
                 print(f"    → {hint}")
             # Show flagged test cases inline under their dimension
@@ -589,7 +583,7 @@ def main():
     )
     parser.add_argument(
         "--output", "-o",
-        help="Save full results to this JSON file.",
+        help="Save full internal results, including scores, to this JSON file.",
     )
     parser.add_argument(
         "--seed",

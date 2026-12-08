@@ -274,8 +274,11 @@ Invoke `runSubagent` for each generated set. Its first action must be to read
 paths and the exact set folder, and require it to run:
 
 ```text
-python scripts/evaluate_evals.py --evaluation-folder "{set-folder}"
+python scripts/evaluate_evals.py --evaluation-folder "{set-folder}" --output "{quality-result-path}"
 ```
+
+The validator allocates `{quality-result-path}` as a unique temporary JSON file
+and reads it for internal gating as described in its instructions.
 
 Wait for the validation report before continuing. Do not score the set in the
 parent conversation and do not skip validation because this set was routed
@@ -284,10 +287,10 @@ Do not show a separate validation progress message or preamble after the
 generated-case preview.
 
 After the subagent returns, display its **Post-generation quality report**
-scorecard verbatim. Preserve the exact opening paragraph, overall line,
-case-count line, eight score rows, optional improvements, local-only warning,
-next-steps heading, and four closing questions. Do not add a table, filename
-callout, summary, or second preamble.
+verbatim. Preserve the exact opening paragraphs, case-count line, optional
+improvements, and local-only warning. Do not display internal scores, score bars,
+rating labels, or gate classifications. Keep the shared four maker actions
+unchanged. Do not add a table, filename callout, summary, or second preamble.
 The generated-case tables from Step 6 appear once only; never repeat them during
 or after quality validation unless a fix changed specific rows, in which case
 show only those changed rows.

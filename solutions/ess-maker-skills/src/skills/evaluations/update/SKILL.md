@@ -528,9 +528,11 @@ the same edit operation.
 Invoke the evaluation validate subagent with every `.mcs.yml` file in each
 affected set, plus the set name and source folder.
 
-Display the exact compact **Post-generation quality report** scorecard from
+Display the exact compact **Post-generation quality report** from
 `src/skills/evaluations/experience-contract.md` directly to the user without a
-separate preamble, table, filename callout, or summary. Follow
+separate preamble, table, filename callout, or summary. Do not display internal
+scores, score bars, rating labels, or gate classifications. Keep the shared
+four maker actions unchanged. Follow
 `src/skills/evaluations/quality-fix-flow.md`; the "review step" referenced
 there is Step 6 below.
 

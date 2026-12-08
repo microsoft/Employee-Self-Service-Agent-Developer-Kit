@@ -65,7 +65,7 @@ def test_generation_explains_coverage_after_confirmation_before_generation(flow)
 
 
 @pytest.mark.parametrize("flow", ["create", "generate"])
-def test_generated_quality_report_uses_exact_compact_scorecard(flow):
+def test_generated_quality_report_hides_scores_and_keeps_actions(flow):
     text = _normalized(_skill(flow))
     assert "Post-generation quality report" in text
     assert "quality-fix-flow.md" in text
@@ -79,24 +79,20 @@ def test_generated_quality_report_uses_exact_compact_scorecard(flow):
         "boundary, and out-of-scope scenarios. This is a review of the test set itself, not "
         "confirmation that the tests will work in your tenant. You'll get that "
         "information from running the eval set in your tenant.",
-        "OVERALL EVAL QUALITY: {overall}/5 {overall-label}",
         "Positive: {positive-count} | Boundary: {boundary-count} | "
         "Negative: {negative-count} | Out of scope: {out-of-scope-count} | Total: {total-count}",
-        "Validity          {validity-bar}",
-        "Realism           {realism-bar}",
-        "Assertion Quality {assertion-quality-bar}",
-        "Coverage          {coverage-bar}",
-        "Diversity         {diversity-bar}",
-        "Redundancy        {redundancy-bar}",
-        "Failure Modes     {failure-modes-bar}",
-        "Discriminative    {discriminative-bar}",
         "What to improve (optional)",
         "⚠ This test set is local only.",
     )
     positions = [contract.index(fragment) for fragment in ordered_fragments]
     assert positions == sorted(positions)
-    scorecard_start = contract.index(ordered_fragments[0])
-    scorecard = contract[scorecard_start:contract.index("```", scorecard_start)]
+    report_start = contract.index(ordered_fragments[0])
+    report = contract[report_start:contract.index("```", report_start)]
+    for hidden_score in (
+        "OVERALL EVAL QUALITY", "/5", "{overall", "-bar}", "-label}",
+        "█", "░", "Excellent", "Good", "Fair", "Weak", "Poor", "high score",
+    ):
+        assert hidden_score not in report
     for duplicate_prompt in (
         "NEXT STEPS:",
         "Do you want to mark this test set ready for review",
@@ -104,7 +100,7 @@ def test_generated_quality_report_uses_exact_compact_scorecard(flow):
         "Do you want to further edit this test set",
         "Do you want to do another quality review",
     ):
-        assert duplicate_prompt not in scorecard
+        assert duplicate_prompt not in report
     assert "structured question control" in contract
     assert (
         "both `header` and `question` set to "
@@ -112,21 +108,35 @@ def test_generated_quality_report_uses_exact_compact_scorecard(flow):
     ) in _normalized(contract)
     assert "only place these options appear" in contract
     assert "Do not ask the same question in prose" in contract
-    assert "always five blocks total" in _normalized(contract)
+    assert "Internal thresholds, fix decisions, and optional-improvement selection remain unchanged" in _normalized(contract)
     assert "• No improvements suggested." in contract
     assert "four counts must sum to Total" in contract
-    assert "not that the agent will pass" in contract
+    assert "not confirmation that the tests will work in your tenant" in report
+    assert "Do not display internal scores, score bars, rating labels, or gate classifications" in text
+    assert "Keep the shared four maker actions unchanged" in text
 
 
-def test_validator_maps_full_rubric_names_without_expanding_scorecard():
+def test_validator_retains_internal_scoring_without_displaying_it():
     text = _normalized(_skill("validate"))
     assert "Post-generation quality report" in text
     assert "Failure Mode Coverage" in text
     assert "Discriminative Power" in text
-    assert "does not add a ninth scorecard line" in text
-    assert "do not append them to the compact maker-facing scorecard" in text
+    assert "does not add a report line" in text
+    assert "do not append them to the compact maker-facing report" in text
     assert "Never repeat those case tables" in text
-    assert "Return only the compact scorecard" in text
+    assert "Return only the compact report" in text
+    assert "Do not display quality scores, score bars, rating labels" in text
+    assert "manual fallback uses the same score-free report and unchanged gating" in text
+    assert ' --output "{quality-result-path}"' in text
+    assert "read that JSON's per-category `result.scores`, `result.overall`" in text
+    assert "deleting the temporary file" in text
+    assert "never reuse stale results" in text
+    for threshold in ("overall 4/5 or 5/5", "overall 3/5", "overall 1/5 or 2/5"):
+        assert threshold in text
+    fix_flow = _normalized(_contract("quality-fix-flow"))
+    assert "Display the updated score-free quality report" in fix_flow
+    for action in ("Fix all flagged cases", "Pick which ones to fix", "Continue as-is and fix later"):
+        assert action in fix_flow
 
 
 @pytest.mark.parametrize("flow", ["create", "generate"])
@@ -139,7 +149,7 @@ def test_quality_validation_never_repeats_generated_case_tables(flow):
     contract = _normalized(_contract("experience-contract"))
     assert "Never repeat an unchanged generated-case table" in contract
     assert "quality validation must not reproduce" in contract
-    assert "Render only this scorecard" in contract
+    assert "Render only this report" in contract
 
 
 def test_topic_preview_precedes_quality_review_and_menu():
@@ -214,7 +224,7 @@ def test_quality_authentication_requires_recovery_before_manual_scoring():
     contract = _normalized(_contract("experience-contract"))
     assert "status=authentication_required" in contract
     assert "do not silently start manual scoring" in contract
-    assert "structured authentication/manual-scoring choice" in contract
+    assert "structured authentication/manual-review choice" in contract
     assert "at most once after authentication" in contract
     assert "authenticationRetry" in contract
     assert "manualFallbackAuthorized" in contract

@@ -27,7 +27,7 @@ Run the following command **from the `solutions/ess-maker-skills/` directory**
 using the exact selected evaluation-set folder passed by the parent:
 
 ```
-python scripts/evaluate_evals.py --evaluation-folder "{set-folder}"
+python scripts/evaluate_evals.py --evaluation-folder "{set-folder}" --output "{quality-result-path}"
 ```
 
 Where:
@@ -36,6 +36,13 @@ Where:
 - Use the provided path exactly. Do not reconstruct it from the display name,
   category label, prior conversation, or agent slug.
 - This supports both workspace-level sets and configured-agent sets.
+- Allocate `{quality-result-path}` as a unique temporary JSON file outside the
+  evaluation-set folder for this invocation. On success, read that JSON's
+  per-category `result.scores`, `result.overall`, and flagged-case evidence for
+  internal gating. The terminal report deliberately omits scores; never infer
+  scores from it or show the raw JSON to the maker. Retain the internal evidence
+  before deleting the temporary file when this invocation finishes, including
+  on failure. Use a fresh path for each revalidation; never reuse stale results.
 
 The script calls the GitHub Copilot API and returns dimension scores and flagged
 cases. Automated scoring requires an effective `github.com` credential whose
@@ -49,7 +56,7 @@ inputs in addition to the same exact set folder:
   Run Step 1 exactly once. If it still returns `authentication_required`, do not
   return another recovery request; continue directly to Step 2.
 - `manualFallbackAuthorized=true` plus `fallbackReason="{reason}"` means the user
-  explicitly selected manual scoring or declined authentication. Skip Step 1
+  explicitly selected manual review or declined authentication. Skip Step 1
   and begin at Step 2 using that reason as operational evidence. Incomplete
   login, installation, restart, or identity verification never authorizes this
   flag; preserve the selected folder and resume authentication recovery instead.
@@ -81,7 +88,7 @@ Return the complete `authentication_required` result to the parent without
 manually scoring. The parent owns user interaction because this validator runs
 as a subagent. The parent must retain the exact selected set folder and:
 
-1. Explain that automated **test-set quality scoring** sends the selected
+1. Explain that automated **test-set quality review** sends the selected
    prompts and expected responses to the GitHub Copilot API and requires the
    effective `github.com` account to have GitHub Copilot access. This is not the
    Compare Meaning scoring performed by a published Copilot Studio run.
@@ -91,15 +98,15 @@ as a subagent. The parent must retain the exact selected set folder and:
    never unset or replace it without the user's action.
 3. Invoke the structured question control:
 
-   > Automated quality scoring cannot use the current GitHub credential. What
+   > Automated quality review cannot use the current GitHub credential. What
    > would you like to do?
 
    Offer exactly:
 
-   - **Sign in or switch GitHub account and retry automated scoring**
-   - **Continue with manual scoring**
+   - **Sign in or switch GitHub account and retry automated review**
+   - **Continue with manual review**
 
-4. If manual scoring is selected or the question is declined, re-invoke this
+4. If manual review is selected or the question is declined, re-invoke this
    validator with the same folder, `manualFallbackAuthorized=true`, and the
    returned reason as `fallbackReason`. Do not describe manual scoring as
    automated or as Copilot Studio run scoring.
@@ -139,13 +146,13 @@ as a subagent. The parent must retain the exact selected set folder and:
   coverage gaps with unedited files.
 
 Keep whether the script or fallback path was used in the returned internal
-evidence. Do not add a scoring-method banner to the maker-facing scorecard.
+evidence. Do not add a scoring-method banner to the maker-facing report.
 When non-authentication automated scoring fails, or authentication was declined
 or still fails after the one allowed retry, report the actual failure to the
 parent as operational evidence before returning a manually scored result.
 Record that internal status as
 `⚠️ Automated scoring failed ({reason}) — scored manually`; do not render it as
-a scorecard banner.
+a report banner.
 
 The script automatically skips `MultiTurnEvaluationCase` files — no action
 needed.
@@ -168,13 +175,14 @@ Multi-turn cases have a conversation-turn structure that requires separate
 guidance — they are out of scope for this validator. Note skipped files in
 your report:
 
-> ℹ️ Skipped {n} multi-turn file(s) — multi-turn scoring not supported by
+> ℹ️ Skipped {n} multi-turn file(s) — multi-turn quality review not supported by
 > this validator.
 
 Group remaining files by category (the subfolder they are in under
 `evaluations/`) and apply each quality dimension below to the full set of
 cases in the category. Score 1–5 per dimension. Then compute an overall
-holistic score (not a simple average — use judgment).
+holistic score (not a simple average — use judgment). Keep all scores internal;
+the manual fallback uses the same score-free report and unchanged gating.
 
 **Topic Alignment applies only to: `topic-triggering` and `integration-data`
 categories.**
@@ -234,29 +242,30 @@ Each case matches what its corresponding topic actually does.
 ## Step 3 — Present the quality report
 
 Render **Post-generation quality report** from
-`src/skills/evaluations/experience-contract.md` exactly. The visible scorecard
-always uses these eight labels and this order: Validity, Realism, Assertion
-Quality, Coverage, Diversity, Redundancy, Failure Modes, Discriminative. Map
-the rubric's `Failure Mode Coverage` and `Discriminative Power` results to the
-two shortened display labels. Topic Alignment remains internal supporting
-evidence when applicable; it does not add a ninth scorecard line.
+`src/skills/evaluations/experience-contract.md` exactly. Do not display quality
+scores, score bars, rating labels, or internal Pass/Review/Fail classifications.
+Use the contract's dimension order and shortened display labels for optional
+improvements only. Topic Alignment remains internal supporting evidence when
+applicable; it does not add a report line.
 
 The parent already displayed the generated prompts and expected responses.
 Never repeat those case tables, rebuild them, quote them beneath findings, or
-create a new table during quality validation. Return only the compact scorecard;
+create a new table during quality validation. Return only the compact report;
 detailed case evidence remains internal unless the maker enters the fix flow.
 
 Derive positive, boundary, negative, and out-of-scope counts by classifying each
 actual case, not from filenames. Keep all four counts separate and ensure they
 sum to the total. Retain flagged filenames, issues, recommendations, optional
 Topic Alignment, and automated/manual evidence in the result returned to the
-parent, but do not append them to the compact maker-facing scorecard.
+parent, but do not append them to the compact maker-facing report. Keep scores
+and rating labels out of improvement text and detailed findings shown in fixes.
 
 ---
 
 ## Step 4 — Triage and gate
 
-Classify each category:
+Classify each category internally using the unchanged thresholds below.
+Never render these classifications or their scores to the maker:
 
 - **Pass** (overall 4/5 or 5/5) — quality gate passed. If any individual
   dimension scored **3/5 or below**, surface those dimensions and flagged
@@ -268,14 +277,15 @@ Classify each category:
 - **Review** (overall 3/5) — has flagged cases, surface them to the user.
 - **Fail** (overall 1/5 or 2/5) — serious quality issues, do not push without fixes.
 
-If all categories **Pass**, the compact scorecard and its optional-improvement
+If all categories **Pass**, the compact report and its optional-improvement
 lines are the complete maker-facing quality result. Do not append a second pass
 statement.
 
 If any category is **Review** or **Fail**, return the detailed flagged-case
-evidence to the parent for the A/B/C fix interaction, but keep the scorecard
+evidence to the parent for the A/B/C fix interaction, but keep the report
 itself in the exact compact format. The parent may use case numbers during that
-fix interaction; it must not rewrite the scorecard as a table.
+fix interaction; it must not rewrite the report as a table or reveal gate
+classifications, scores, bars, or rating labels.
 
 ---
 
