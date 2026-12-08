@@ -2080,6 +2080,8 @@ def test_logo_readback_does_not_confirm_visually_similar_previous_logo(
     assert result["properties"] == {"logo": "unverified"}
     assert result["status"] == "unfinished"
     assert result["writesDisabled"] is True
+    assert result["observedLogo"]["sourceComparison"] == "different"
+    assert "differs from the original upload" in result["observedLogo"]["verification"]
     assert len(client.writes) == 1
 
 

@@ -353,6 +353,16 @@ def _logos_equivalent(left: bytes, right: bytes) -> bool:
     )
 
 
+def _logo_matches_requested_change(
+    actual: bytes, expected: bytes, original: bytes | None
+) -> bool:
+    return _logos_equivalent(actual, expected) and (
+        not original
+        or _logos_identical(expected, original)
+        or not _logos_identical(actual, original)
+    )
+
+
 def _image_file(path: str, *, size: int | None = None) -> tuple[str, bytes]:
     source = Path(path).expanduser().resolve()
     try:
@@ -1208,7 +1218,6 @@ def _verified_properties(
             original_logo = plan["currentLogo"]
             original_pixels = _image(original_logo) if original_logo else b""
             expected_logo = _decode(changes["logo"])
-            expected_pixels = _image(expected_logo)
         except AgentBasicsError as exc:
             property_issues["logo"] = {
                 "errorType": type(exc).__name__,
@@ -1218,10 +1227,8 @@ def _verified_properties(
             if (
                 later_revision
                 and actual_logo
-                and _logos_equivalent(actual_logo, expected_logo)
-                and (
-                    expected_pixels == original_pixels
-                    or actual_pixels != original_pixels
+                and _logo_matches_requested_change(
+                    actual_logo, expected_logo, original_logo
                 )
             ):
                 results["logo"] = "saved"
@@ -1502,8 +1509,10 @@ def save(
         if "logo" in changes and results["logo"] == "unverified" and observed_state:
             observed_logo = _logo(observed_state["bot"])
             if observed_logo:
-                source_matches = _logos_equivalent(
-                    observed_logo, _decode(changes["logo"])
+                source_matches = _logo_matches_requested_change(
+                    observed_logo,
+                    _decode(changes["logo"]),
+                    plan["currentLogo"],
                 )
                 path = _preview_image(
                     observed_logo, root, plan["reviewId"], "observed-color"
