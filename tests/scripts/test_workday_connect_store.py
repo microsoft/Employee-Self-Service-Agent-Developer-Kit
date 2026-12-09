@@ -1229,11 +1229,33 @@ def test_regressing_completed_phase_invalidates_downstream(
 
 
 def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
+    evidence = {"outcome": "verified"}
+    identifiers = store.load()["identifiers"]
+    if phase_id == "entra" and identifiers.get("entraAppIdUri"):
+        evidence["checks"] = {
+            "applicationIdUri": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": identifiers["entraAppIdUri"],
+            },
+        }
+        import workday_connect_model as model
+
+        current = store.load()["phases"]["entra"]["administrator"]["substage"]
+        for substage in model.ADMINISTRATOR_SUBSTAGES[
+            model.ADMINISTRATOR_SUBSTAGES.index(current):
+            model.ADMINISTRATOR_SUBSTAGES.index("collecting-evidence") + 1
+        ]:
+            store.record_administrator_progress(
+                "entra",
+                substage,
+                valid_fields={"applicationId": identifiers["entraAppId"]},
+            )
     for action in actions:
         store.complete_action(
             phase_id,
             action,
-            evidence={"outcome": "verified"},
+            evidence=evidence,
         )
     store.set_phase_status(phase_id, "complete")
 
@@ -1350,6 +1372,41 @@ def test_promoted_target_reuses_complete_tenant_foundation(
     assert resumed["targets"]["dev"]["phases"]["workday-admin"]["status"] == "pending"
     assert resumed["targets"]["dev"]["deploymentStatus"] == "partially-configured"
     assert json.loads(store.config_path.read_text(encoding="utf-8")) == resumed
+
+
+def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path):
+    import workday_connect_model as model
+    from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", {
+        "entraTenantId": "tenant-id",
+        "workdayTenant": "contoso",
+    })
+    _set_foundation_data(store)
+    for phase_id in ("preflight", "entra", "workday-admin"):
+        _complete_phase(store, phase_id, set(model.PHASE_REQUIRED_ACTIONS[phase_id]))
+    store.capture_tenant_foundation()
+    state = store.load()
+    for record in state["tenantFoundation"]["phases"]["entra"]["evidence"]:
+        (record.get("checks") or {}).pop("applicationIdUri", None)
+    store.config_path.write_text(json.dumps(state), encoding="utf-8")
+    saved = store.config_path.read_bytes()
+
+    with pytest.raises(WorkdayConnectStoreError, match="legacy tenant foundation"):
+        store.record_and_initialize_promoted_target("test", {
+            "environmentId": "test-environment-id",
+            "environmentUrl": "https://contoso-test.crm.dynamics.com",
+            "tenantId": "tenant-id",
+            "agentId": "test-agent-id",
+            "agentSchemaName": "gptagent_copilotforemployeeselfservicehr",
+            "agentSlug": "ess-hr",
+            "almFamilyId": "family-id",
+            "commitSha": "abc123",
+            "sourceAgentId": "dev-agent-id",
+        }, ring="test")
+    assert store.config_path.read_bytes() == saved
 
 
 def test_promoted_target_foundation_failure_is_atomic(

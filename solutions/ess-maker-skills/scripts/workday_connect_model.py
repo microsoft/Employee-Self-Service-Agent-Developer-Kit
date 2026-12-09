@@ -239,6 +239,7 @@ ADMINISTRATOR_PARTIAL_FIELDS = {
             "selectedDirectoryId",
             "selectedDirectoryDisplayName",
             "applicationId",
+            "applicationIdUri",
             "applicationDisplayName",
             "applicationObjectId",
             "servicePrincipalId",
@@ -289,6 +290,7 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
     Phase.ENTRA.value: frozenset(
         {
             "applicationId",
+            "applicationIdUri",
             "replyUrl",
             "entraChecks",
             "nameIdSource",
