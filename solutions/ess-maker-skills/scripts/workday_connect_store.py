@@ -1636,7 +1636,7 @@ class WorkdayConnectStore:
             outstanding = list(requested_invalid)
             if phase_id == "entra":
                 checks = partial.get("entraChecks") or {}
-                for field in ("samlIdentifier", "connectorResourceUri"):
+                for field in ENTRA_OBSERVED_IDENTIFIERS:
                     check = checks.get(field) or {}
                     invalid = field in requested_invalid or (
                         field in administrator["invalidFields"] and field not in incoming
@@ -2302,7 +2302,7 @@ class WorkdayConnectStore:
                 captured_fields = set(administrator["partialEvidence"])
                 if definition.identifier.value == "entra":
                     partial = administrator["partialEvidence"]
-                    for field in ("samlIdentifier", "connectorResourceUri"):
+                    for field in ENTRA_OBSERVED_IDENTIFIERS:
                         check = (partial.get("entraChecks") or {}).get(field) or {}
                         if partial.get(field) != check.get("observedValue"):
                             captured_fields.discard(field)

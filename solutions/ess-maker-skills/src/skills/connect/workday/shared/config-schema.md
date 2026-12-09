@@ -185,6 +185,7 @@ existing evidence for revalidation. Tenant-foundation reuse requires the
 same confirmed identifier/resource evidence. Missing legacy SAML or resource
 proof also reopens confirmation without inventing or rewriting values.
 Changed or invalidated observed values cannot inherit old confirmations.
+
 `entraChecks.applicationIdUri` records `observedValue`, `provenance`, and
 `outcome` for the selected application and directory. An administrator
 attestation uses `administrator-attestation` / `confirmed`; a Graph
@@ -193,8 +194,7 @@ is supplied, it must contain the observed value. Missing evidence stays
 unknown and blocks Entra verification; never generate a URI or URI list.
 Multiple aliases do not authorize guessing which resource the connector uses.
 
-Missing URI
-provenance reopens Entra confirmation and downstream completion, retaining
+Missing URI provenance reopens Entra confirmation and downstream completion, retaining
 existing evidence for revalidation. Tenant-foundation reuse requires the
 same confirmed URI evidence. An actual identifier change still invalidates
 dependent state through the existing drift rules.

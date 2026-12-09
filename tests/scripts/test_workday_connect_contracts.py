@@ -264,7 +264,7 @@ def test_saml_bearer_does_not_require_browser_redirect():
     assert "signOnRedirectUrl" not in result["evidence"]
 
 
-def test_saml_fix_retains_exposed_api_uri_requirement():
+def test_saml_identifier_does_not_replace_observed_application_uri_evidence():
     verification = _entra_verification()
     verification["checks"]["samlIdentifier"]["observedValue"] = (
         "http://www.workday.com/EXISTING"
@@ -275,7 +275,7 @@ def test_saml_fix_retains_exposed_api_uri_requirement():
     verification["application"]["identifierUris"] = [
         "http://www.workday.com/EXISTING",
     ]
-    with pytest.raises(WorkdayConnectContractError, match="missing required.*api://"):
+    with pytest.raises(WorkdayConnectContractError, match="Application ID URI.*not present"):
         validate_entra_verification(_state(), verification)
 
 
