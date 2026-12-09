@@ -272,6 +272,11 @@ def build_parser() -> argparse.ArgumentParser:
     record_connections.add_argument("--workday-connection-id")
     record_connections.add_argument("--dataverse-connection-id")
     record_connections.add_argument(
+        "--confirm-connection-replacement",
+        action="store_true",
+        help="Confirm replacing previously verified connections after reviewing the live selection.",
+    )
+    record_connections.add_argument(
         "--confirm-workday-target",
         action="store_true",
     )
@@ -1027,11 +1032,18 @@ def _record_connections(
         workday_connection_id=args.workday_connection_id,
         dataverse_connection_id=args.dataverse_connection_id,
     )
-    if not getattr(args, "confirm_workday_target", False):
+    replacements = evidence.get("replacedConnectors") or []
+    if (
+        not getattr(args, "confirm_workday_target", False)
+        or (
+            replacements
+            and not getattr(args, "confirm_connection_replacement", False)
+        )
+    ):
         identifiers = state.get("identifiers") or {}
         endpoints = state.get("endpoints") or {}
         scope = state.get("scope") or {}
-        return {
+        preview = {
             "requiresConfirmation": True,
             "connections": evidence["connections"],
             "workdayTarget": {
@@ -1046,6 +1058,12 @@ def _record_connections(
             },
             "status": store.status(),
         }
+        if replacements:
+            preview.update(
+                replacedConnectors=replacements,
+                requiresConnectionReplacementConfirmation=True,
+            )
+        return preview
     store.complete_action(
         "connections",
         "physical-connections-verified",

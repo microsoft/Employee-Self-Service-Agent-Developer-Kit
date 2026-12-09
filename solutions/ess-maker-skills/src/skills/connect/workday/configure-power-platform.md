@@ -257,6 +257,56 @@ same comparison and confirmation rather than bypassing the finding.
 
 Do not construct or pass manual connection evidence.
 
+### Replace a deleted or unusable verified connection
+
+A previously verified connection is not permanent. If the maker deleted it or
+must replace it, keep their completed administrator setup and package evidence.
+Do not delete local state, restart Setup, retry a deleted ID indefinitely, or
+create another connection when a usable replacement already exists.
+
+Discovery errors include connected candidates for the affected connector.
+Show their safe display names and ask the maker which connection to use, even
+when there is only one replacement. Resolve its ID internally and rerun
+`record-connections` with that explicit selection. Without an explicit selection,
+the controller deliberately keeps using the saved ID rather than switching
+connections silently. A replacement must pass the same environment, tenant,
+maker, connector and Connected-state checks as the original.
+
+If the preview returns `requiresConnectionReplacementConfirmation: true`,
+show the selected connection display names and explain that replacing the
+connectors listed in `replacedConnectors` clears the previous Runtime approval
+and employee-validation results. It does not update deployed bindings yet.
+Use `vscode_askQuestions`:
+
+```json
+[
+  {
+    "header": "Replace verified connection",
+    "question": "Use the displayed replacement connections and review the affected Runtime changes again?",
+    "options": [
+      { "label": "Yes, use these replacements" },
+      { "label": "Not now" }
+    ],
+    "allowFreeformInput": false
+  }
+]
+```
+
+Leave the selection unset. On denial or dismissal, do not record a replacement.
+Retain the existing Workday target-value confirmation above. Only after both
+confirmations, rerun the verification with the exact selected IDs:
+
+```powershell
+python scripts/workday_connect.py record-connections --workday-connection-id "{WORKDAY_CONNECTION_ID}" --dataverse-connection-id "{DATAVERSE_CONNECTION_ID}" --confirm-workday-target --confirm-connection-replacement
+```
+
+The controller rechecks both live connections before recording the replacement.
+Continue through a fresh Runtime preview and approval, then employee validation;
+do not reuse an old plan or mark the integration ready based only on Connected.
+If another target in the same environment already uses the shared runtime
+bindings, retain the shared-binding conflict guidance. This replacement path
+does not authorize independently rebinding those shared references.
+
 ## Runtime approval and apply
 
 Run runtime discovery. The controller reuses the exact connection IDs recorded
