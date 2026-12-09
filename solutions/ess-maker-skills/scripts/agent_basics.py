@@ -305,6 +305,64 @@ def _png(data: bytes, *, size: int | None = None) -> bytes:
     return _image(data, size=size, png_only=True)
 
 
+def _visual_logo(data: bytes) -> bytes | None:
+    _image(data)
+    with Image.open(io.BytesIO(data)) as image:
+        if getattr(image, "n_frames", 1) != 1:
+            return None
+        image.load()
+        rgba = ImageOps.exif_transpose(image).convert("RGBA")
+    bounds = rgba.getchannel("A").getbbox()
+    if bounds:
+        rgba = rgba.crop(bounds)
+    normalized = rgba.resize((64, 64), Image.Resampling.LANCZOS)
+    premultiplied = bytearray()
+    pixels = normalized.tobytes()
+    for offset in range(0, len(pixels), 4):
+        red, green, blue, alpha = pixels[offset : offset + 4]
+        premultiplied.extend(
+            (
+                red * alpha // 255,
+                green * alpha // 255,
+                blue * alpha // 255,
+                alpha,
+            )
+        )
+    return bytes(premultiplied)
+
+
+def _logos_identical(left: bytes, right: bytes) -> bool:
+    return _image(left) == _image(right)
+
+
+def _logos_equivalent(left: bytes, right: bytes) -> bool:
+    if _logos_identical(left, right):
+        return True
+    left_visual = _visual_logo(left)
+    right_visual = _visual_logo(right)
+    if left_visual is None or right_visual is None:
+        return False
+    differences = [
+        abs(left_value - right_value)
+        for left_value, right_value in zip(left_visual, right_visual, strict=True)
+    ]
+    return (
+        sum(differences) / len(differences) <= 8
+        and sum(difference > 32 for difference in differences) / len(differences)
+        <= 0.15
+    )
+
+
+def _logo_matches_requested_change(
+    actual: bytes, expected: bytes, original: bytes | None
+) -> bool:
+    return _logos_equivalent(actual, expected) and (
+        not original
+        or _logos_identical(expected, original)
+        or not _logos_identical(actual, original)
+    )
+
+
 def _image_file(path: str, *, size: int | None = None) -> tuple[str, bytes]:
     source = Path(path).expanduser().resolve()
     try:
@@ -703,9 +761,7 @@ def prepare(
     ):
         changes["name"] = desired["displayName"]
     if "logo" in desired:
-        desired_logo = _decode(desired["logo"])
-        if _image(desired_logo) != (_image(current_logo) if current_logo else b""):
-            changes["logo"] = desired["logo"]
+        changes["logo"] = desired["logo"]
     agent_studio_url = _agent_studio_url(resolved_target)
     review_id = _digest(
         {
@@ -1161,14 +1217,20 @@ def _verified_properties(
             actual_pixels = _image(actual_logo) if actual_logo else b""
             original_logo = plan["currentLogo"]
             original_pixels = _image(original_logo) if original_logo else b""
-            expected_pixels = _image(_decode(changes["logo"]))
+            expected_logo = _decode(changes["logo"])
         except AgentBasicsError as exc:
             property_issues["logo"] = {
                 "errorType": type(exc).__name__,
                 "reason": str(exc),
             }
         else:
-            if later_revision and actual_pixels == expected_pixels:
+            if (
+                later_revision
+                and actual_logo
+                and _logo_matches_requested_change(
+                    actual_logo, expected_logo, original_logo
+                )
+            ):
                 results["logo"] = "saved"
             elif (
                 status_code is not None
@@ -1447,8 +1509,10 @@ def save(
         if "logo" in changes and results["logo"] == "unverified" and observed_state:
             observed_logo = _logo(observed_state["bot"])
             if observed_logo:
-                source_matches = _image(observed_logo) == _image(
-                    _decode(changes["logo"])
+                source_matches = _logo_matches_requested_change(
+                    observed_logo,
+                    _decode(changes["logo"]),
+                    plan["currentLogo"],
                 )
                 path = _preview_image(
                     observed_logo, root, plan["reviewId"], "observed-color"
