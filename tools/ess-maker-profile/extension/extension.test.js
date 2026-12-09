@@ -309,6 +309,13 @@ test('classifies dirty working tree errors', () => {
     assert.strictEqual(classifyPullError('error: Your local changes to the following files would be overwritten by merge').kind, 'dirty');
 });
 
+test('reports repository corruption without destructive recovery advice', () => {
+    const result = classifyPullError('fatal: pack has unresolved deltas');
+    assert.strictEqual(result.kind, 'corrupt');
+    assert.match(result.guidance, /preserve/i);
+    assert.doesNotMatch(classifyPullError('not possible to fast-forward').guidance, /reset --hard/i);
+});
+
 test('falls back to unknown with actionable guidance', () => {
     const r = classifyPullError('some other git failure');
     assert.strictEqual(r.kind, 'unknown');

@@ -5,18 +5,45 @@ A single command that installs everything needed for the ESS Maker Kit: VS Code,
 **Windows** (PowerShell):
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap.ps1)
+iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap.ps1)
 ```
 
 **macOS** (Terminal):
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-mac.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-mac.sh)"
 ```
 
 Once complete, VS Code opens at `solutions/ess-maker-skills/` and `/setup` is automatically requested in Copilot Chat. You'll be prompted to trust the workspace and sign in to GitHub/Copilot — accept these prompts and `/setup` will run and connect your Dataverse environment.
 
 > **GitHub Copilot subscription is required** for the in-editor maker experience. This script installs the toolchain and extension scaffolding; it does not grant the Copilot entitlement.
+
+## Release-scoped installs and updates
+
+Customer installs from this Custom Agent distribution stay on `main-ca`. New
+clones fetch only that branch and no tags. VS Code checks and updates fetch
+that exact release branch, then fast-forward only; existing all-branch clones
+do not need their Git configuration rewritten. Feature branches and detached
+checkouts are not automatically switched. Local edits and diverged commits
+are never reset.
+
+Maintainers testing a branch or tag must explicitly opt in with
+`-AllowCustomRef -Branch <ref>` on Windows, or `--allow-custom-ref --branch <ref>`
+on a macOS bootstrap. For the macOS installer directly, set
+`ESS_ADK_ALLOW_CUSTOM_REF=true ESS_ADK_BRANCH=<ref>`. This is independent of
+the standard/lite layout choice. Explicit refs are fetched individually,
+including when rerunning an older single-branch clone.
+
+Existing users must rerun this distribution's installer (or install its bundled
+VSIX and reload VS Code) to replace an older updater. Pulling scripts alone
+does not replace the running extension. Declarative Agent users must use the
+`main` distribution's installer, not this one.
+
+Branch-scoping does not repair missing Git objects. If Git reports invalid
+objects or unresolved deltas, preserve the affected folder and command output
+and ask your administrator to investigate repository integrity. Do not delete
+`.git`, reset local work, or run cleanup as an automatic recovery step. If a
+fresh installation is needed, use a separate install directory.
 
 ## Lite Mode (Chat-First Layout)
 
@@ -25,13 +52,13 @@ For users who prefer a simplified, chat-first experience that hides developer ch
 **Windows** (PowerShell):
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-lite.ps1)
+iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-lite.ps1)
 ```
 
 **macOS** (Terminal):
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-lite-mac.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-lite-mac.sh)"
 ```
 
 This installs everything the standard installer does, plus the **ESS Maker Profile** extension which provides:
@@ -47,7 +74,7 @@ You can switch between lite mode and standard VS Code at any time using the togg
 
 For users who prefer a cloud-based development environment — no local toolchain or VS Code desktop install required. Just a browser and a GitHub account:
 
-👉 [**Create Codespace**](https://github.com/codespaces/new?repo=microsoft/Employee-Self-Service-Agent-Developer-Kit&ref=main&devcontainer_path=.devcontainer%2Fdevcontainer.json)
+👉 [**Create Codespace**](https://github.com/codespaces/new?repo=microsoft/Employee-Self-Service-Agent-Developer-Kit&ref=main-ca&devcontainer_path=.devcontainer%2Fdevcontainer.json)
 
 The Codespace comes pre-configured with Python 3.12, pip dependencies, and GitHub Copilot. Select the **2-core** machine type (sufficient for the maker kit). Once it starts:
 
@@ -73,13 +100,13 @@ For users who want to run a pre-deployment readiness check on their Power Platfo
 **Windows** (PowerShell):
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-flightcheck.ps1)
+iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-flightcheck.ps1)
 ```
 
 **macOS** (Terminal):
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-flightcheck-mac.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-flightcheck-mac.sh)"
 ```
 
 That's it. The script handles everything automatically:
@@ -95,7 +122,7 @@ That's it. The script handles everything automatically:
 Re-run the same command — it will ask if you want to reconfigure:
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-flightcheck.ps1)
+iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-flightcheck.ps1)
 ```
 
 ### Running FlightCheck again (after initial setup)
@@ -224,7 +251,7 @@ FLIGHTCHECK_ONLY=true bash install-ess-adk.sh
 ESS_ADK_INSTALL_ROOT=~/projects bash install-ess-adk.sh
 
 # Test against a branch:
-ESS_ADK_BRANCH=my-feature bash install-ess-adk.sh
+ESS_ADK_ALLOW_CUSTOM_REF=true ESS_ADK_BRANCH=my-feature bash install-ess-adk.sh
 ```
 
 For air-gapped environments, set `ESS_ADK_SOURCE_URL` in the bootstrap scripts to point at your internal mirror.

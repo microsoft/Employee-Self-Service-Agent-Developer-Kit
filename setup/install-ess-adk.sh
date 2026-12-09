@@ -8,17 +8,23 @@
 #   /setup in Copilot Chat (requires VS Code 1.102+).
 #
 # Usage (full maker kit):
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-mac.sh)"
+#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-mac.sh)"
 #
 # Usage (FlightCheck only):
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-flightcheck-mac.sh)"
+#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-flightcheck-mac.sh)"
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-BRANCH="${ESS_ADK_BRANCH:-main}"
+BRANCH="${ESS_ADK_BRANCH:-main-ca}"
+RELEASE_BRANCH="main-ca"
+ALLOW_CUSTOM_REF="${ESS_ADK_ALLOW_CUSTOM_REF:-false}"
+if [[ "$BRANCH" != "$RELEASE_BRANCH" && "$ALLOW_CUSTOM_REF" != "true" ]]; then
+    echo "ERROR: Customer installs use '$RELEASE_BRANCH'. Testing another branch or tag requires ESS_ADK_ALLOW_CUSTOM_REF=true." >&2
+    exit 2
+fi
 INSTALL_ROOT="${ESS_ADK_INSTALL_ROOT:-$HOME/source}"
 FLIGHTCHECK_ONLY="${FLIGHTCHECK_ONLY:-false}"
 SKIP_MAKER_PROFILE="${SKIP_MAKER_PROFILE:-false}"
@@ -244,23 +250,33 @@ fi
 
 if [[ -d "$REPO_PATH/.git" ]]; then
     ok "Repo already cloned at $REPO_PATH — refreshing requested ref"
-    git -C "$REPO_PATH" fetch --quiet --tags origin
-    if git -C "$REPO_PATH" checkout --quiet "$BRANCH"; then
-        if git -C "$REPO_PATH" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
-            git -C "$REPO_PATH" pull --quiet --ff-only origin "$BRANCH" ||
-                warn "git pull failed. Continuing with local copy."
-        elif git -C "$REPO_PATH" show-ref --verify --quiet "refs/tags/$BRANCH"; then
-            ok "Checked out pinned tag $BRANCH"
-        else
-            ok "Checked out pinned ref $BRANCH"
-        fi
+    CURRENT_REF="$(git -C "$REPO_PATH" symbolic-ref --quiet --short HEAD || true)"
+    if [[ "$ALLOW_CUSTOM_REF" != "true" && "$CURRENT_REF" != "$RELEASE_BRANCH" ]]; then
+        err "Existing clone is not on '$RELEASE_BRANCH'. Nothing was switched; use a separate install directory or the maintainer ESS_ADK_ALLOW_CUSTOM_REF=true option."
+        exit 1
+    fi
+    IS_TAG=false
+    REFSPEC="+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+    if [[ "$ALLOW_CUSTOM_REF" == "true" ]] && git -C "$REPO_PATH" ls-remote --exit-code --tags origin "refs/tags/$BRANCH" >/dev/null; then
+        IS_TAG=true
+        REFSPEC="refs/tags/$BRANCH:refs/tags/$BRANCH"
+    fi
+    git -C "$REPO_PATH" fetch --quiet --no-tags --no-recurse-submodules origin "$REFSPEC"
+    if [[ "$IS_TAG" == "true" ]]; then
+        git -C "$REPO_PATH" checkout --quiet --detach "refs/tags/$BRANCH"
+        ok "Checked out pinned tag $BRANCH"
     else
-        warn "git checkout $BRANCH failed. Continuing on current ref."
+        if git -C "$REPO_PATH" show-ref --verify --quiet "refs/heads/$BRANCH"; then
+            git -C "$REPO_PATH" checkout --quiet "$BRANCH"
+        else
+            git -C "$REPO_PATH" checkout --quiet -b "$BRANCH" --track "origin/$BRANCH"
+        fi
+        git -C "$REPO_PATH" merge --quiet --ff-only "refs/remotes/origin/$BRANCH"
     fi
 else
     echo "    Cloning to $REPO_PATH..."
     mkdir -p "$INSTALL_ROOT"
-    GIT_TERMINAL_PROMPT=0 git clone --branch "$BRANCH" "$REPO_URL" "$REPO_PATH"
+    GIT_TERMINAL_PROMPT=0 git clone --single-branch --no-tags --branch "$BRANCH" "$REPO_URL" "$REPO_PATH"
     ok "Cloned"
 fi
 
