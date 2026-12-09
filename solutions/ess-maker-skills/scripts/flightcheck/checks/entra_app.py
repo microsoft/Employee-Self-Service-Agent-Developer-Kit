@@ -521,7 +521,7 @@ def _entra_idp_endpoints(config) -> dict:
 
     In this federation Entra is the SAML IdP and Workday is the SP, so the
     values Workday's SP configuration must trust are deterministic from the
-    Entra tenant id (issuer / login) and the app id (audience / federation
+    Entra tenant id (issuer / login) and the app id (federation
     metadata) — no Graph call needed. Any field the config hasn't captured
     yet is omitted so callers can degrade to generic guidance.
     Docs: https://learn.microsoft.com/entra/identity-platform/single-sign-on-saml-protocol
@@ -543,8 +543,6 @@ def _entra_idp_endpoints(config) -> dict:
                 "/federationmetadata/2007-06/federationmetadata.xml"
                 f"?appid={entra_app_id}"
             )
-    if entra_app_id:
-        out["audience"] = f"api://{entra_app_id}"
     return out
 
 
@@ -572,8 +570,6 @@ def _check_signing_option(graph, config) -> list[CheckResult]:
         facts.append(f"IdP Issuer/Entity ID {idp['issuer']}")
     if idp.get("login_url"):
         facts.append(f"SSO/Login URL {idp['login_url']}")
-    if idp.get("audience"):
-        facts.append(f"SP audience (Identifier) {idp['audience']}")
     if idp.get("metadata_url"):
         facts.append(f"federation metadata {idp['metadata_url']}")
     if facts:

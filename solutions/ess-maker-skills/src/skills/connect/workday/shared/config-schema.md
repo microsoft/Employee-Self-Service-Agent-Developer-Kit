@@ -156,12 +156,27 @@ fresh controller-owned sibling and deployment verification.
 
 ## Identifier invariant
 
-These values are independent and must never be aliases:
+These fields have different roles, but their strings may match. Do not derive
+one from the other or reject a configuration solely because they match:
 
 | Field                             | Meaning                                                     | Format                            |
 | --------------------------------- | ----------------------------------------------------------- | --------------------------------- |
 | `identifiers.workdaySamlEntityId` | Workday SAML Service Provider ID and connector resource URL | `http://www.workday.com/{tenant}` |
-| `identifiers.entraAppIdUri`       | Entra exposed API Application ID URI                        | `api://{entraAppId}`              |
+| `identifiers.entraAppIdUri`       | Entra exposed API Application ID URI                        | Exact administrator/Graph-observed URI; no forced prefix |
+
+`entraChecks.applicationIdUri` records `observedValue`, `provenance`, and
+`outcome` for the selected application and directory. An administrator
+attestation uses `administrator-attestation` / `confirmed`; a Graph
+observation uses `microsoft-graph` / `verified`. When an identifier URI list
+is supplied, it must contain the observed value. Missing evidence stays
+unknown and blocks Entra verification; never generate a URI or URI list.
+Multiple aliases do not authorize guessing which resource the connector uses.
+
+Legacy saved identifiers remain unchanged until confirmed. Missing URI
+provenance reopens Entra confirmation and downstream completion, retaining
+existing evidence for revalidation. Tenant-foundation reuse requires the
+same confirmed URI evidence. An actual identifier change still invalidates
+dependent state through the existing drift rules.
 
 ## Persistence rules
 

@@ -686,6 +686,26 @@ conflict; `.local/config.json` already owns the workspace environment. A
 read-only identity probe may still validate supplied target data when needed,
 but no target-side mutation may precede the workspace choice.
 
+### Workday address recovery handoff
+
+Before showing the completed-Setup menu, inspect a supplied Workday Preflight
+blocker, or the selected target's persisted Preflight `addressRecovery` record
+(ordinary blocker if Preflight is not complete) when the current
+request explicitly asks to recover that Workday failure. Only
+`targetRecovery.kind: dataverse-address-refresh` selects this handoff. Verify
+the same agent, environment, tenant, ring, and maker against canonical Setup
+and current Workday status, and require the unchanged Development target.
+Do not infer recovery intent from conversation history or an unrelated blocker.
+
+Retain the Workday caller and go directly to **Dataverse address recovery** in
+`src/skills/connect/workday/install-extension.md`. Obtain explicit approval
+before its scoped repair, then retry Preflight and resume Workday only after it
+passes. Do not rerun Setup or reset completed readiness or administrator
+evidence. Do not enter the generic Connect picker. Missing or conflicting
+identity remains blocked; never switch targets to make recovery pass.
+Without this matching recovery context, the ordinary completed-Setup menu
+remains unchanged.
+
 For a usable local target whose canonical agent record has `connect_ready` equal to `true`, do not render the maker-facing progress checklist. Ask:
 
 > Setup is already complete for **{agent display name}**, and this workspace is ready to use. What would you like to do?
