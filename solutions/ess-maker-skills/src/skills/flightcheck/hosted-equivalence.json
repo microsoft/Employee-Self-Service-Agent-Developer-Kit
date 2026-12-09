@@ -1,16 +1,23 @@
 {
   "schemaVersion": 1,
-  "reviewedCatalogVersion": "v2",
+  "reviewedCatalogVersion": "v4",
   "compatibilityReference": "hosted-checks.md",
   "resultContracts": ["diagnostic"],
   "checks": {},
   "blockedChecks": {
-    "DA-AGENT-001": ["B2", "C4"],
-    "DA-CONTENT-001": ["B2", "C1"],
-    "PRE-MAKER-LICENSE-001": ["hostedOnly"],
-    "PRE-ENVIRONMENT-MAKER-001": ["hostedOnly", "C7"],
-    "WD-FLOW-HISTORY-001": ["C2", "C5"],
-    "WD-RUN-001": ["C2"],
-    "WD-LITMUS-001": ["hostedOnly", "C9"]
+    "DA-AGENT-001": ["B2"],
+    "DA-CONTENT-001": ["B2"],
+    "ESS-SOLN-001": ["B2"],
+    "ENV-001": ["B2"],
+    "ENV-002": ["B2"],
+    "WD-DA-PKG-001": ["B2"],
+    "WD-DA-TOPIC-001": ["B2"],
+    "WD-DA-WIRING-001": ["B2"],
+    "WD-DA-FLOW-001": ["B2"],
+    "WD-DA-AUTH-001": ["B2"],
+    "WD-DA-ATTACH-001": ["B2"],
+    "DV-CONN-001": ["B2"],
+    "ENV-004": ["B2"],
+    "WD-RUN-001": ["B2", "C2"]
   }
 }
