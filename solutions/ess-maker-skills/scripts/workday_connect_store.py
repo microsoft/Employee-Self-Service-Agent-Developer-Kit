@@ -102,6 +102,33 @@ _LIFECYCLE_TARGET_SCOPE_KEYS = {
     "entraTenantId",
     "workdayTenant",
 }
+
+
+def _same_confirmed_entra_observation(previous: Any, current: Any) -> bool:
+    checks = (previous, current)
+    if not all(isinstance(check, Mapping) for check in checks):
+        return False
+    if not all(
+        (
+            str(check.get("provenance") or "").casefold(),
+            str(check.get("outcome") or "").casefold(),
+        )
+        in {
+            ("microsoft-graph", "verified"),
+            ("administrator-attestation", "confirmed"),
+        }
+        for check in checks
+    ):
+        return False
+    return {
+        key: value for key, value in previous.items()
+        if key not in {"provenance", "outcome"}
+    } == {
+        key: value for key, value in current.items()
+        if key not in {"provenance", "outcome"}
+    }
+
+
 def _project_target_into_active_state(
     state: dict[str, Any],
     target: Mapping[str, Any],
@@ -1327,12 +1354,26 @@ class WorkdayConnectStore:
             )
             if clear_reply_url and "replyUrl" in state[section]:
                 changed_keys.add("replyUrl")
+            legacy_reply_url_cleared = (
+                clear_reply_url
+                and state[section].get("replyUrl") in (values["replyUrls"] or [])
+            )
             legacy_identifier_capture = (
                 section == "identifiers"
                 and verified_phase == "entra"
                 and "connectorResourceUri" in changed_keys
-                and changed_keys <= {"connectorResourceUri", "replyUrls"}
-                and all(key not in state[section] for key in changed_keys)
+                and changed_keys <= {"connectorResourceUri", "replyUrls", "replyUrl"}
+                and all(
+                    key not in state[section]
+                    or (key == "replyUrl" and legacy_reply_url_cleared)
+                    for key in changed_keys
+                )
+                and (
+                    "replyUrls" not in changed_keys
+                    or values["replyUrls"] == state["phases"]["entra"][
+                        "administrator"
+                    ]["partialEvidence"].get("applicationReplyUrls")
+                )
                 and any(
                     record.get("action") == "legacy-connectorResourceUri-unconfirmed"
                     for record in state["phases"]["entra"]["evidence"]
@@ -1818,6 +1859,12 @@ class WorkdayConnectStore:
                 changed_checks = {
                     key for key in previous_checks.keys() | new_checks.keys()
                     if previous_checks.get(key) != new_checks.get(key)
+                    and not (
+                        phase_id == "entra"
+                        and _same_confirmed_entra_observation(
+                            previous_checks.get(key), new_checks.get(key),
+                        )
+                    )
                 }
                 identifier_confirmation_only = (
                     phase_id == "entra"

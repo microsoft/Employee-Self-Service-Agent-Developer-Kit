@@ -2052,8 +2052,15 @@ def test_legacy_saml_resource_confirmation_preserves_workday_evidence(
     assert confirmed["phases"]["workday-admin"]["status"] == "active"
 
 
-def test_base_version_foundation_loads_and_preserves_evidence_on_confirmation(
-    tmp_path, monkeypatch,
+@pytest.mark.parametrize(
+    "confirmation",
+    [
+        "checks", "workbook", "workbook-changed-replies",
+        "workbook-changed-nameid", "workbook-changed-sp", "workbook-changed-added-reply",
+    ],
+)
+def test_base_version_foundation_confirmation_preserves_only_unchanged_evidence(
+    tmp_path, monkeypatch, confirmation,
 ):
     import workday_connect
     from workday_connect_state_policy import tenant_foundation_from_state
@@ -2097,8 +2104,62 @@ def test_base_version_foundation_loads_and_preserves_evidence_on_confirmation(
     args = SimpleNamespace(verification_file=None, verification_json=json.dumps({
         "checks": {field: checks[field] for field in ("samlIdentifier", "connectorResourceUri")},
     }))
+    if confirmation != "checks":
+        from workday_connect_workbook import write_administrator_workbook
+
+        partial = _entra_partial_evidence()
+        answers = {
+            "Application ID": partial["applicationId"],
+            "SAML Identifier (Entity ID)": partial["samlIdentifier"],
+            "Connector resource URI": partial["connectorResourceUri"],
+            "Reply URLs": "\n".join(partial["applicationReplyUrls"]),
+            "NameID source": partial["nameIdSource"],
+            "SAML signing": partial["samlSigningOption"],
+            "Certificate thumbprint (active certificate row)": partial["certificateThumbprint"],
+            "Certificate expiration date (active certificate row)": partial["certificateValidTo"],
+            "SAML configuration": "Yes, confirmed",
+            "Signing certificate": "Yes, confirmed",
+            "Authorized connector": "Yes, confirmed",
+            "Permissions and consent": "Yes, permissions and consent are confirmed",
+            "Employee assignment": "Yes, access is confirmed or assignment is not required",
+        }
+        if confirmation == "workbook-changed-replies":
+            answers["Reply URLs"] = "https://example.workday.com/changed-acs"
+        elif confirmation == "workbook-changed-nameid":
+            answers["NameID source"] = "user.mail"
+        elif confirmation == "workbook-changed-sp":
+            answers["SAML Identifier (Entity ID)"] = "http://www.workday.com/changed"
+        elif confirmation == "workbook-changed-added-reply":
+            answers["Reply URLs"] += "\nhttps://example.workday.com/added-acs"
+        path = write_administrator_workbook(
+            tmp_path / "recaptured-entra.xlsx",
+            title="Microsoft Entra administrator handoff",
+            administrator_role="Microsoft Entra administrator",
+            actions=["Confirm the existing configuration without changing it."],
+            capture_instructions=[
+                {
+                    "information": label,
+                    "portalLocation": "Microsoft Entra admin center",
+                    "instruction": "Record the current value.",
+                    "exampleValue": "Copy the observed value",
+                }
+                for label in answers
+            ],
+            answers=answers,
+        )
+        args = workday_connect.build_parser().parse_args([
+            "record-entra", "--verification-worksheet-file", str(path),
+        ])
     assert workday_connect._record_entra(args, store)["verified"] is True
     confirmed = store.load()
+    if confirmation.startswith("workbook-changed-"):
+        for container in [confirmed, *confirmed["targets"].values()]:
+            if container is not None:
+                workday = container["phases"]["workday-admin"]
+                assert workday["status"] == "pending"
+                assert workday["evidence"] == []
+                assert workday["administrator"]["partialEvidence"] == {}
+        return
     for container in [confirmed, *confirmed["targets"].values()]:
         if container is not None:
             assert container["phases"]["workday-admin"]["evidence"] == (
@@ -2107,7 +2168,17 @@ def test_base_version_foundation_loads_and_preserves_evidence_on_confirmation(
             assert container["phases"]["workday-admin"]["administrator"]["partialEvidence"] == (
                 original["phases"]["workday-admin"]["administrator"]["partialEvidence"]
             )
+            assert container["phases"]["workday-admin"]["administrator"] == (
+                resumed["phases"]["workday-admin"]["administrator"]
+            )
     assert confirmed["tenantFoundation"] == original["tenantFoundation"]
+    if confirmation == "workbook":
+        assert confirmed["identifiers"]["replyUrls"] == (
+            _entra_partial_evidence()["applicationReplyUrls"]
+        )
+        assert "replyUrl" not in confirmed["identifiers"]
+    assert workday_connect._record_entra(args, store)["replayed"] is True
+    assert store.load()["phases"]["workday-admin"] == confirmed["phases"]["workday-admin"]
 
     monkeypatch.setattr(
         workday_connect, "_run_profile_gate",
