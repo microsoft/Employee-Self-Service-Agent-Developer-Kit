@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.40 (POC)
+
+- Fetch and fast-forward only the distribution release branch during updates, including in older all-branch clones.
+- Recheck the branch before updating, preserve local edits and commits, and distinguish missing Git objects from ordinary update failures.
+
 ## 0.4.39 (POC)
 
 - Enable Create and Update topic entry points and align their labels and walkthroughs with native DA Dev authoring. Saving does not activate or publish topics.
