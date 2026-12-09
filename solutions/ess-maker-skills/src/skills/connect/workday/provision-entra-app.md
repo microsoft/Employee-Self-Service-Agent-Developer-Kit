@@ -56,10 +56,12 @@ update, grant, enable, or independently verify an Entra setting.
 2. Do not align Azure CLI, query the maker's directory roles, discover
    applications, or reread configuration through Microsoft Graph. Those live
    checks require role-aware Entra app administrator execution.
-3. Give the administrator the canonical tenant ID, Workday tenant, expected
-   Service Provider ID `http://www.workday.com/{workdayTenant}`, and the
+3. Give the administrator the canonical tenant ID, Workday tenant, and the
    detailed administrator workbook. The administrator must identify the selected
-   directory and exact enterprise-application/app-registration pairing.
+   directory and exact enterprise-application/app-registration pairing, then
+   record the configured Entra SAML Identifier matching Workday's actual SP ID.
+   `http://www.workday.com/{workdayTenant}` is a new-setup example only, not a
+   required value for existing SSO.
 
 <!--
 Role-aware execution will trigger these live Entra API checks later.
@@ -126,7 +128,8 @@ returned `packet` for every packet-driven value below.
 
 Render one standalone section titled **Microsoft Entra administrator
 handoff**. It must contain the
-administrator role, canonical tenant ID, expected Workday Service Provider ID,
+administrator role, canonical tenant ID, previously confirmed Service Provider ID
+(when available; otherwise request the actual matching Identifier),
 Workday tenant, and downloadable workbook. Keep the handoff concise and
 forwardable without copying values from earlier chat messages.
 The detailed workbook is the administrator's task guide. Do not render the
@@ -192,18 +195,29 @@ by display name alone.
      **Enterprise applications -> New application**, search for **Workday**,
      and add it from the Microsoft Entra application gallery.
 
-   Confirm that the selected application's SAML **Identifier (Entity ID)** is
-   `http://www.workday.com/{workdayTenant}`. If more than one application uses
-   that same Identifier, the Entra app administrator must identify the
-   authoritative application and resolve the duplicate before continuing.
+   Capture the selected application's configured SAML **Identifier (Entity ID)**
+   matching Workday's actual **Service Provider ID**. With multiple identifiers,
+   record the administrator-confirmed matching value; do not choose the first
+   or default, derive it from the tenant, normalize it, or rewrite working SSO.
+   If more than one application uses that Identifier, the administrator must
+   identify the authoritative application and resolve the duplicate.
 
 2. **Configure SAML.** Open **Enterprise applications -> the exact Workday
-   application -> Single sign-on -> SAML**. Set **Identifier (Entity ID)** to
-   `http://www.workday.com/{workdayTenant}`. Create or activate the signing
+   application -> Single sign-on -> SAML**. Preserve existing Identifiers and
+   Reply URLs. For a new setup, an administrator may use
+   `http://www.workday.com/{workdayTenant}` as an example and must configure
+   the same actual SP ID in Workday. Create or activate the signing
    certificate required by the tenant. On the **SAML Signing Certificate**
    card, select the **Edit** pencil. In the panel that opens, set the
    **Signing Option** field to **Sign SAML response and assertion**.
-   Record the exact **Reply URL**. Confirm the displayed **Microsoft Entra
+   Record all configured **Reply URLs**, one per line; do not select one for
+   bearer-path validation. Workday's browser sign-on redirect is a different
+   field and need not equal a Reply URL. If browser SSO is validated separately,
+   its explicitly supplied ACS must match a registered Reply URL.
+   Record the connector resource URI separately from both the SAML Identifier
+   and exposed Application ID URI; preserve a working value and obtain
+   connector-owner confirmation for an unclear resource/alias mapping.
+   Confirm the displayed **Microsoft Entra
    Identifier** and **Login URL** match the expected values shown in this
    handoff; the maker does not need to transcribe those derived values.
 3. **Complete the certificate handoff before signing off.** From the active
@@ -286,8 +300,9 @@ single literal argument to the controller. Use the supplied local `.xlsx`
 file directly. If it cannot be read, show the actual controller error and ask
 for an accessible local path; do not guess another file or bypass permissions.
 Do not ask the maker to paste the worksheet, retype the values, or hand-author
-JSON. Object IDs, the scope GUID,
-derived tenant URLs, and complete URI lists are not required. A reply such as
+JSON. Object IDs, the scope GUID, derived tenant URLs, and complete exposed-API
+identifier lists are not required. Preserve all configured Reply URLs in the
+workbook rather than selecting one for bearer setup. A reply such as
 "done", "all good", "continue", or "proceed" is not evidence and must not be
 converted into administrator attestation.
 
@@ -319,9 +334,10 @@ Do not perform a maker-authenticated Graph reread after the maker provides the
 completed workbook path. Role-aware execution will perform those real API
 checks later.
 
-Persist the Application ID, derived `entraAppIdUri`, derived
-`workdaySamlEntityId`, derived `microsoftEntraIdentifier`, derived
-`entraLoginUrl`, the selected `replyUrl`, and safe certificate metadata. Object
+Persist the Application ID and derived `entraAppIdUri`,
+the observed `workdaySamlEntityId`, separately confirmed `connectorResourceUri`,
+the complete `replyUrls` list, derived `microsoftEntraIdentifier`, derived
+`entraLoginUrl`, an explicitly supplied browser ACS `replyUrl` (if any), and safe certificate metadata. Object
 IDs and the scope GUID are optional future role-aware verification evidence;
 do not ask the maker to transcribe them. Never persist certificate contents.
 
@@ -359,24 +375,39 @@ controller has reopened Entra and invalidated downstream deployment state.
 Repeat the guided administrator handoff for the changed target; do not
 continue from the stale tenant foundation.
 
-The JSON must contain the Workday application ID, selected Reply URL, safe
+The JSON must contain the Workday application ID, administrator-confirmed
+`samlIdentifier` and `connectorResourceUri` checks with observed values and
+provenance, all captured Reply URLs, safe
 certificate metadata, and one evidence object for each required check. The
-controller adds the already verified tenant ID and derives the Entity ID,
-Application ID URI, Microsoft Entra Identifier, and Login URL. Directory and
+controller adds the already verified tenant ID and derives the Application ID
+URI, Microsoft Entra Identifier, and Login URL. The SAML Identifier and
+connector resource URI must come from administrator-confirmed evidence. Directory and
 application display names, object IDs, and the scope GUID are not required and
 must not be requested:
 
 ```json
 {
   "application": {
-    "appId": "XXXX"
+    "appId": "XXXX",
+    "replyUrls": [
+      "https://{configured-workday-acs}"
+    ]
   },
-  "replyUrl": "https://{approved-workday-reply-url}",
   "certificate": {
     "thumbprint": "{thumbprint}",
     "validTo": "2027-01-01T00:00:00Z"
   },
   "checks": {
+    "samlIdentifier": {
+      "outcome": "confirmed",
+      "provenance": "administrator-attestation",
+      "observedValue": "{configured-identifier-matching-actual-workday-sp-id}"
+    },
+    "connectorResourceUri": {
+      "outcome": "confirmed",
+      "provenance": "administrator-attestation",
+      "observedValue": "{independently-confirmed-connector-resource-uri}"
+    },
     "samlMode": {
       "outcome": "confirmed",
       "provenance": "administrator-attestation"
@@ -417,7 +448,9 @@ must not be requested:
 
 For this guided release, use `administrator-attestation` with outcome
 `confirmed`. Role-aware execution may later supply `microsoft-graph` with
-outcome `verified`. For the three preservation checks, use `preserved` when
+outcome `verified`. Include every configured Reply URL in `replyUrls`, or
+an empty array if none are configured; do not choose a first/default ACS for
+bearer setup. For the three preservation checks, use `preserved` when
 the required setting already coexists with unrelated configuration and
 `remediated` when a targeted repair was required without replacing unrelated
 values. The command rejects a different tenant and incomplete,
