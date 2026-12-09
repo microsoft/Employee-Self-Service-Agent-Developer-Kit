@@ -30,9 +30,10 @@ def test_connect_workday_routes_only_da_to_controller() -> None:
     assert registration["availability"] == "available"
     assert "src/skills/connect/workday/SKILL.md" in entry
     assert "--checkpoint WD-PKG-001" not in entry
-    assert "WD-DA-PKG-001" in entry
+    assert "native connector, topic, and runtime-wiring checks" in entry
+    assert "WD-DA-PKG-001" not in entry
     assert "main-ca" in entry
-    assert "Stop without running package checks" in entry
+    assert "Stop without creating Workday state or changing branches automatically" in entry
     assert "ESS IT Agent isn't supported" in entry
     assert "This branch supports DA agents only" in entry
 

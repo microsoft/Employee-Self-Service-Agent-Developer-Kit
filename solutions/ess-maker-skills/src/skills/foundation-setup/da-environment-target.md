@@ -2,7 +2,7 @@
 
 # Select a DA Target Environment
 
-Use this shared path to resolve the Power Platform environment for DA foundation setup without Dataverse discovery or filtering.
+Use this shared path to resolve the Power Platform environment for DA foundation setup through the native Power Platform API.
 
 ## Resolve the service ring
 
@@ -23,7 +23,7 @@ python scripts/setup_existing_da.py list-environments \
   --ring "{RING}"
 ```
 
-Parse `DA_ENVIRONMENT_LIST_JSON:` as the compact environment-selection result. Retain its `evidencePath` as the complete raw service evidence; the compact fields are sufficient for the picker, so read that file only when richer diagnostics or an unprojected service field is needed. Environment discovery is separate from agent discovery: do not run `list-agents`, infer agent visibility, or describe an empty environment result as an empty agent list. Present every environment returned by the Power Platform API without filtering by URL, Dataverse metadata, or environment type.
+Parse `DA_ENVIRONMENT_LIST_JSON:` as the compact environment-selection result. Retain its `evidencePath` as the complete raw service evidence; the compact fields are sufficient for the picker, so read that file only when richer diagnostics or an unprojected service field is needed. Environment discovery is separate from agent discovery: do not run `list-agents`, infer agent visibility, or describe an empty environment result as an empty agent list. Present every environment returned by the Power Platform API; its returned inventory is authoritative for this picker.
 
 When environments are returned, show their display names followed by **Help me decide** and let the maker select one exact environment. Retain its exact environment ID as `{ENVIRONMENT_ID}`, its service-provided `name` as `{ENVIRONMENT_DISPLAY_NAME}`, and the selected ring for every later operation in this invocation.
 
@@ -47,14 +47,14 @@ Do not preselect a choice.
 - For **Create a Power Platform environment**, ask what the environment should
   be called. Retain the answer as `{REQUESTED_ENVIRONMENT_NAME}`, then say:
 
-  > Open the [Power Platform admin center]({POWER_PLATFORM_ADMIN_ORIGIN}/), choose **Environments → New**, and create an environment for Copilot Studio. This DA setup does not require a Dataverse database. When the environment is ready, return here to list environments again or provide its environment URL.
+  > Open the [Power Platform admin center]({POWER_PLATFORM_ADMIN_ORIGIN}/), choose **Environments → New**, and create an environment for Copilot Studio. When the environment is ready, return here to list environments again or provide its environment URL.
 
   Environment creation is a **Power Platform administrator** action. Render
   the shared **Forwardable administrator request** from
   `permission-guidance.md` with:
   - `{ADMIN_ACTION_TITLE}` — **Create a Power Platform environment**
   - `{ADMINISTRATOR_ROLE}` — **Power Platform administrator**
-  - `{EXACT_ADMINISTRATOR_ACTION}` — **Create a Power Platform environment named {REQUESTED_ENVIRONMENT_NAME} for a Copilot Studio ESS agent. This setup does not require a Dataverse database.**
+  - `{EXACT_ADMINISTRATOR_ACTION}` — **Create a Power Platform environment named {REQUESTED_ENVIRONMENT_NAME} for a Copilot Studio ESS agent.**
   - `{EVIDENCE_SUPPORTED_REASON}` — **The requester does not currently have a Power Platform environment available for the agent.**
   - `{ADMIN_DESTINATION_NAME}` — **Power Platform admin center**
   - `{ADMIN_DESTINATION_URL}` — the retained `{POWER_PLATFORM_ADMIN_ORIGIN}/`
@@ -62,8 +62,8 @@ Do not preselect a choice.
 
   Omit the environment, environment URL, agent, and user fields because the
   target does not exist yet. Stop until the maker supplies the new environment
-  URL or environment discovery returns the new environment. Do not route into a
-  Dataverse provisioning skill.
+  URL or environment discovery returns the new environment, then resume this
+  setup path.
 
 - For **Go back**, retain the selected account and return to the parent setup choice that entered environment discovery. Do not rerun environment discovery until the maker selects a setup path. **Use another account** remains the account-switch route on this surface.
 

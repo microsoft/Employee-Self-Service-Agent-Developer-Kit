@@ -14,11 +14,11 @@
   "WorkdayGetVisas",
   "WorkdayManagerCheck",
   "WorkdayOnError",
-  "WorkdaySystemGetCommonExecution",
-  "WorkdaySystemGetRESTExecution",
   "WorkdaySystemGetUserContextV2",
+  "WorkdaySystemReadSOAPExecution",
   "WorkdaySystemRefreshReferenceData",
   "WorkdaySystemSetRuntimeTemplateConfigurations",
+  "WorkdaySystemWriteSOAPExecution",
   "Workdayemployeeupdateemail",
   "Workdayserviceanniversary"
 ]

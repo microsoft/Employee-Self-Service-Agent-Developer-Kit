@@ -296,4 +296,4 @@ The normal attachment validates the returned agent through its direct Dev route 
 After every available check in that sequence has been attempted, render the factual workspace and runtime-readiness report from `da-existing-dev.md` using **New ESS agent** as the starting point, including when `connectReady` is false.
 For every non-created outcome (`pre-dispatch-failure`, `collision`, `rejected`, `malformed-success`, `source-package-mismatch`, or an uncertain response or transport failure), end the create operation. The existing read-only `list` and `setup_existing_da.py validate-agent`/`list-agents` commands remain available for a separately requested inspection.
 
-Connection setup is outside this foundation path. Never invoke `/connect`, install a connector, or configure Dataverse, publishing, promotion, or telemetry from this skill.
+Connection setup is outside this foundation path. Never invoke `/connect`, install a connector, or configure publishing, promotion, or telemetry from this skill.

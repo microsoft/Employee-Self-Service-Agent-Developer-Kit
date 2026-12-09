@@ -353,11 +353,22 @@ class TestDescriptions:
             "attestable role: Cloud Application Administrator."
         ) in by_id["workday-entra-app"].description
         assert (
-            "(with package installation access; with Dataverse System Administrator "
-            "access for runtime authorization)"
+            "Reference role: Environment Maker; attestable role: Environment Maker."
         ) in by_id["workday-connect"].description
         for task in by_id.values():
             assert "Global Administrator" not in task.description
+
+    def test_native_workday_tasks_preserve_readiness_without_hybrid_steps(self):
+        by_id = _workday_tasks()
+        assert "native readiness checks" in by_id["workday-preflight"].description
+        assert "native Workday connection" in by_id["workday-connect"].description
+        assert "end-user authentication" in by_id["workday-connect"].description
+        assert "without publishing" in by_id["workday-connect"].description
+        for task in by_id.values():
+            description = task.description.casefold()
+            assert "dataverse" not in description
+            assert "install the workday package" not in description
+            assert "activate the required flows" not in description
 
 
 class TestCommandRendering:

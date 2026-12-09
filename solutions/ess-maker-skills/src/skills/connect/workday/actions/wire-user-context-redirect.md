@@ -5,8 +5,8 @@ checkpointing, editing or pushing local topics. Test and Production preserve
 the redirect carried by promotion; do not run this authoring action there.
 
 Called by the native DA Workday Runtime phase in
-`src/skills/connect/workday/configure-power-platform.md` after approved runtime
-configuration, flow attachment, topic activation, and runtime-template wiring.
+`src/skills/connect/workday/configure-power-platform.md` after native Workday
+connection verification, topic activation, and runtime-template wiring.
 This action performs only the scoped redirect edit and push.
 
 Every **Message** block is the exact text to show the user. Copy it verbatim.
@@ -15,9 +15,9 @@ Every **Message** block is the exact text to show the user. Copy it verbatim.
 
 ## A.0 — Verify the calling phase and save a restore point
 
-Require the current Runtime phase's approved target and recorded maker, plus
-the controller-verified `runtime-template-configured` result. Do not run this
-action independently or use a CEA permission gate as evidence.
+Require the current Runtime phase's verified target and recorded maker, plus
+the controller-verified `runtime-template-configured` result. Run this action
+only within that verified phase.
 
 Save a rollback checkpoint before editing the mapped topic:
 
@@ -48,9 +48,8 @@ Read `workspace/agents/{AGENT_SLUG}/.component-map.json`.
   `{USER_CONTEXT_DIALOG}`.
 
 Both entries must be `DialogComponent` records and both mapped files must
-exist. Stop on missing or duplicate matches. Do not assume either filename:
-current native agents commonly use `topics/Setusercontext.mcs.yml`, while
-older materialized workspaces may use `topics/user-context-setup.mcs.yml`.
+exist. Stop on missing or duplicate matches. Use the exact mapped paths
+rather than assuming either filename.
 
 ---
 
@@ -92,7 +91,7 @@ python scripts/push.py --only "{USER_CONTEXT_TOPIC_PATH}" --dry-run --preferred-
 Run this command from the solution root containing `.local/config.json`.
 Review the preview. It must contain only the setup topic. This action updates
 the redirect but deliberately does not activate Workday topics; activation
-runs only after flow connection and parameter sharing are complete. If any
+runs only after native Workday connection verification is complete. If any
 other file appears, stop and report it instead of publishing unrelated work.
 
 When the preview contains only the expected setup topic, continue without

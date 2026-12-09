@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 
@@ -22,7 +21,7 @@ def test_initialize_creates_only_json_state(tmp_path: Path) -> None:
     store = store_module.WorkdayConnectStore(tmp_path)
     state = store.initialize()
 
-    assert state["schemaVersion"] == 12
+    assert state["schemaVersion"] == 13
     assert state["lifecycle"]["retryCount"] == 0
     assert state["lifecycle"]["resumeCount"] == 0
     assert state["lifecycle"]["journal"] == []
@@ -65,7 +64,7 @@ def test_migrates_legacy_rows_without_using_app_uri_as_saml_id(
     )
     assert state["migration"]["source"] == "legacy-workday-da-config"
     assert state["operators"]["entraAdmin"]["username"] == "admin@example.com"
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_migration_preserves_existing_tasks_as_snapshot(tmp_path: Path) -> None:
@@ -147,11 +146,11 @@ def test_v5_state_migrates_to_privacy_safe_lifecycle_journal(
 
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["lifecycle"]["correlationId"]
     assert upgraded["lifecycle"]["journal"] == []
     assert upgraded["migration"]["source"] == "workday-connect-state-v5"
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_v6_state_migrates_with_administrator_progress(
@@ -173,12 +172,12 @@ def test_v6_state_migrates_with_administrator_progress(
 
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["phases"]["entra"]["administrator"]["substage"] == (
         "not-started"
     )
     assert upgraded["migration"]["source"] == "workday-connect-state-v6"
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 @pytest.mark.parametrize("source_version", [2, 3, 4, 5, 6])
@@ -268,7 +267,7 @@ def test_legacy_migration_never_fabricates_new_runtime_proof(
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
     runtime = upgraded["phases"]["runtime"]
-    assert runtime["status"] == "active"
+    assert runtime["status"] == "pending"
     assert "runtime-template-configured" not in runtime["completedActions"]
     assert "workday-topics-activated" not in runtime["completedActions"]
 
@@ -815,7 +814,7 @@ def test_legacy_ready_state_reopens_runtime_for_live_topic_proof(
     state = store_module.WorkdayConnectStore(tmp_path).initialize()
 
     assert state["status"] == "in-progress"
-    assert state["phases"]["runtime"]["status"] == "active"
+    assert state["phases"]["runtime"]["status"] == "pending"
     assert (
         "workday-topics-activated" not in state["phases"]["runtime"]["completedActions"]
     )
@@ -918,221 +917,6 @@ def test_complete_action_requires_completed_prerequisite(tmp_path: Path) -> None
             "exact-application-discovered",
             evidence={"outcome": "verified"},
         )
-
-
-def test_approved_plan_rejects_changed_target(tmp_path: Path) -> None:
-    import workday_connect_store as store_module
-
-    store = store_module.WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        _complete_phase(
-            store,
-            phase_id,
-            store_module.PHASE_REQUIRED_ACTIONS[phase_id],
-        )
-    plan = {
-        "phase": "runtime",
-        "scope": {"tenantId": "tenant-a", "applicationId": "app-a"},
-        "actions": ["configure-saml"],
-    }
-    _state, approved_hash = store.approve_plan("runtime", plan)
-
-    assert store.verify_plan("runtime", plan, approved_hash) == approved_hash
-    changed = {
-        **plan,
-        "scope": {"tenantId": "tenant-a", "applicationId": "app-b"},
-    }
-    with pytest.raises(store_module.WorkdayConnectPlanChangedError):
-        store.verify_plan("runtime", changed, approved_hash)
-
-
-@pytest.mark.parametrize("existing", ["absent", "authorization-only", "team-missing"])
-def test_runtime_creation_progress_preserves_approval_and_verified_stages(
-    tmp_path, existing,
-):
-    import workday_connect_model as model
-    from workday_connect_store import WorkdayConnectStore
-
-    store = WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        _complete_phase(store, phase_id, set(model.PHASE_REQUIRED_ACTIONS[phase_id]))
-    authorization_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-    team_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-    plan = {
-        "phase": "runtime",
-        "scope": {"botId": "agent-a"},
-        "actions": ["Apply reviewed runtime bindings"],
-        "delegatedAuthorization": {
-            "authorizationId": None if existing != "team-missing" else authorization_id,
-            "teamId": None,
-            "teamName": "Reviewed access team",
-            "businessUnitId": "reviewed-business-unit",
-        },
-    }
-    _, approved_hash = store.approve_plan("runtime", plan)
-    for action in ("connection-references-bound", "runtime-flows-active"):
-        store.complete_action("runtime", action, evidence={"outcome": "verified"})
-    store.set_phase_status("runtime", "blocked", blocker={
-        "operation": "runtime-apply",
-        "errorType": "WorkdayConnectRuntimeError",
-        "message": "Authorization verification did not finish.",
-    })
-    before = store.load()
-    current = copy.deepcopy(plan)
-    current["delegatedAuthorization"]["authorizationId"] = authorization_id
-    if existing != "authorization-only":
-        current["delegatedAuthorization"]["teamId"] = team_id
-
-    assert store.verify_plan("runtime", current, approved_hash) == approved_hash
-    assert store.load() == before
-    state, refreshed_hash = store.approve_plan("runtime", current)
-    assert refreshed_hash == model.plan_hash(current)
-    assert state["phases"]["runtime"]["status"] == "active"
-    for key in ("completedActions", "evidence"):
-        assert state["phases"]["runtime"][key] == before["phases"]["runtime"][key]
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        assert state["phases"][phase_id] == before["phases"][phase_id]
-
-
-@pytest.mark.parametrize("drift", [
-    "authorization-replaced", "team-replaced", "id-removed", "scope",
-    "team-name", "business-unit", "flow", "invalid-id",
-    "team-without-authorization", "stale-hash", "value-type",
-])
-def test_runtime_creation_progress_does_not_bypass_other_approval_guards(
-    tmp_path, drift,
-):
-    import workday_connect_model as model
-    from workday_connect_store import (
-        WorkdayConnectPlanChangedError,
-        WorkdayConnectStore,
-    )
-
-    store = WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        _complete_phase(store, phase_id, set(model.PHASE_REQUIRED_ACTIONS[phase_id]))
-    authorization_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-    team_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-    plan = {
-        "phase": "runtime",
-        "scope": {"botId": "agent-a", "approvalGeneration": 1},
-        "actions": ["Apply reviewed runtime bindings"],
-        "flows": [{"workflowId": "reviewed-flow"}],
-        "delegatedAuthorization": {
-            "authorizationId": authorization_id if drift in {
-                "authorization-replaced", "team-replaced", "id-removed",
-            } else None,
-            "teamId": team_id if drift == "team-replaced" else None,
-            "teamName": "Reviewed access team",
-            "businessUnitId": "reviewed-business-unit",
-        },
-    }
-    _, approved_hash = store.approve_plan("runtime", plan)
-    before = store.load()
-    current = copy.deepcopy(plan)
-    authorization = current["delegatedAuthorization"]
-    authorization.update(authorizationId=authorization_id, teamId=team_id)
-    if drift == "authorization-replaced":
-        authorization["authorizationId"] = team_id
-    elif drift == "team-replaced":
-        authorization["teamId"] = authorization_id
-    elif drift == "id-removed":
-        authorization["authorizationId"] = None
-        authorization["teamId"] = None
-    elif drift == "scope":
-        current["scope"]["botId"] = "another-agent"
-    elif drift == "team-name":
-        authorization["teamName"] = "Another team"
-    elif drift == "business-unit":
-        authorization["businessUnitId"] = "another-business-unit"
-    elif drift == "flow":
-        current["flows"][0]["workflowId"] = "another-flow"
-    elif drift == "invalid-id":
-        authorization["teamId"] = "not-a-guid"
-    elif drift == "team-without-authorization":
-        authorization["authorizationId"] = None
-    elif drift == "value-type":
-        current["scope"]["approvalGeneration"] = True
-    else:
-        approved_hash = "0" * 64
-
-    with pytest.raises(WorkdayConnectPlanChangedError):
-        store.verify_plan("runtime", current, approved_hash)
-    assert store.load() == before
-
-
-def test_approving_completed_runtime_invalidates_maker_validation(
-    tmp_path: Path,
-) -> None:
-    import workday_connect_model as model
-    import workday_connect_store as store_module
-
-    store = store_module.WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for definition in model.PHASE_DEFINITIONS:
-        phase_id = definition.identifier.value
-        _complete_phase(
-            store,
-            phase_id,
-            set(model.PHASE_REQUIRED_ACTIONS[phase_id]),
-        )
-
-    state, _hash = store.approve_plan(
-        "runtime",
-        {
-            "phase": "runtime",
-            "scope": {"botId": "bot-id"},
-            "actions": ["Reapply reviewed runtime bindings"],
-        },
-    )
-
-    assert state["phases"]["runtime"]["status"] == "active"
-    assert state["phases"]["maker-validation"]["status"] == "pending"
-    assert state["phases"]["maker-validation"]["completedActions"] == []
-
-
-def test_approving_changed_plan_clears_current_phase_evidence(
-    tmp_path: Path,
-) -> None:
-    import workday_connect_model as model
-    from workday_connect_store import WorkdayConnectStore
-
-    store = WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        _complete_phase(
-            store,
-            phase_id,
-            set(model.PHASE_REQUIRED_ACTIONS[phase_id]),
-        )
-    original = {
-        "phase": "runtime",
-        "scope": {"botId": "bot-a"},
-        "actions": ["Apply runtime bindings"],
-    }
-    store.approve_plan("runtime", original)
-    store.complete_action(
-        "runtime",
-        "runtime-template-configured",
-        evidence={"outcome": "verified", "botId": "bot-a"},
-    )
-
-    changed = {
-        **original,
-        "scope": {"botId": "bot-b"},
-    }
-    state, approved_hash = store.approve_plan("runtime", changed)
-
-    runtime = state["phases"]["runtime"]
-    assert runtime["status"] == "active"
-    assert runtime["approvedPlan"] == changed
-    assert runtime["approvedPlanHash"] == approved_hash
-    assert runtime["completedActions"] == []
-    assert runtime["evidence"] == []
-    assert runtime["validationProfiles"] == {}
 
 
 def test_status_returns_progress_roadmap_and_next_phase_summary(
@@ -1415,10 +1199,7 @@ def test_promoted_target_foundation_failure_is_atomic(
     import pytest
 
     import workday_connect_model as model
-    from workday_connect_store import (
-        WorkdayConnectStore,
-        WorkdayConnectStoreError,
-    )
+    from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
 
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
@@ -1642,7 +1423,7 @@ def test_v2_state_is_downgraded_when_completion_has_no_evidence(
 
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["phases"]["preflight"]["status"] == "active"
     assert upgraded["migration"]["source"] == "workday-connect-state-v2"
 
@@ -1678,7 +1459,7 @@ def test_v3_runtime_completion_is_reopened_for_live_topic_proof(
 
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["status"] == "in-progress"
     assert upgraded["phases"]["entra"]["status"] == "pending"
     assert upgraded["phases"]["runtime"]["status"] == "pending"
@@ -1745,16 +1526,16 @@ def test_v4_migration_captures_complete_tenant_foundation(
 
     upgraded = store_module.WorkdayConnectStore(tmp_path).initialize()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["migration"]["source"] == "workday-connect-state-v4"
     assert upgraded["tenantFoundation"]["scope"] == {
         "entraTenantId": "tenant-id",
         "workdayTenant": "contoso",
     }
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
-def test_v7_ready_state_preserves_valid_employee_completion(
+def test_v7_flow_ready_state_requires_native_runtime_verification(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
@@ -1805,20 +1586,17 @@ def test_v7_ready_state_preserves_valid_employee_completion(
 
     upgraded = WorkdayConnectStore(tmp_path).load()
 
-    assert upgraded["schemaVersion"] == 12
-    assert upgraded["status"] == "ready"
-    assert upgraded["phases"]["maker-validation"]["status"] == "complete"
+    assert upgraded["schemaVersion"] == 13
+    assert upgraded["status"] == "in-progress"
+    assert upgraded["phases"]["maker-validation"]["status"] == "pending"
     assert upgraded["migration"]["flightcheckBaselineRequired"] is False
     assert (
         upgraded["migration"]["flightcheckBaselineOutcome"]
-        == "legacy-ready-preserved"
+        == "native-connector-verification-required"
     )
-    assert upgraded["migration"]["legacyReady"] is True
-    assert upgraded["phases"]["runtime"]["status"] == "complete"
-    assert upgraded["phases"]["connections"]["completedActions"] == [
-        "physical-connections-verified",
-        "verify-package",
-    ]
+    assert upgraded["migration"]["legacyReady"] is False
+    assert upgraded["phases"]["runtime"]["status"] == "pending"
+    assert upgraded["phases"]["connections"]["completedActions"] == []
     assert all(
         phase["validationProfiles"] == {}
         for phase in upgraded["phases"].values()
@@ -1829,10 +1607,7 @@ def test_v7_ready_migration_cannot_accept_stale_maker_evidence(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
-    from workday_connect_store import (
-        WorkdayConnectStore,
-        WorkdayConnectStoreError,
-    )
+    from workday_connect_store import WorkdayConnectStore
 
     document = model.default_state()
     document["schemaVersion"] = 7
@@ -1862,20 +1637,85 @@ def test_v7_ready_migration_cannot_accept_stale_maker_evidence(
 
     state = store.load()
     maker_validation = state["phases"]["maker-validation"]
-    assert maker_validation["status"] == "active"
+    assert maker_validation["status"] == "pending"
     assert maker_validation["completedActions"] == []
     assert maker_validation["evidence"] == []
     assert "employeeTestAttempt" not in maker_validation
     assert (
         state["migration"]["flightcheckBaselineOutcome"]
-        == "maker-validation-required"
+        == "native-connector-verification-required"
     )
 
-    with pytest.raises(
-        WorkdayConnectStoreError,
-        match="Complete maker validation",
-    ):
-        store.complete_flightcheck_migration()
+    store.complete_flightcheck_migration()
+    assert store.load()["status"] != "ready"
+    assert store.load()["phases"]["runtime"]["status"] == "pending"
+
+
+def test_v12_migration_requires_native_proof_for_every_target(tmp_path: Path) -> None:
+    from copy import deepcopy
+
+    import workday_connect_model as model
+    from agentbuilder import derive_environment_host
+    from workday_connect_store import WorkdayConnectStore
+
+    document = model.default_state()
+    document["schemaVersion"] = 12
+    document["status"] = "ready"
+    document["scope"].update({
+        "environmentId": "00000000-0000-4000-8000-000000001111",
+        "dataverseUrl": "https://legacy.crm.dynamics.com",
+        "packageFlavor": "runtime",
+        "ring": "prod",
+    })
+    document["operators"]["powerPlatformMaker"] = {
+        "credentialStores": {"dataverse-msal": "verified", "pac": "verified"},
+    }
+    for phase_id, phase in document["phases"].items():
+        phase["status"] = "complete"
+        phase["completedActions"] = list(model.PHASE_REQUIRED_ACTIONS[phase_id])
+        phase["evidence"] = [{"action": action, "outcome": "verified"} for action in phase["completedActions"]]
+        if phase_id in ("entra", "workday-admin"):
+            phase["administrator"]["substage"] = "evidence-validated"
+    administrator_phases = deepcopy({
+        phase_id: document["phases"][phase_id]
+        for phase_id in ("entra", "workday-admin")
+    })
+    for realm in ("dev", "test"):
+        target = deepcopy(document["targets"]["dev"])
+        target.update({
+            "realm": realm, "deploymentStatus": "ready",
+            "scope": deepcopy(document["scope"]),
+            "operators": deepcopy(document["operators"]),
+            "phases": deepcopy(document["phases"]),
+        })
+        document["targets"][realm] = target
+    path = _config_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    store = WorkdayConnectStore(tmp_path)
+    state = store.load()
+
+    assert state["schemaVersion"] == 13
+    assert state["migration"]["nativeRuntimeReverificationRequired"] is True
+    assert state["migration"]["legacyReady"] is False
+    assert (path.parent / "config.pre-v13.json").exists()
+    for container in (state, state["targets"]["dev"], state["targets"]["test"]):
+        assert container.get("status") != "ready"
+        assert container.get("deploymentStatus") != "ready"
+        assert "dataverseUrl" not in container["scope"]
+        assert "packageFlavor" not in container["scope"]
+        assert container["scope"]["environmentUrl"] == derive_environment_host(
+            document["scope"]["environmentId"], "prod",
+        )
+        assert container["operators"]["powerPlatformMaker"]["credentialStores"] == {}
+        for phase_id, expected in administrator_phases.items():
+            assert container["phases"][phase_id] == expected
+        for phase_id in ("connections", "runtime", "maker-validation"):
+            assert container["phases"][phase_id]["status"] == "pending"
+            assert container["phases"][phase_id]["completedActions"] == []
+            assert container["phases"][phase_id]["evidence"] == []
+    assert store.load() == state
 
 
 def test_v9_incomplete_employee_attempt_is_discarded(
@@ -1945,15 +1785,15 @@ def test_v9_incomplete_employee_attempt_is_discarded(
     state = store.load()
     maker_validation = state["phases"]["maker-validation"]
 
-    assert state["schemaVersion"] == 12
+    assert state["schemaVersion"] == 13
     assert state["status"] == "in-progress"
-    assert maker_validation["status"] == "active"
+    assert maker_validation["status"] == "pending"
     assert maker_validation["completedActions"] == []
     assert maker_validation["evidence"] == []
     assert "employeeTestAttempt" not in maker_validation
     assert maker_validation["validationProfiles"] == {}
     assert state["migration"]["source"] == "workday-connect-state-v9"
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_v11_migration_renames_all_validation_state(
@@ -2021,9 +1861,9 @@ def test_v11_migration_renames_all_validation_state(
 
     state = WorkdayConnectStore(tmp_path).load()
 
-    assert state["schemaVersion"] == 12
+    assert state["schemaVersion"] == 13
     assert state["migration"]["flightcheckBaselineOutcome"] == (
-        "maker-validation-required"
+        "native-connector-verification-required"
     )
     assert state["operators"]["snapshot"] == "active"
     assert state["targets"]["dev"]["operators"]["snapshot"] == "dev-only"
@@ -2044,7 +1884,7 @@ def test_v11_migration_renames_all_validation_state(
         assert lifecycle["eventMarkers"] == ["blocked|maker-validation"]
         assert lifecycle["journal"][0]["phase"] == "maker-validation"
 
-    backup = path.with_name("config.pre-v12.json")
+    backup = path.with_name("config.pre-v13.json")
     assert backup.exists()
     assert "employee-validation" in backup.read_text(encoding="utf-8")
 
@@ -2095,8 +1935,8 @@ def test_v11_migration_preserves_maker_remediation_state(
     maker_validation = state["phases"]["maker-validation"]
 
     assert maker_validation["status"] == "blocked"
-    assert maker_validation["completedActions"] == ["maker-smoke-test"]
-    assert maker_validation["evidence"][0]["action"] == "maker-smoke-test"
+    assert maker_validation["completedActions"] == []
+    assert maker_validation["evidence"] == []
     assert maker_validation["blocker"]["remediationId"] == "WD-E2E-006"
     assert "employeeTestAttempt" not in maker_validation
 
@@ -2363,7 +2203,7 @@ def test_v11_migration_refreshes_valid_profile_fingerprints(
     assert preflight_status["readiness"]["accepted"] is True
 
 
-def test_v9_completed_employee_evidence_migrates_to_v10_ready(
+def test_v9_completed_flow_evidence_requires_native_reverification(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
@@ -2391,21 +2231,14 @@ def test_v9_completed_employee_evidence_migrates_to_v10_ready(
 
     state = WorkdayConnectStore(tmp_path).load()
 
-    assert state["schemaVersion"] == 12
-    assert state["status"] == "ready"
+    assert state["schemaVersion"] == 13
+    assert state["status"] == "in-progress"
     employee = state["phases"]["maker-validation"]
-    assert employee["status"] == "complete"
-    assert employee["completedActions"] == ["maker-smoke-test"]
-    assert employee["evidence"] == [
-        {
-            "action": "maker-smoke-test",
-            "outcome": "verified",
-            "timestamp": "2026-09-28T12:00:00Z",
-            "legacyCompletionAction": "signed-in-scenario",
-        }
-    ]
+    assert employee["status"] == "pending"
+    assert employee["completedActions"] == []
+    assert employee["evidence"] == []
     assert state["migration"]["source"] == "workday-connect-state-v9"
-    assert path.with_name("config.pre-v12.json").exists()
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_v7_migration_repairs_malformed_backup(tmp_path: Path) -> None:
@@ -2418,7 +2251,7 @@ def test_v7_migration_repairs_malformed_backup(tmp_path: Path) -> None:
         phase.pop("validationProfiles")
         phase.pop("employeeTestAttempt", None)
     path = tmp_path / ".local" / "connect" / "workday-da" / "config.json"
-    backup = path.with_name("config.pre-v12.json")
+    backup = path.with_name("config.pre-v13.json")
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(document), encoding="utf-8")
     backup.write_text('{"schemaVersion": 7}', encoding="utf-8")
@@ -2455,7 +2288,7 @@ def test_v8_package_evidence_moves_from_preflight_to_connections(
 
     upgraded = WorkdayConnectStore(tmp_path).load()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["phases"]["preflight"]["completedActions"] == [
         "verify-target"
     ]
@@ -2463,9 +2296,9 @@ def test_v8_package_evidence_moves_from_preflight_to_connections(
         {"action": "verify-target", "outcome": "passed"}
     ]
     connections = upgraded["phases"]["connections"]
-    assert connections["completedActions"] == ["verify-package"]
-    assert connections["evidence"] == [package_evidence]
-    assert path.with_name("config.pre-v12.json").exists()
+    assert connections["completedActions"] == []
+    assert connections["evidence"] == []
+    assert path.with_name("config.pre-v13.json").exists()
 
 
 def test_v8_package_action_without_evidence_is_safely_reopened(
@@ -2486,7 +2319,7 @@ def test_v8_package_action_without_evidence_is_safely_reopened(
 
     upgraded = WorkdayConnectStore(tmp_path).load()
 
-    assert upgraded["schemaVersion"] == 12
+    assert upgraded["schemaVersion"] == 13
     assert upgraded["phases"]["preflight"]["status"] == "complete"
     assert upgraded["phases"]["preflight"]["completedActions"] == [
         "verify-target"
@@ -2494,7 +2327,7 @@ def test_v8_package_action_without_evidence_is_safely_reopened(
     assert upgraded["phases"]["connections"]["completedActions"] == []
 
 
-def test_v8_ready_state_preserves_valid_employee_completion(
+def test_v8_flow_ready_state_requires_native_runtime_verification(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
@@ -2542,17 +2375,17 @@ def test_v8_ready_state_preserves_valid_employee_completion(
 
     upgraded = WorkdayConnectStore(tmp_path).load()
 
-    assert upgraded["schemaVersion"] == 12
-    assert upgraded["status"] == "ready"
+    assert upgraded["schemaVersion"] == 13
+    assert upgraded["status"] == "in-progress"
     assert upgraded["migration"]["source"] == "workday-connect-state-v8"
-    assert upgraded["migration"]["legacyReady"] is True
+    assert upgraded["migration"]["legacyReady"] is False
     assert upgraded["migration"]["flightcheckBaselineRequired"] is False
     assert (
         upgraded["migration"]["flightcheckBaselineOutcome"]
-        == "legacy-ready-preserved"
+        == "native-connector-verification-required"
     )
-    assert upgraded["phases"]["runtime"]["status"] == "complete"
-    assert upgraded["phases"]["maker-validation"]["status"] == "complete"
+    assert upgraded["phases"]["runtime"]["status"] == "pending"
+    assert upgraded["phases"]["maker-validation"]["status"] == "pending"
 
 
 def test_operation_guard_rejects_overlapping_mutating_session(
@@ -2575,7 +2408,7 @@ def test_operation_guard_rejects_overlapping_mutating_session(
                 pass
 
 
-def test_profile_blocking_preserves_lifecycle_evidence_and_plans(
+def test_profile_blocking_preserves_native_lifecycle_evidence(
     tmp_path: Path,
 ) -> None:
     import workday_connect_model as model
@@ -2595,12 +2428,6 @@ def test_profile_blocking_preserves_lifecycle_evidence_and_plans(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    plan = {
-        "phase": "runtime",
-        "scope": {"environmentId": "environment-id"},
-        "actions": ["Configure runtime"],
-    }
-    store.approve_plan("runtime", plan)
     store.complete_action(
         "runtime",
         "runtime-template-configured",
@@ -2609,22 +2436,22 @@ def test_profile_blocking_preserves_lifecycle_evidence_and_plans(
 
     state = store.block_validation_profile(
         "runtime",
-        "workday-da:dataverse-ready",
+        "workday-da:post-agent-wiring",
         error_type="flightcheck-profile-not-ready",
         message="Runtime readiness needs remediation.",
         customer_remediation="Review Runtime and retry.",
         input_fingerprint=validation_input_fingerprint(
             effective_validation_state(tmp_path, store.load()),
-            "workday-da:dataverse-ready",
+            "workday-da:post-agent-wiring",
         ),
-        source_profile="workday-da:dataverse-ready",
+        source_profile="workday-da:post-agent-wiring",
     )
 
     runtime = state["phases"]["runtime"]
     assert runtime["status"] == "blocked"
     assert runtime["completedActions"] == ["runtime-template-configured"]
     assert runtime["evidence"][0]["outcome"] == "verified"
-    assert runtime["approvedPlan"] == plan
+    assert runtime["approvedPlan"] is None
 
 
 def test_completed_phase_evidence_refresh_clears_stale_profile(

@@ -31,7 +31,6 @@ from tests.mocks import graph_profile
 from tests.mocks import azure_arm as arm_mock
 from tests.mocks import powerplatform as platform_mock
 from tests.mocks import pp_admin as admin_mock
-from tests.mocks import dataverse as dataverse_mock
 from tests.mocks import agentbuilder_connectivity as native_mock
 import setup_existing_da
 import workday_connect_readiness_policy as connect_policy
@@ -815,8 +814,8 @@ def test_reconciled_workday_guidance_reuses_full_checkpoint_and_profile_producer
         row["status"] == ("Passed" if key in {"WD-DA-TOPIC-001", "WD-DA-WIRING-001"} else "Manual")
         for key, row in findings[0].items()
     )
-    assert "not a confirmed configuration defect" in findings[0]["WD-DA-ATTACH-001"]["result"]
-    assert "Manage" in findings[0]["WD-DA-ATTACH-001"]["remediation"]
+    assert "no complete supported automatic assertion" in findings[0]["WD-DA-ATTACH-001"]["result"]
+    assert "end-user authentication" in findings[0]["WD-DA-ATTACH-001"]["remediation"]
     assert "SAML SP ID http://www.workday.com/<tenant>, not api://" in findings[0]["WD-CONN-AUTH-001"]["remediation"]
     assert "no ISU is required" in findings[0]["WD-CONN-AUTH-001"]["remediation"]
     assert "Workday API client ID, not the Entra" in findings[0]["WD-API-CLIENT-001"]["remediation"]
@@ -1350,40 +1349,29 @@ def test_strict_billing_collection_never_hides_invalid_or_unsafe_continuation(su
 
 
 @pytest.mark.parametrize("selection", ["checkpoint", "profile"])
-@pytest.mark.parametrize("installed", [True, False])
-def test_workday_package_inspection_is_available_before_topics_are_activated(
-    setup_workspace, monkeypatch, selection, installed,
+def test_native_workday_does_not_execute_retained_legacy_checkpoints(
+    setup_workspace, monkeypatch, selection,
 ):
     from flightcheck.checks import _connection_dependencies
 
     ws = setup_workspace
-    require_validated_mock(dataverse_mock)
+    key = "DV-CONN-001"
+    (ws.root / ".local" / "config.json").write_text(json.dumps(ws.config), encoding="utf-8")
     monkeypatch.setattr(_connection_dependencies, "discover_tenant", lambda _: TENANT_ID)
-    environment = _body(next(
-        item for item in _capture("flightcheck_pp_admin.yaml")
-        if "api.bap.microsoft.com" in item["request"]["uri"] and "/environments/" in item["request"]["uri"]
+    monkeypatch.setitem(registry.PROFILES, "da:test-retired-runtime", registry.ProfileSpec(
+        "da:test-retired-runtime", (key,), "Retired runtime assertions are not native requirements.",
     ))
-    env_url = environment["properties"]["linkedEnvironmentMetadata"]["instanceUrl"]
     with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
         _register_native(http, ws)
-        http.add(**dataverse_mock.query(
-            base_url=env_url, entity_set="solutions",
-            records=[{
-                "solutionid": "00000000-0000-4000-8000-000000008801",
-                "uniquename": "msdyn_EssWorkdayRuntime", "friendlyname": "Workday runtime",
-                "ismanaged": True, "version": "2.1.0.0",
-            }] if installed else [],
-        ))
-        options = ["--checkpoint", "WD-DA-PKG-001"] if selection == "checkpoint" else [
-            "--profile", "workday-da:package-ready", "--validation-realm", "dev",
+        options = ["--checkpoint", key] if selection == "checkpoint" else [
+            "--profile", "da:test-retired-runtime", "--validation-realm", "dev",
         ]
         payload, code = _run_cli(ws, monkeypatch, http, options)
-        assert not any(value in call.request.url for call in http.calls for value in ("api.flow", "graph.microsoft", "connectivity/"))
-    row = _row(payload, "WD-DA-PKG-001")
-    assert row["status"] == ("Passed" if installed else "Failed")
-    assert ("msdyn_EssWorkdayRuntime" if installed else "not installed") in row["result"]
-    assert bool(row["remediation"]) is not installed
-    assert code == (not installed)
+        assert not any(value in call.request.url for call in http.calls for value in ("api.flow", "graph.microsoft", "connectivity/", "crm.dynamics"))
+    assert code == 0
+    row = _row(payload, key)
+    assert row["status"] == "NotConfigured"
+    assert row["evidence"]["disposition"] == "legacy"
 
 
 @pytest.mark.parametrize("provider", ["WD", "SN"])
@@ -1512,39 +1500,24 @@ def test_focused_bindings_separate_inactive_inventory_from_required_active_disco
             assert row["evidence"]["unbound"] == ["msdyn_sharedworkdaysoap_workdayruntime"]
 
 
-@pytest.mark.parametrize("http_status", [403, 503])
-def test_workday_profile_keeps_confirmed_failures_when_late_reference_read_fails(
-    setup_workspace, monkeypatch, http_status,
+def test_native_profile_reports_missing_workday_binding_without_dataverse(
+    setup_workspace, monkeypatch,
 ):
     from flightcheck.checks import _connection_dependencies
 
-    require_validated_mock(dataverse_mock)
     ws = setup_workspace
     monkeypatch.setattr(_connection_dependencies, "discover_tenant", lambda _: TENANT_ID)
-    environment = _body(next(
-        item for item in _capture("flightcheck_pp_admin.yaml")
-        if "api.bap.microsoft.com" in item["request"]["uri"] and "/environments/" in item["request"]["uri"]
-    ))
-    env_url = environment["properties"]["linkedEnvironmentMetadata"]["instanceUrl"]
     with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
         _register_native(http, ws)
-        for entity in ("solutions", "workflows", "connectionreferences"):
-            http.add(**dataverse_mock.query(
-                base_url=env_url, entity_set=entity, records=[],
-                status=http_status if entity == "connectionreferences" else 200,
-            ))
         payload, code = _run_cli(ws, monkeypatch, http, [
-            "--profile", "workday-da:dataverse-ready", "--validation-realm", "dev",
+            "--profile", "workday-da:post-connection", "--validation-realm", "dev",
         ])
-    package = _row(payload, "WD-DA-PKG-001")
-    assert package["status"] == "Failed", package["result"]
-    assert "not installed" in package["result"]
-    assert "install" in package["remediation"].lower()
-    assert _row(payload, "WD-DA-FLOW-001")["status"] == "Failed"
-    reference = _row(payload, "DV-CONN-001")
-    assert reference["status"] == ("Manual" if http_status == 403 else "Error")
-    assert reference["evidence"]["httpStatus"] == (403 if http_status == 403 else None)
-    assert "could not be inspected" in reference["result"]
+        assert not any("crm.dynamics" in call.request.url for call in http.calls)
+    reference = _row(payload, "WD-CONN-012")
+    assert reference["status"] == "Failed", reference["result"]
+    assert "references=0" in reference["result"]
+    assert "Connection Settings" in reference["remediation"]
+    assert not any(row["checkpoint_id"] in {"WD-DA-PKG-001", "WD-DA-FLOW-001", "WD-DA-AUTH-001", "DV-CONN-001"} for row in payload["results"])
     assert code == 1
 
 
@@ -1787,7 +1760,6 @@ def test_dlp_partial_discovery_retains_defects_without_passing(blocked, read_err
 
 @pytest.mark.parametrize("profile", [
     "workday-da:setup-readiness", "workday-da:external-prerequisites",
-    "workday-da:package-ready", "workday-da:dataverse-ready",
     "workday-da:post-connection", "workday-da:post-agent-wiring",
     "workday-da:post-runtime", "workday-da:final",
 ])
@@ -1800,12 +1772,7 @@ def test_real_cli_profile_adapter_output_is_consumed_by_connect(setup_workspace,
     from workday_connect_readiness_policy import PROFILE_POLICIES
 
     ws = setup_workspace
-    environment = _body(next(
-        item for item in _capture("flightcheck_pp_admin.yaml")
-        if "api.bap.microsoft.com" in item["request"]["uri"] and "/environments/" in item["request"]["uri"]
-    ))
-    url = environment["properties"]["linkedEnvironmentMetadata"]["instanceUrl"]
-    ws.config.update({"dataverseEndpoint": url, "restBaseUrl": "https://example.test/ccx/api"})
+    ws.config.update({"restBaseUrl": "https://example.test/ccx/api"})
     monkeypatch.setattr(_connection_dependencies, "discover_tenant", lambda _: TENANT_ID)
     # Keep native, endpoint and portal-only producers real. Supply other domain
     # observations without adding an invented external API response.
@@ -1822,11 +1789,11 @@ def test_real_cli_profile_adapter_output_is_consumed_by_connect(setup_workspace,
         _register_native(http, ws)
         payload, code = _run_cli(ws, monkeypatch, http, [
             "--profile", profile, "--validation-realm", "dev",
-            "--environment-url", url, "--preferred-username", "maker@example.test",
+            "--preferred-username", "maker@example.test",
         ])
     state = _state()
     state["scope"].update({
-        "environmentId": ws.config["environmentId"], "dataverseUrl": url,
+        "environmentId": ws.config["environmentId"],
         "entraTenantId": TENANT_ID, "agent": ws.config["agents"][0],
     })
     state["operators"]["powerPlatformMaker"]["username"] = "maker@example.test"
@@ -1834,7 +1801,7 @@ def test_real_cli_profile_adapter_output_is_consumed_by_connect(setup_workspace,
     for phase, action in (
         ("entra", "administrator-configuration-verified"),
         ("workday-admin", "administrator-response-validated"),
-        ("runtime", "flow-attachment-confirmed"),
+        ("runtime", "connector-binding-confirmed"),
     ):
         state["phases"][phase]["completedActions"].append(action)
         state["phases"][phase]["evidence"].append({"action": action})
@@ -1917,15 +1884,11 @@ def test_connect_profiles_gate_redirect_on_realm_content_not_other_realms(
     ws.content["bot"].update({
         "cdsBotId": target_agent["botId"], "schemaName": schema,
     })
-    environment = _body(next(
-        item for item in _capture("flightcheck_pp_admin.yaml")
-        if "api.bap.microsoft.com" in item["request"]["uri"] and "/environments/" in item["request"]["uri"]
-    ))
-    env_url = environment["properties"]["linkedEnvironmentMetadata"]["instanceUrl"]
     state = _state()
     state["activeTargetRealm"] = realm
     state["scope"].update({
-        "environmentId": ws.config["environmentId"], "dataverseUrl": env_url,
+        "environmentId": ws.config["environmentId"],
+        "environmentUrl": derive_environment_host(ws.config["environmentId"], "prod"),
         "entraTenantId": TENANT_ID, "ring": "prod", "agent": target_agent,
     })
     state["operators"]["powerPlatformMaker"]["username"] = "maker@example.test"

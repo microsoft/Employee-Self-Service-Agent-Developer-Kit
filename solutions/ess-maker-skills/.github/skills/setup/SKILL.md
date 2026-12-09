@@ -27,9 +27,8 @@ working directory before running anything.
    checklist. Follow the foundation skill step by step: render every **Message**
    block verbatim — copy it, do not rephrase — and present its choices with this
    host's interactive question control. Run every command from the kit root.
-3. **Stay on foundation setup.** Do not route to Dataverse foundation or
-   onboarding playbooks. Foundation setup owns environment and editable Dev-agent
-   selection, workspace materialization, and setup completion.
+3. **Stay on foundation setup.** Foundation setup owns environment and editable
+   Dev-agent selection, workspace materialization, and setup completion.
 
 ## What setup does (and doesn't)
 

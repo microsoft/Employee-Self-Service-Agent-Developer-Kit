@@ -102,11 +102,11 @@ _REVIEWED_WORKDAY_TOPIC_SUFFIXES = {
             "WorkdayGetVisas",
             "WorkdayManagerCheck",
             "WorkdayOnError",
-            "WorkdaySystemGetCommonExecution",
-            "WorkdaySystemGetRESTExecution",
             "WorkdaySystemGetUserContextV2",
+            "WorkdaySystemReadSOAPExecution",
             "WorkdaySystemRefreshReferenceData",
             "WorkdaySystemSetRuntimeTemplateConfigurations",
+            "WorkdaySystemWriteSOAPExecution",
             "Workdayemployeeupdateemail",
             "Workdayserviceanniversary",
         }
@@ -362,10 +362,19 @@ def _wire_kinds(value: Any) -> Any:
 
 def _without_server_generated_fields(value: Any) -> Any:
     if isinstance(value, dict):
+        ignored_fields = {"diagnostics", "structuredCondition"}
+        expression_text = value.get("expressionText")
+        if (
+            value.get("$kind") == "ValueExpression"
+            and isinstance(expression_text, str)
+            and expression_text.strip()
+        ):
+            # Studio can return a parsed record alongside the authored formula.
+            ignored_fields.add("structuredRecordExpression")
         return {
             key: _without_server_generated_fields(child)
             for key, child in value.items()
-            if key not in {"diagnostics", "structuredCondition"}
+            if key not in ignored_fields
         }
     if isinstance(value, list):
         return [_without_server_generated_fields(child) for child in value]

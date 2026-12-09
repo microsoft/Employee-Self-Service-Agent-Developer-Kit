@@ -38,9 +38,7 @@ FIXTURE_PATH = (
 
 EXPECTED_PROFILES = {
     "workday-da:setup-readiness",
-    "workday-da:dataverse-ready",
     "workday-da:external-prerequisites",
-    "workday-da:package-ready",
     "workday-da:post-runtime",
     "workday-da:post-connection",
     "workday-da:post-agent-wiring",
@@ -99,13 +97,16 @@ def test_validation_context_normalizes_nullable_identifiers() -> None:
     }
 
 
-def test_post_runtime_profile_uses_dataverse_without_run_history() -> None:
-    requirements = registry.profile_requirements(
-        "workday-da:post-runtime"
-    )
+@pytest.mark.parametrize("profile", [
+    "workday-da:post-runtime",
+    "workday-da:post-connection",
+    "workday-da:final",
+])
+def test_native_profiles_do_not_inherit_legacy_client_requirements(profile: str) -> None:
+    requirements = registry.profile_requirements(profile)
 
-    assert requirements.requires_dataverse_endpoint is True
-    assert requirements.clients == frozenset({registry.DATAVERSE})
+    assert requirements.requires_dataverse_endpoint is False
+    assert requirements.clients == frozenset({registry.AGENTBUILDER, registry.CONNECTIVITY})
     assert requirements.pp_admin_flow_required is False
 
 
@@ -263,7 +264,6 @@ def test_final_profile_exactly_matches_boundary_profile_union() -> None:
 
 def test_profile_membership_matches_lifecycle_boundaries() -> None:
     setup = registry.resolve_profile("workday-da:setup-readiness")
-    package = registry.resolve_profile("workday-da:package-ready")
     external = registry.resolve_profile("workday-da:external-prerequisites")
     post_connection = registry.resolve_profile("workday-da:post-connection")
     post_wiring = registry.resolve_profile("workday-da:post-agent-wiring")
@@ -275,17 +275,6 @@ def test_profile_membership_matches_lifecycle_boundaries() -> None:
     }
     assert external is not None
     assert "WD-SEC-003" not in external.checkpoint_ids
-    assert package is not None
-    assert set(package.checkpoint_ids) == {
-        "WD-DA-PKG-001",
-    }
-    dataverse = registry.resolve_profile("workday-da:dataverse-ready")
-    assert dataverse is not None
-    assert set(dataverse.checkpoint_ids) == {
-        "WD-DA-PKG-001",
-        "WD-DA-FLOW-001",
-        "DV-CONN-001",
-    }
     assert post_connection is not None
     assert "WD-REST-002" not in post_connection.checkpoint_ids
     assert post_wiring is not None
@@ -327,16 +316,33 @@ def test_post_connection_profile_runs_real_workday_category() -> None:
 
 
 @pytest.mark.parametrize("target", [
+    "WD-DA-PKG-001",
     "WD-DA-FLOW-001",
     "WD-DA-AUTH-001",
 ])
-def test_runtime_checkpoint_plan_uses_dataverse_inventory(target: str) -> None:
-    plan = registry.transitive_requirements(target)
-    labels = [label for label, _fn in plan.ordered_fns]
+def test_retired_runtime_checkpoint_cannot_be_executed(target: str) -> None:
+    assert registry.resolve(target) is None
+    with pytest.raises(registry.RegistryError):
+        registry.transitive_requirements(target)
 
-    assert registry.DATAVERSE in plan.clients
-    assert "External Systems" not in labels
-    assert "Workday DA" in labels
+
+@pytest.mark.parametrize("profile", [
+    "workday-da:package-ready",
+    "workday-da:dataverse-ready",
+])
+def test_retired_runtime_profile_cannot_be_executed(profile: str) -> None:
+    assert registry.resolve_profile(profile) is None
+    with pytest.raises(registry.RegistryError):
+        registry.profile_requirements(profile)
+
+
+def test_shared_dataverse_check_remains_outside_native_profiles() -> None:
+    plan = registry.transitive_requirements("DV-CONN-001")
+    assert plan.requires_dataverse_endpoint is True
+    assert plan.spec.da.disposition == "legacy"
+    for profile in registry.list_profiles():
+        if profile.name.startswith("workday-da:"):
+            assert "DV-CONN-001" not in profile.checkpoint_ids
 
 
 def test_retired_runtime_evidence_checkpoint_is_not_registered() -> None:

@@ -357,6 +357,7 @@ class _VerifiedClient:
 @pytest.fixture
 def promoted_verification(tmp_path, monkeypatch):
     import workday_connect_agent as agent
+    from agentbuilder import derive_environment_host
     from minimalbot_evaluation import reviewed_workday_topic_schemas
     from tests.conftest import require_validated_mock
     from tests.mocks import agentbuilder_connectivity as ab
@@ -366,7 +367,7 @@ def promoted_verification(tmp_path, monkeypatch):
     source_schema = "gptagent_copilotforemployeeselfservicehr"
     source_identity = {
         "environmentId": "00000000-0000-4000-8000-000000001111",
-        "environmentUrl": "https://source.crm.dynamics.com",
+        "environmentUrl": derive_environment_host("00000000-0000-4000-8000-000000001111", "prod"),
         "tenantId": "00000000-0000-4000-8000-000000002222",
         "agentId": "00000000-0000-4000-8000-000000003333",
         "agentSchemaName": source_schema, "agentSlug": "ess-hr",
@@ -382,7 +383,7 @@ def promoted_verification(tmp_path, monkeypatch):
     target_identity = {
         **source_identity,
         "environmentId": "00000000-0000-4000-8000-000000004444",
-        "environmentUrl": "https://target.crm.dynamics.com",
+        "environmentUrl": derive_environment_host("00000000-0000-4000-8000-000000004444", "prod"),
         "agentId": "00000000-0000-4000-8000-000000005555",
         "sourceAgentId": source_identity["agentId"],
         "agentSchemaName": f"{source_schema}_test", "commitSha": "test123",
@@ -395,7 +396,7 @@ def promoted_verification(tmp_path, monkeypatch):
     }
     state["scope"].update(
         environmentId=target_identity["environmentId"],
-        dataverseUrl=target_identity["environmentUrl"],
+        environmentUrl=target_identity["environmentUrl"],
         entraTenantId=target_identity["tenantId"], ring="prod",
         agent={
             "slug": "ess-hr", "botId": target_identity["agentId"],
@@ -468,7 +469,7 @@ def test_promoted_verification_reads_actual_target_without_local_topic_ids(
             environmentId=source["environmentId"], environmentUrl=source["environmentUrl"],
         )
         state["scope"].update(
-            environmentId=source["environmentId"], dataverseUrl=source["environmentUrl"],
+            environmentId=source["environmentId"], environmentUrl=source["environmentUrl"],
         )
     payload.update(json.loads(json.dumps(payload).replace(old_schema, new_schema)))
     before = foundation_path.read_bytes()
@@ -582,8 +583,8 @@ def test_same_environment_test_completes_native_verification_without_touching_de
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
     store.merge_section("scope", {
-        "environmentId": source["environmentId"], "dataverseUrl": source["environmentUrl"],
-        "entraTenantId": source["tenantId"], "ring": "prod", "packageFlavor": "runtime",
+        "environmentId": source["environmentId"], "environmentUrl": source["environmentUrl"],
+        "entraTenantId": source["tenantId"], "ring": "prod",
         "agent": {
             "slug": source["agentSlug"], "botId": source["agentId"],
             "schemaName": source["agentSchemaName"],
@@ -641,11 +642,10 @@ def test_same_environment_test_completes_native_verification_without_touching_de
         for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
             store.complete_action(phase_id, action, evidence={"outcome": "verified"})
         store.set_phase_status(phase_id, "complete")
-    for action in (
-        "connection-references-bound", "runtime-flows-active",
-        "delegated-authorization-configured",
-    ):
-        store.complete_action("runtime", action, evidence={"outcome": "verified"})
+    store.complete_action("connections", "physical-connections-verified", evidence={
+        "outcome": "verified", "connectionIds": {"workday": "workday-id"},
+    })
+    store.set_phase_status("connections", "complete")
     monkeypatch.setattr(
         controller, "revalidate_active_realm_target",
         lambda root, actual_store: realms.revalidate_active_realm_target(
@@ -657,13 +657,13 @@ def test_same_environment_test_completes_native_verification_without_touching_de
 
     assert controller._record_topic_activation(SimpleNamespace(), store)["verified"]
     assert controller._record_runtime_template_wiring(SimpleNamespace(), store)["verified"]
-    flow_names = model.load_catalog()["packages"]["runtime"]["agentConnectionFlowNames"]
+    attachment_file = tmp_path / "native-binding.json"
+    attachment_file.write_text(json.dumps({
+        "outcome": "maker-confirmed", "botId": target["agentId"],
+        "connectionId": "workday-id", "authenticationMode": "end-user",
+    }), encoding="utf-8")
     assert controller._record_agent_binding(SimpleNamespace(
-        attachment_json=json.dumps({
-            "outcome": "maker-confirmed", "botId": target["agentId"],
-            "flowNames": flow_names,
-            "parameterSharingOutcome": "enabled-for-exposed-connections",
-        }),
+        attachment_file=attachment_file,
     ), store)["verified"]
     completion = controller._record_validation(SimpleNamespace(
         evidence_json=json.dumps({
@@ -1335,9 +1335,6 @@ def test_controller_public_command_and_result_contract_is_stable(
         "record-administrator-evidence",
         "workday-admin-packet",
         "record-workday-admin",
-        "runtime-plan",
-        "runtime-apply",
-        "runtime-approve",
         "record-connections",
         "record-topic-activation",
         "record-runtime-template-wiring",
@@ -1345,8 +1342,6 @@ def test_controller_public_command_and_result_contract_is_stable(
         "record-validation",
         "record-validation-failure",
         "preflight",
-        "prepare-connections",
-        "prepare-connections-approve",
     )
 
     workday_connect._emit("status", {"status": "in-progress"})
@@ -1364,7 +1359,11 @@ def test_controller_public_command_and_result_contract_is_stable(
 
 @pytest.mark.parametrize(
     "command",
-    ("begin-employee-test", "abandon-employee-test"),
+    (
+        "begin-employee-test", "abandon-employee-test",
+        "runtime-plan", "runtime-apply", "runtime-approve",
+        "prepare-connections", "prepare-connections-approve",
+    ),
 )
 def test_retired_employee_test_commands_are_rejected(command: str) -> None:
     import workday_connect
@@ -2289,120 +2288,6 @@ def test_controller_emits_structured_runtime_error_details(
     assert payload["details"] == details
 
 
-def test_authorization_recovery_survives_controller_error_and_later_status(
-    tmp_path, monkeypatch, capsys,
-):
-    import workday_connect
-    import workday_connect_model as model
-    import workday_connect_runtime as runtime
-    from workday_connect_store import WorkdayConnectStore
-
-    store = WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
-            store.complete_action(phase_id, action, evidence={"outcome": "verified"})
-        store.set_phase_status(phase_id, "complete")
-
-    def fail_authorization(_args, active_store):
-        for action in ("connection-references-bound", "runtime-flows-active"):
-            active_store.complete_action("runtime", action, evidence={"outcome": "verified"})
-        raise runtime._authorization_failure("ndx_TeamName_BusinessUnitId")
-
-    monkeypatch.setitem(
-        workday_connect._COMMAND_HANDLERS, "runtime-apply", fail_authorization,
-    )
-    monkeypatch.setattr(sys, "argv", [
-        "workday_connect.py", "--root", str(tmp_path),
-        "runtime-apply", "--plan-hash", "approved",
-    ])
-
-    with pytest.raises(SystemExit) as error:
-        workday_connect.main()
-
-    assert error.value.code == 1
-    payload = json.loads(
-        capsys.readouterr().err.split(workday_connect.ERROR_MARKER, maxsplit=1)[1]
-    )
-    assert payload["details"]["cause"] == "team-name-conflict"
-    resumed = WorkdayConnectStore(tmp_path).status()
-    assert resumed["nextPhaseId"] == "runtime"
-    guidance = resumed["blocker"]["nextAction"]
-    assert "access-team name is already in use" in guidance
-    assert "Refresh the runtime plan" in guidance
-    assert "do not delete, rename, or adopt another agent's records" in guidance
-    assert "Earlier verified runtime stages remain saved" in guidance
-    assert resumed["status"] != "ready"
-    saved = WorkdayConnectStore(tmp_path).load()
-    assert saved["phases"]["runtime"]["status"] == "blocked"
-    assert {
-        item["action"] for item in saved["phases"]["runtime"]["evidence"]
-    } == {"connection-references-bound", "runtime-flows-active"}
-
-
-@pytest.mark.parametrize("failure", ["read-failed", "duplicate-authorization"])
-def test_authorization_preflight_recovery_survives_controller_and_status(
-    tmp_path, monkeypatch, capsys, failure,
-):
-    import requests
-    import workday_connect
-    import workday_connect_model as model
-    import workday_connect_runtime as runtime
-    from workday_connect_store import WorkdayConnectStore
-    from tests.scripts import test_workday_connect_runtime as fixtures
-
-    store = WorkdayConnectStore(tmp_path)
-    store.initialize()
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
-            store.complete_action(phase_id, action, evidence={"outcome": "verified"})
-        store.set_phase_status(phase_id, "complete")
-    before = store.load()
-
-    def fail_preflight(_args, _store):
-        records = fixtures._authorization_records()
-        records["authorizations"] *= 2
-
-        def denied(*_args, **_kwargs):
-            raise requests.HTTPError("403 confidential response body")
-
-        return runtime._authorization_target(
-            "https://org.crm.dynamics.com", "token", "dev", fixtures.BOT_ID,
-            query=denied if failure == "read-failed" else fixtures._query_for(records),
-        )
-
-    monkeypatch.setitem(
-        workday_connect._COMMAND_HANDLERS, "runtime-plan", fail_preflight,
-    )
-    monkeypatch.setattr(sys, "argv", [
-        "workday_connect.py", "--root", str(tmp_path), "runtime-plan",
-    ])
-    with pytest.raises(SystemExit) as error:
-        workday_connect.main()
-
-    assert error.value.code == 1
-    payload = json.loads(
-        capsys.readouterr().err.split(workday_connect.ERROR_MARKER, maxsplit=1)[1]
-    )
-    assert payload["details"]["nextAction"]
-    assert "confidential" not in json.dumps(payload)
-    resumed_store = WorkdayConnectStore(tmp_path)
-    status = resumed_store.status()
-    guidance = status["blocker"]["nextAction"]
-    assert payload["details"]["nextAction"] in guidance
-    assert "No runtime changes were made" in guidance
-    if failure == "read-failed":
-        assert "verify read access" in guidance
-    else:
-        assert "resolve these duplicates" in guidance
-        assert "Do not delete another agent's records" in guidance
-    saved = resumed_store.load()
-    assert status["nextPhaseId"] == "runtime"
-    assert saved["phases"]["runtime"]["status"] == "blocked"
-    for phase_id in ("preflight", "entra", "workday-admin", "connections"):
-        assert saved["phases"][phase_id] == before["phases"][phase_id]
-
-
 def test_record_connections_uses_live_verification(
     tmp_path: Path,
     monkeypatch,
@@ -2423,28 +2308,18 @@ def test_record_connections_uses_live_verification(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    store.complete_action(
-        "connections",
-        "verify-package",
-        evidence={"outcome": "verified"},
-    )
     monkeypatch.setattr(
         workday_connect,
-        "verify_physical_connections",
+        "verify_native_workday_connection",
         lambda *_args, **_kwargs: {
             "makerUsername": "maker@example.com",
             "connectionIds": {
                 "workday": "workday-id",
-                "dataverse": "dataverse-id",
             },
             "connections": [
                 {
                     "connector": "shared_workdaysoap",
                     "displayName": "Workday",
-                },
-                {
-                    "connector": "shared_commondataserviceforapps",
-                    "displayName": "Dataverse",
                 },
             ],
         },
@@ -2464,14 +2339,12 @@ def test_record_connections_uses_live_verification(
     assert result["verified"] is True
     assert connections["status"] == "complete"
     assert connections["completedActions"] == [
-        "verify-package",
         "physical-connections-verified",
     ]
-    assert connections["evidence"][1]["connectionIds"] == {
+    assert connections["evidence"][0]["connectionIds"] == {
         "workday": "workday-id",
-        "dataverse": "dataverse-id",
     }
-    assert connections["evidence"][1]["workdayTarget"] == {
+    assert connections["evidence"][0]["workdayTarget"] == {
         "environmentId": "environment-id",
         "workdayTenant": "contoso",
         "restBaseUrl": "https://example.workday.com/ccx/api",
@@ -2516,28 +2389,18 @@ def test_record_connections_previews_before_target_confirmation(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    store.complete_action(
-        "connections",
-        "verify-package",
-        evidence={"outcome": "verified"},
-    )
     monkeypatch.setattr(
         workday_connect,
-        "verify_physical_connections",
+        "verify_native_workday_connection",
         lambda *_args, **_kwargs: {
             "makerUsername": "maker@example.com",
             "connectionIds": {
                 "workday": "workday-id",
-                "dataverse": "dataverse-id",
             },
             "connections": [
                 {
                     "connector": "shared_workdaysoap",
                     "displayName": "Workday",
-                },
-                {
-                    "connector": "shared_commondataserviceforapps",
-                    "displayName": "Dataverse",
                 },
             ],
         },
@@ -2564,7 +2427,7 @@ def test_record_connections_previews_before_target_confirmation(
         "restBaseUrl": "https://example.workday.com/ccx/api",
         "tenantName": "contoso",
     }
-    assert store.load()["phases"]["connections"]["status"] == "active"
+    assert store.load()["phases"]["connections"]["status"] == "pending"
 
 
 def test_record_agent_binding_completes_only_from_verifier_output(
@@ -2581,7 +2444,6 @@ def test_record_agent_binding_completes_only_from_verifier_output(
         "scope",
         {
             "environmentId": "environment-id",
-            "packageFlavor": "runtime",
             "agent": {
                 "slug": "ess-hr",
                 "botId": "bot-id",
@@ -2601,12 +2463,11 @@ def test_record_agent_binding_completes_only_from_verifier_output(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    for action in (
-        "connection-references-bound",
-        "runtime-flows-active",
-        "delegated-authorization-configured",
-        "runtime-template-configured",
-    ):
+    store.complete_action("connections", "physical-connections-verified", evidence={
+        "outcome": "verified", "connectionIds": {"workday": "workday-id"},
+    })
+    store.set_phase_status("connections", "complete")
+    for action in ("runtime-template-configured",):
         store.complete_action(
             "runtime",
             action,
@@ -2656,13 +2517,8 @@ def test_record_agent_binding_completes_only_from_verifier_output(
             {
                 "outcome": "maker-confirmed",
                 "botId": "bot-id",
-                "flowNames": [
-                    "ESS Workday Runtime",
-                    "ESS Workday Runtime REST Execution",
-                ],
-                "parameterSharingOutcome": (
-                    "enabled-for-exposed-connections"
-                ),
+                "connectionId": "workday-id",
+                "authenticationMode": "end-user",
             }
         ),
         encoding="utf-8",
@@ -2676,7 +2532,6 @@ def test_record_agent_binding_completes_only_from_verifier_output(
     runtime = store.load()["phases"]["runtime"]
     assert result["verified"] is True
     assert observed_profiles == [
-        "workday-da:dataverse-ready",
         "workday-da:post-connection",
         "workday-da:post-agent-wiring",
     ]
@@ -2834,25 +2689,8 @@ def test_record_validation_failure_tracks_maker_authorization_remediation(
         "connections",
         "runtime",
     ):
-        if phase_id == "runtime":
-            store.approve_plan(
-                "runtime",
-                {
-                    "phase": "runtime",
-                    "scope": {"environmentId": "environment-id"},
-                    "actions": ["Configure runtime"],
-                    "flows": [
-                        {"name": "REST", "workflowId": "flow-id"}
-                    ],
-                },
-            )
         for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
             evidence = {"outcome": "verified"}
-            if (
-                phase_id == "runtime"
-                and action == "flow-attachment-confirmed"
-            ):
-                evidence["flowNames"] = ["REST"]
             store.complete_action(
                 phase_id,
                 action,
@@ -2950,7 +2788,7 @@ def test_record_validation_failure_tracks_maker_authorization_remediation(
 
 
 @pytest.mark.parametrize("transport_failure", [False, True])
-def test_runtime_apply_revalidation_failure_does_not_persist_blocker(
+def test_native_runtime_revalidation_failure_does_not_persist_blocker(
     tmp_path: Path,
     monkeypatch,
     capsys,
@@ -3003,9 +2841,7 @@ def test_runtime_apply_revalidation_failure_does_not_persist_blocker(
             "workday_connect.py",
             "--root",
             str(tmp_path),
-            "runtime-apply",
-            "--plan-hash",
-            "unused-after-revalidation-failure",
+            "record-topic-activation",
         ],
     )
 
@@ -3121,17 +2957,8 @@ def test_non_maker_validation_is_explicitly_post_skill(
                 evidence={"outcome": "verified"},
             )
         store.set_phase_status(phase_id, "complete")
-    runtime_plan = {
-        "phase": "runtime",
-        "scope": {"environmentId": "environment-id"},
-        "actions": ["Configure runtime"],
-        "flows": [{"name": "REST", "workflowId": "flow-id"}],
-    }
-    store.approve_plan("runtime", runtime_plan)
     for action in model.PHASE_REQUIRED_ACTIONS["runtime"]:
         evidence = {"outcome": "verified"}
-        if action == "flow-attachment-confirmed":
-            evidence["flowNames"] = ["REST"]
         store.complete_action(
             "runtime",
             action,
@@ -3227,20 +3054,8 @@ def test_maker_success_completes_without_run_history_correlation(
         "connections",
         "runtime",
     ):
-        if phase_id == "runtime":
-            store.approve_plan(
-                "runtime",
-                {
-                    "phase": "runtime",
-                    "scope": {"environmentId": "environment-id"},
-                    "actions": ["Configure runtime"],
-                    "flows": [{"name": "REST", "workflowId": "flow-id"}],
-                },
-            )
         for action in model.PHASE_REQUIRED_ACTIONS[phase_id]:
             evidence = {"outcome": "verified"}
-            if action == "flow-attachment-confirmed":
-                evidence["flowNames"] = ["REST"]
             store.complete_action(
                 phase_id,
                 action,

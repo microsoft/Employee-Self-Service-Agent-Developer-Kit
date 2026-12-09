@@ -59,14 +59,12 @@ The comprehensive selection includes:
 | SN-DA-AUTH-001 | Manual comparison of employee-delegated action sign-in, resource/client identity, short instance name and ServiceNow OIDC employee mapping; Knowledge crawl authentication is separate |
 | SN-DA-TOPIC-001 | Manual inspection of the applicable HRSD or ITSM setup/system topics without guessing native schema/display-name mappings or requiring CEA templates |
 | SN-DA-PORTAL-001 | Manual comparison of Setup Configurations > Set ServiceNow Portal BaseURI with the intended portal root, distinct from connector Instance name |
-| WD-DA-PKG/FLOW/AUTH/TOPIC/WIRING-001 | Existing supported OOB Workday setup inspections when reviewed OOB topics are enabled in full; an explicit setup checkpoint/profile may inspect configuration before activation. Custom connectors alone do not require the OOB package |
-| WD-DA-TOPIC-001 | All seven documented Workday system topics must be present once and active; unused optional employee scenarios need not be enabled. Presence/activation does not prove successful employee execution |
-| WD-DA-TOPIC-001 / WD-DA-WIRING-001 | Native component inspection uses the exact selected-agent snapshot independently of Dataverse access; unrelated package/authorization read limits do not hide observed topic defects |
+| WD-DA-TOPIC-001 | Required native Workday system topics must each be present exactly once and active; an explicit setup checkpoint/profile may inspect configuration before activation. Unused optional employee scenarios need not be enabled. Presence/activation does not prove successful employee execution |
+| WD-DA-WIRING-001 | Native Workday initialization and runtime-configuration wiring, using the exact selected-agent snapshot; unrelated connection-access limitations do not hide observed topic defects |
 | WD-ASSIGN-001 / WD-ENTRA-* / WD-CONN-101/102 | Exact configured Workday Entra application, assignments, exposed scope, resource-bound consent and federation/certificate observations. Cross-system agreement and unsupported signing-option reads remain Manual; no tenant-wide first candidate substitutes for an unconfigured application |
-| WD-CONN-012 / WD-REST-001 / WD-RUN-001 / SN-RUN-001 | Runtime-package plus selected-agent reference bindings, saved REST configuration and recent exact invoked-flow history. These do not certify deployed endpoint agreement or current intended-employee execution |
-| DV-CONN-001 | Enabled OOB Workday runtime Dataverse reference |
-| WD-REST-002 | Development checks the selected local component-map/YAML redirect. Test and Production inspect the exact selected native agent's active User Context setup and Workday UserContextV2 topics and their OnRedirect target, independently of local Development files and Dataverse package reads. Repair in Development and promote; do not push local files into a promoted realm. Neither assertion proves publication or employee runtime success |
-| WD-DA-ATTACH-001 | Manual inspection of both agent connection references, ESS Workday Runtime and ESS Workday Runtime REST Execution, under Settings > Connection Settings > Manage; select the intended Workday connection and enable Allow permission to share parameters on both. Flow authorization is separate; never an automatic pass |
+| WD-CONN-012 / WD-REST-001 / WD-RUN-001 / SN-RUN-001 | Selected native Workday bindings, saved REST configuration, and history of flows actually invoked, when applicable. These do not certify current intended-employee execution |
+| WD-REST-002 | Development checks the selected local component-map/YAML redirect. Test and Production inspect the exact selected native agent's active User Context setup and Workday UserContextV2 topics and their OnRedirect target, independently of local Development files. Repair in Development and promote; do not push local files into a promoted realm. Neither assertion proves publication or employee runtime success |
+| WD-DA-ATTACH-001 | Manual inspection of the selected agent's native Workday connector binding and end-user authentication under Settings > Connection Settings |
 | WD-CONN-AUTH-001 / WD-API-CLIENT-001 / WD-TENANT-001 / WD-SEC-003 | Manual employee-auth, cross-system IDs/endpoints, SAML bearer grant, Workday Owned Scope, the four functional areas and intended employee domain permissions. Public Worker Reports requires Get under Integration Permissions; extra scenario domains remain conditional |
 | WD-REST-001 | Strict saved HTTPS `/ccx/api` structure, without embedded credentials/query/fragment or extra resource suffix. Valid saved syntax remains Manual until compared with the actual deployed Workday connection and tenant |
 | WD-REF-001 / LOCAL-TC-001 | Current OOB runtime-topic or custom reference IDs/labels compared with applicable tenant values; old template-file counting resolves to this shared check. XML-like topic entries are supported; unused reference-data types need no customization |
@@ -380,22 +378,17 @@ not coupled to a Connect lifecycle.
 | Profile                             | Coverage                                                                                                                     |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `workday-da:setup-readiness`        | Live readiness of the selected ESS HR declarative agent and its materialized workspace content                                |
-| `workday-da:package-ready`          | Selected-agent Workday runtime package installation                                                                          |
-| `workday-da:dataverse-ready`        | Workday runtime package, Dataverse workflow inventory, and runtime connection-reference readiness                            |
 | `workday-da:external-prerequisites` | Entra signing, Workday API-client and tenant prerequisites; network attestation remains a separate conditional diagnostic |
-| `workday-da:post-runtime`           | Reviewed runtime-flow inventory                                                                                              |
-| `workday-da:post-connection`        | Connection-reference, delegated authorization, and Workday endpoint readiness                                                |
-| `workday-da:post-agent-wiring`      | Workday topic, wiring, guided flow attachment, and endpoint validation for the selected DA                                   |
-| `workday-da:final`                  | Complete Workday DA readiness contract across all profile boundaries                                                         |
+| `workday-da:post-runtime`           | Native Workday connector-reference bindings                                                                                  |
+| `workday-da:post-connection`        | Native connection binding and Workday endpoint readiness                                                                    |
+| `workday-da:post-agent-wiring`      | Workday topic, wiring, native connector binding, and endpoint validation for the selected DA                                 |
+| `workday-da:final`                  | Complete native Workday readiness across the native boundaries above                                                        |
 
 | ID               | Check                                                                                                                                                                                        | Priority | Method                                                 | Doc Link                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| WD-DA-PKG-001    | Supported Workday runtime package is installed for the selected ESS HR DA                                                                                                                    | Critical | Dataverse solution inventory                           | [workday](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday)               |
-| WD-DA-FLOW-001   | Reviewed Workday runtime flows are present, uniquely identified, and enabled                                                                                                                 | Critical | Dataverse workflow inventory                           | [workday#topics](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday#topics) |
-| WD-DA-AUTH-001   | Runtime flows use the required delegated employee authorization contract                                                                                                                     | Critical | Dataverse workflow and delegated-authorization records | [workday](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday)               |
 | WD-DA-TOPIC-001  | Complete reviewed out-of-box Workday topic inventory is present and active                                                                                                                   | Critical | Native AgentBuilder components API                     | [workday#topics](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday#topics) |
 | WD-DA-WIRING-001 | Conversation Start invokes the reviewed active runtime-template topic immediately before User Context Validate, and User Context does not retain the obsolete nested runtime-template call   | Critical | Native AgentBuilder components API                     | [workday#topics](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday#topics) |
-| WD-DA-ATTACH-001 | Guided attestation that the reviewed Workday flows are attached to the selected ESS HR DA with the required parameter-sharing settings                                                       | High     | Manual Copilot Studio verification                     | [workday](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday)               |
+| WD-DA-ATTACH-001 | Guided confirmation of the selected agent's native Workday connector binding and end-user authentication | High | Manual Copilot Studio verification | [workday](https://learn.microsoft.com/en-us/copilot/microsoft-365/employee-self-service/workday) |
 
 ## 5. Workday Deep Validation (WD-xxx)
 
@@ -668,6 +661,9 @@ check category; it is not an active DA permission gate.
 
 **Notes**
 
+- **Native Workday uses connector bindings and topics.** It does not install
+  solution packages or require a Dataverse connection, cloud-flow activation,
+  or delegated flow authorization.
 - **The Dataverse reference is not a Workday ref.** The simplified family
   fingerprints `ff0df`; the runtime package fingerprints
   `msdyn_sharedworkdaysoap_workdayruntime`. Their corresponding Dataverse

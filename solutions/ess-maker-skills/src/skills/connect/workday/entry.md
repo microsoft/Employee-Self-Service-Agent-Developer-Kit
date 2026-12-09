@@ -24,7 +24,7 @@ integration again.
 ## Verify the active agent
 
 Check whether `.local/config.json` exists before reading it. If it exists,
-resolve `activeAgent` against `agents`, and fall back to the legacy `agent`
+resolve `activeAgent` against `agents`, and fall back to the `agent`
 object only when needed. For a DA agent, also check whether canonical
 `.local/setup/config.json` exists before reading it. A missing `.local`
 directory, missing configuration file, or `Path does not exist` read result
@@ -48,7 +48,7 @@ at entry** below. When a concrete unsupported product is already known, apply
 the product boundaries below before invoking Setup; preparation cannot make
 an unsupported Workday target supported.
 
-Treat these current MOS schemas and legacy DA aliases as Declarative Agents:
+Treat these supported schemas and DA aliases as Declarative Agents:
 
 - `gptagent_copilotforemployeeselfservicehr`
 - `gptagent_copilotforemployeeselfserviceit`
@@ -56,8 +56,7 @@ Treat these current MOS schemas and legacy DA aliases as Declarative Agents:
 - `msdyn_copilotforemployeeselfservicedait`
 
 Also treat another active agent with `releaseLine: "da"` as Declarative.
-Never infer architecture from retired product inventory or the first installed
-agent.
+Resolve architecture from the selected agent's schema and release-line evidence.
 
 For the ESS DA IT Agent, show:
 
@@ -68,7 +67,7 @@ Please contact your administrator.
 
 **End message.**
 
-Stop immediately without creating Workday state or running a package check.
+Stop immediately without creating Workday state or entering a lifecycle.
 
 For another unsupported DA target, show:
 
@@ -85,9 +84,7 @@ For `gptagent_copilotforemployeeselfservicehr`, first satisfy the entry
 prerequisites above. If they are already satisfied, skip Setup entirely even
 when `connect_ready` is false. Then read
 `src/skills/connect/workday/SKILL.md` and follow it. That lifecycle uses
-`WD-DA-PKG-001`. Do not create CEA Workday lifecycle state or run
-`WD-PKG-001`: DA packages share some Workday connection-reference names with
-CEA, so the CEA package fingerprint is not an architecture discriminator.
+native connector, topic, and runtime-wiring checks.
 Preserve explicit Test or Production intent so the lifecycle can run
 promoted-target discovery instead of restarting DEV.
 
@@ -104,8 +101,7 @@ This branch supports DA agents only. CEA Workday Connect is available on the
 
 **End message.**
 
-Stop without running package checks, reading CEA lifecycle state, creating
-Workday state, or changing branches automatically.
+Stop without creating Workday state or changing branches automatically.
 
 ## Prepare missing prerequisites at entry
 
@@ -132,8 +128,8 @@ Connect afterward. Unknown targets and sign-ins still use Setup's normal
 selection and authorization controls; do not silently choose or create an
 agent.
 
-Do not create Workday state, run package installation, or enter a Workday
-phase before preparation succeeds. If setup is blocked, cancelled, or exited,
+Do not create Workday state or enter a Workday phase before preparation
+succeeds. If setup is blocked, cancelled, or exited,
 preserve the original request and show its actual blocker or disposition;
 do not continue Connect or repeatedly invoke Setup.
 
@@ -153,7 +149,6 @@ overwrite state, switch workspace agents, or guess a target.
 ## Workday ownership
 
 All Workday phase guides, guarded actions, administrator workbooks, and the
-state contract live in this provider directory. DA Workday state remains at
-`.local/connect/workday-da/config.json`; reorganizing guidance does not migrate
-or reset it. Foundation agent installation remains in
+state contract live in this provider directory. DA Workday state is stored at
+`.local/connect/workday-da/config.json`. Foundation agent setup is owned by
 `src/skills/foundation-setup/`.

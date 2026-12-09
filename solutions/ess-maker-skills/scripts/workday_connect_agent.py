@@ -522,7 +522,7 @@ def _promoted_verification_runner(
     for observed, expected in (
         (scope.get("environmentId"), identity.get("environmentId")),
         (
-            str(scope.get("dataverseUrl") or "").rstrip("/"),
+            str(scope.get("environmentUrl") or "").rstrip("/"),
             str(identity.get("environmentUrl") or "").rstrip("/"),
         ),
         (scope.get("entraTenantId"), identity.get("tenantId")),

@@ -15,6 +15,7 @@ which ``tests/AGENTS.md`` exempts from the cassette rule.
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -702,6 +703,8 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
 @pytest.mark.parametrize("extra_suffix", [
     "WorkdayEmployeeScenariosHandoff",
     "WorkdaySystemAccessCheck",
+    "WorkdaySystemGetCommonExecution",
+    "WorkdaySystemGetRESTExecution",
 ])
 def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
     tmp_path, extra_suffix,
@@ -756,8 +759,12 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
     schemas = {entry["schemaName"] for entry in resolved}
     assert f"{schema}.topic.EmployeeUpdatePhoneNumber" in schemas
     assert f"{schema}.topic.GetReferenceData" in schemas
+    assert f"{schema}.topic.WorkdaySystemReadSOAPExecution" in schemas
+    assert f"{schema}.topic.WorkdaySystemWriteSOAPExecution" in schemas
     assert f"{schema}.topic.WorkdayEmployeeScenariosHandoff" not in schemas
     assert f"{schema}.topic.WorkdaySystemAccessCheck" not in schemas
+    assert f"{schema}.topic.WorkdaySystemGetCommonExecution" not in schemas
+    assert f"{schema}.topic.WorkdaySystemGetRESTExecution" not in schemas
 
 
 def test_minimalbot_activation_rejects_local_topic_content_changes(
@@ -1245,6 +1252,164 @@ def test_minimalbot_dialog_update_rejects_customized_empty_scaffold(
                 }
             ]
         )
+
+
+def _telemetry_component():
+    return {
+        "$kind": "DialogComponent",
+        "id": "user-context-v2",
+        "schemaName": "contoso.topic.WorkdaySystemGetUserContextV2",
+        "dialog": {
+            "$kind": "AdaptiveDialog",
+            "beginDialog": {
+                "$kind": "OnRedirect",
+                "actions": [{
+                    "$kind": "LogCustomTelemetryEvent",
+                    "id": "logMissingContextEmployeeId",
+                    "eventName": {
+                        "$kind": "StringExpression",
+                        "literalValue": "WorkdayExecutionFailure",
+                    },
+                    "properties": {
+                        "$kind": "ValueExpression",
+                        "expressionText": (
+                            '{Stage: "userContext", '
+                            'FailureReason: "employeeIdMissingOrAmbiguous"}'
+                        ),
+                        "structuredRecordExpression": {
+                            "$kind": "StructuredRecordExpression",
+                            "properties": {
+                                "Stage": {
+                                    "$kind": "ValueExpression",
+                                    "literalValue": "userContext",
+                                },
+                                "FailureReason": {
+                                    "$kind": "ValueExpression",
+                                    "literalValue": "employeeIdMissingOrAmbiguous",
+                                },
+                            },
+                        },
+                    },
+                }],
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("changed_formula", [False, True])
+def test_dialog_readback_compares_formula_not_derived_record(changed_formula):
+    remote = _telemetry_component()
+    expected_dialog = deepcopy(remote["dialog"])
+    expected_dialog["beginDialog"]["actions"][0]["properties"].pop(
+        "structuredRecordExpression"
+    )
+    if changed_formula:
+        remote["dialog"]["beginDialog"]["actions"][0]["properties"][
+            "expressionText"
+        ] = '{Stage: "different"}'
+    expectations = [{
+        "componentId": remote["id"],
+        "schemaName": remote["schemaName"],
+        "dialog": expected_dialog,
+    }]
+    payload = {"botComponentChanges": [{"component": remote}]}
+
+    if changed_formula:
+        with pytest.raises(mbe.MinimalBotEvaluationError, match="verification failed"):
+            mbe.MinimalBotEvaluationClient._verify_dialog_components_payload(
+                expectations, payload,
+            )
+    else:
+        result = mbe.MinimalBotEvaluationClient._verify_dialog_components_payload(
+            expectations, payload,
+        )
+        assert result["verifiedComponents"] == 1
+
+
+@pytest.mark.parametrize("representation", ["structured-only", "empty-formula", "literal"])
+def test_dialog_readback_preserves_authored_record_content(representation):
+    expected = _telemetry_component()
+    properties = expected["dialog"]["beginDialog"]["actions"][0]["properties"]
+    properties.pop("expressionText")
+    if representation == "empty-formula":
+        properties["expressionText"] = ""
+    elif representation == "literal":
+        properties.clear()
+        properties.update({
+            "$kind": "ValueExpression",
+            "literalValue": {
+                "expressionText": "Customer data, not a formula",
+                "structuredRecordExpression": {"value": "original"},
+            },
+        })
+    remote = deepcopy(expected)
+    remote_properties = remote["dialog"]["beginDialog"]["actions"][0]["properties"]
+    if representation == "literal":
+        remote_properties["literalValue"]["structuredRecordExpression"]["value"] = "changed"
+    else:
+        remote_properties["structuredRecordExpression"]["properties"]["Stage"][
+            "literalValue"
+        ] = "changed"
+
+    with pytest.raises(mbe.MinimalBotEvaluationError, match="verification failed"):
+        mbe.MinimalBotEvaluationClient._verify_dialog_components_payload(
+            [{
+                "componentId": expected["id"],
+                "schemaName": expected["schemaName"],
+                "dialog": expected["dialog"],
+            }],
+            {"botComponentChanges": [{"component": remote}]},
+        )
+
+
+@pytest.mark.parametrize("remote_formula_changed", [False, True])
+def test_reviewed_dialog_update_handles_derived_record_without_hiding_conflicts(
+    monkeypatch, remote_formula_changed,
+):
+    client = _mb_client()
+    remote = _telemetry_component()
+    expected_dialog = deepcopy(remote["dialog"])
+    expected_dialog["beginDialog"]["actions"][0]["properties"].pop(
+        "structuredRecordExpression"
+    )
+    desired_dialog = deepcopy(expected_dialog)
+    desired_dialog["beginDialog"]["actions"][0]["eventName"]["literalValue"] = "NewEvent"
+    after = deepcopy(remote)
+    after["dialog"]["beginDialog"]["actions"][0]["eventName"]["literalValue"] = "NewEvent"
+    if remote_formula_changed:
+        remote["dialog"]["beginDialog"]["actions"][0]["properties"][
+            "expressionText"
+        ] = '{Stage: "different"}'
+    reads = iter([
+        {"changeToken": "before", "botComponentChanges": [{"component": remote}]},
+        {"changeToken": "after", "botComponentChanges": [{"component": after}]},
+    ])
+    monkeypatch.setattr(client, "read_components", lambda: next(reads))
+    writes = []
+
+    def request(_method, _url, *, body, operation):
+        writes.append(body)
+        return SimpleNamespace(status_code=200), {}
+
+    monkeypatch.setattr(client, "_request", request)
+    updates = [{
+        "componentId": remote["id"],
+        "schemaName": remote["schemaName"],
+        "expectedDialog": expected_dialog,
+        "dialog": desired_dialog,
+        "requireExpectedDialog": True,
+    }]
+
+    if remote_formula_changed:
+        with pytest.raises(mbe.ComponentEditError, match="changed after the reviewed snapshot"):
+            client.update_dialog_components(updates)
+        assert writes == []
+    else:
+        result = client.update_dialog_components(updates)
+        assert result["verifiedComponents"] == 1
+        assert result["updatedComponents"] == 1
+        assert len(writes) == 1
+        assert writes[0]["botComponentChanges"][0]["component"]["dialog"] == desired_dialog
 
 
 def test_minimalbot_dialog_update_ignores_derived_structured_conditions(

@@ -10,18 +10,18 @@ The only writable lifecycle state is:
 
 `scripts/workday_connect_store.py` owns locking, migration backup and
 invocation, validation, atomic writes, and durable phase transitions.
-`scripts/workday_connect_migrations.py` owns every pure legacy and schema-v2
-through schema-v10 transformation; it never reads or writes the state file.
+`scripts/workday_connect_migrations.py` owns pure state-schema transformations;
+it never reads or writes the state file.
 `scripts/workday_connect_state_policy.py` owns shared pure reset, invalidation,
 and tenant-foundation comparisons used by persistence and migration. Skills
 must use `scripts/workday_connect.py`; they must not edit this file directly
 or create a Markdown state mirror.
 
-## Schema version 12
+## Schema version 13
 
 ```json
 {
-  "schemaVersion": 12,
+  "schemaVersion": 13,
   "provider": "workday",
   "status": "in-progress",
   "activeTargetRealm": "dev",
@@ -51,16 +51,16 @@ or create a Markdown state mirror.
 }
 ```
 
-- `scope` contains exact agent, Dataverse environment, architecture, package,
+- `scope` contains exact native agent, Power Platform environment ID and API host, architecture,
   Entra tenant, and Workday tenant targeting.
 - `activeTargetRealm` selects the DEV, TEST, or PROD lifecycle projected into
   the top-level `scope`, `operators`, `lifecycle`, `phases`, and `status`
-  fields for backward-compatible controller operations.
+  fields used by controller operations.
 - `targets` stores independent DEV, TEST, and PROD identity, deployment
   status, environment, operator, lifecycle, phase, and evidence snapshots.
   TEST and PROD remain `null` until controller-owned AgentBuilder discovery
   proves the promoted sibling, ALM family, supported schema, deployed commit,
-  tenant, and exact environment ID-to-Dataverse URL mapping.
+  tenant, and exact native Power Platform environment identity.
   Product validation requires a supported Dev source. The promoted schema must
   be that canonical schema or the same schema with the exact requested `_test`
   or `_prod` suffix; arbitrary prefix matches and another realm's suffix are
@@ -84,9 +84,8 @@ or create a Markdown state mirror.
   diagnostics; an absent override keeps the clients' existing default.
   The separate `--connect-config` option
   remains a provider-only overlay and cannot retarget the configured agent.
-  Runtime apply converts the CLI workspace root to a filesystem path before
-  revalidating the exact active promoted target; revalidation still precedes
-  every Runtime write.
+  Native binding and topic verification revalidate the exact active promoted
+  target. Promoted topics remain read-only.
 - `identifiers` contains non-secret Entra and Workday identifiers.
 - `endpoints` contains validated non-secret Workday endpoints.
 - `operators` contains safe account and tenant provenance.
@@ -104,7 +103,12 @@ or create a Markdown state mirror.
   errors or customer data.
 - `phases` contains exactly the six controller phases.
 
-Each phase stores status, completed action keys, optional runtime approval,
+Preflight is mandatory and verifies native identity/access, Python, Object
+Model, workspace, and read-only connection API access.
+`connector-binding-confirmed` records the selected Workday connection and
+end-user authentication.
+
+Each phase stores status, completed action keys, optional approval metadata,
 evidence, current blocker, and updated time. The Entra and Workday
 administrator phases also store:
 
@@ -136,9 +140,9 @@ row-by-row instructions and blank **Your tenant values** cells. Edit these
 authored assets directly; do not regenerate them from the shorter controller
 handoff packet. Confirmations must use the successful answers shown beside
 the cells and accepted by the parsers. They remain administrator attestation,
-not independent service verification. Previously issued workbooks with a
-`Worksheet` sheet remain accepted; a workbook containing both answer-sheet
-formats is rejected as ambiguous.
+not independent service verification. Accepted answer-sheet names are
+`Worksheet - Detailed` and `Worksheet`; a workbook containing both is rejected
+as ambiguous.
 
 After structural and secret-material validation, worksheet parsing collects
 independent answer and endpoint errors into the controller error payload's
@@ -183,25 +187,12 @@ dependent state through the existing drift rules.
 - Never persist passwords, client secrets, access or refresh tokens, cookies,
   certificate bodies, private keys, or employee data.
 - Persist account usernames and tenant IDs only as authentication provenance.
-- Controller-owned runtime mutations must carry an exact plan hash.
-- Runtime plans include the active realm, environment, tenant, agent, ALM
-  family, deployed commit, reviewed flows, physical connections, and
-  agent-specific authorization team, exact existing authorization/team IDs,
-  and business unit. Newly assigned IDs for authorization records absent at
-  approval are accepted only after live ownership checks prove the same agent,
-  team name, business unit, and otherwise unchanged plan. This expected creation
-  progress does not require reapproval or discard verified Runtime stages.
-  Explicit approval of that refreshed plan also preserves those stages.
-  Removal or replacement of an existing approved ID, or any other plan drift,
-  still requires a new approval. A valid exact-agent
-  legacy team is reused without renaming. New names include the realm and full
-  canonical BotId. Foreign or ambiguous records block before runtime writes;
-  they are never adopted, deleted, renamed, or relinked.
-- Runtime planning invokes the authorization script once with `-WhatIf` and
-  every reviewed workflow. Runtime apply rereads the promoted AgentBuilder
-  identity, invokes the script once for the realm, and accepts completion only
-  after the script verifies one delegated authorization, one access team, and
-  every flow share.
+- Development topic mutations require a fresh exact-scope dry-run and explicit
+  approval through the corresponding guarded action. Topic activation approval
+  does not authorize content wiring. Reread the live target after each update.
+- Test and Production inherit promoted topic content and state. Revalidate the
+  exact realm, environment, tenant, agent, ALM family, and deployed commit before
+  read-only verification; never repair promoted content with a local push.
 - A relevant scope, identifier, endpoint, or operator change invalidates the
   owning deployment phase and downstream state, evidence, blockers, and
   approvals. It does not delete a previously captured tenant foundation.
@@ -209,9 +200,6 @@ dependent state through the existing drift rules.
   Successful Entra sign-off always requires fresh Workday administrator
   confirmation and a completed workbook, even when it matches
   `tenantFoundation`. Existing healthy settings need confirmation, not changes.
-- On resume, older regular-flow `stored-tenant-foundation` reuse evidence
-  reopens Workday administrator and downstream phases. Entra evidence and the
-  saved foundation are retained; verified promotion reuse remains valid.
 - Tenant-foundation evidence is never reused across a different Entra tenant,
   Workday tenant, application, SAML Service Provider ID, signing certificate,
   or endpoint set.
@@ -243,23 +231,13 @@ dependent state through the existing drift rules.
   evidence exists for every compact required action.
 - Connection discovery uses the foundation configuration's optional
   `agentBuilderApiVersion` for prerequisites, Connections verification, and
-  Runtime preview/apply, as well as readiness profiles. When absent, the native
+  native binding checks, as well as readiness profiles. When absent, the native
   client's default is retained. The transport setting is read without changing
-  foundation identity, saved lifecycle state, or approved Runtime targets.
+  foundation identity, saved lifecycle state, or selected Runtime targets.
 - The provider status becomes `ready` only when all six phases are complete.
 
-Schema-v2 through schema-v11, or legacy row-based state, is backed up to
-`config.pre-v12.json` before one-time migration. Schema-v6 administrator
-evidence is preserved as safe partial evidence, while Entra and downstream
-phases reopen for the expanded directory, application-pairing, federation, and
-least-privilege checks. A previously complete runtime phase is reopened when
-it lacks live Workday runtime-template wiring or topic-activation evidence.
-Schema-v8 package verification evidence moves from Preflight to Connections
-so an existing installation is reused without repeating package installation.
-Schema-v9 completed employee evidence with a valid timezone-qualified
-timestamp is converted to a grandfathered `maker-smoke-test` completion
-record. Schema-v11 `employee-validation` state is renamed to
-`maker-validation`; retired runtime-evidence attempts are discarded and
-resume at Maker validation.
-Legacy Markdown task files, when present, are historical snapshots and are
-never rewritten.
+Before upgrading saved state, the store creates a `config.pre-v13.json`
+backup. Connections, Runtime, and Maker validation reopen for each saved
+target. Applicable administrator evidence and unrelated maker blockers are
+preserved. Readiness requires fresh native connection, topic wiring, binding,
+and maker-scenario verification for each target.

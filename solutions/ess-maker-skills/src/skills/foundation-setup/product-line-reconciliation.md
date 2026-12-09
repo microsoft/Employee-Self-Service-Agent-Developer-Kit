@@ -4,7 +4,10 @@
 
 Run this handoff whenever setup has selected one exact environment and agent, regardless of whether the identity came from a supplied Microsoft Copilot Studio URL, active local setup state, a configured-agent switch, environment candidate selection, MOS creation, or ALM import. Run it once per `(environmentId, agentId)` in one setup invocation and run it again only when that selected identity changes.
 
-This check is read-only. The script exposes independent identity probes and preserves each service result. This skill owns probe ordering, combines the observations, interprets product support, and presents recovery choices. URL shape, query parameters, display names, generic API failures, and environment-level solution presence are not product evidence.
+This check is read-only. Native setup uses the script's native identity probe
+and preserves its service result. This skill interprets product support
+and presents recovery choices. URL shape, query parameters, display names,
+generic API failures, and environment-level solution presence are not product evidence.
 
 ## Use authoritative native evidence
 
@@ -19,27 +22,11 @@ Parse `DA_SETUP_PRODUCT_RECONCILIATION_JSON:` as one native `found` observation,
 
 ## Probe an externally supplied identity
 
-For an identity that was not already proven by a native operation, run both independent probes. The Microsoft Copilot Studio URL's `agentBackend` query value is an ordering hint only:
-
-- `dataverse` means run the Dataverse probe first.
-- `cosmos` means run the native probe first.
-- A missing or unrecognized value means run the Dataverse probe first.
-
-Do not infer product family, existence, support, or ALM enrollment from this hint. Run the second probe even when the first probe returns `found`; two `found` observations must remain distinguishable.
-
-Run the Dataverse probe:
-
-```text
-python scripts/reconcile_setup_agent.py \
-  --probe dataverse \
-  --environment-id "{ENVIRONMENT_ID}" \
-  --agent-id "{AGENT_ID}" \
-  --ring "{RING}"
-```
-
-Append the parent setup skill's confirmed `--account` when available. Append `--dataverse-url` only when the selected environment's exact Dataverse URL is already authoritative setup input. Do not ask the maker for a Dataverse URL solely for this check.
-
-Run the native MinimalBot probe:
+For an identity that was not already proven by a native operation, run the
+native MinimalBot probe. Keep this identity preflight: exact agent identity,
+schema classification, account, environment, and access still must be proven.
+The URL's `agentBackend` hint is not authoritative. Use only the native
+probe below for this setup identity check.
 
 ```text
 python scripts/reconcile_setup_agent.py \
@@ -51,7 +38,7 @@ python scripts/reconcile_setup_agent.py \
 
 Append the parent setup skill's confirmed `--account`, validated `--host`, and `--api-version` values when available.
 
-Parse one `DA_SETUP_PRODUCT_RECONCILIATION_JSON:` result from each command. Preserve `backend`, `outcome`, `stage`, `productFamily`, `productIdentity`, `identity`, and `error` as internal evidence. The native probe first reads the exact agent's component changeset, validates the public JSON `BotEntity.cdsBotId`, and classifies the public JSON `BotEntity.schemaName` without consulting aliases or internal storage properties. The Dataverse probe separately reads only `botid`, `name`, `schemaname`, and `ismanaged`. When either source omits its schema field or returns a null, empty, or invalid value, the result remains `found` but omits `productFamily` and reports `productIdentity.outcome: uncertain` with the source and distinct observation cause. The probe outcomes are:
+Parse one `DA_SETUP_PRODUCT_RECONCILIATION_JSON:` result. Preserve `backend`, `outcome`, `stage`, `productFamily`, `productIdentity`, `identity`, and `error` as internal evidence. The native probe first reads the exact agent's component changeset, validates the public JSON `BotEntity.cdsBotId`, and classifies the public JSON `BotEntity.schemaName` without consulting aliases or internal storage properties. When the native source omits its schema field or returns a null, empty, or invalid value, the result remains `found` but omits `productFamily` and reports `productIdentity.outcome: uncertain` with the distinct observation cause. The probe outcomes are:
 
 - `found` — that identity store returned the exact agent.
 - `not-found` — that exact identity endpoint returned HTTP 404.
@@ -72,19 +59,24 @@ Schema classification is case-insensitive and prefix-based:
 
 Apply the first matching rule:
 
-1. When both probes returned `found`, stop before any realm or ALM operation. Say that both supported identity stores returned an agent for the same ID, so setup cannot safely choose a backend. Preserve both observations; do not select one from the URL hint.
-2. When exactly one probe returned `found`, that observation proves existence and backend even if the other probe returned `not-found`, an access outcome, or an uncertainty outcome. Preserve a backend-hint mismatch as internal evidence, use the backend that actually returned the agent, and do not call the agent missing.
-3. When the authoritative `found` observation has `productIdentity.outcome` equal to `uncertain`, say that the agent was found in that backend but its agent type could not be established. Preserve the schema-identity source, observation, and error internally. Do not call the agent missing or unsupported and do not continue to realm inspection.
-4. For a native `found` DA-GA observation, continue at the next DA-GA setup operation. Only this result makes native ALM realm inspection applicable.
-5. For a Dataverse-only `found` DA-GA observation, stop before native inspection. Say that the agent belongs to the Employee Self-Service DA family but was found only in Dataverse, and this native setup path cannot safely prepare it for local authoring.
-6. For any `found` solution-backed Employee Self-Service observation, follow **Use the compatible kit** below. This includes classic CA and DA-Preview variants.
-7. For any `found` custom or non-empty unknown observation, follow **Unsupported agent** below.
-8. When both probes returned `not-found`, say: **Copilot Studio couldn’t find this agent. We can only inspect agents created by this Microsoft login.**
-9. When neither probe returned `found` and at least one returned `authentication-required`, render the exact-agent message under **Existing-agent discovery and access** in `permission-guidance.md`, then state the endpoint-specific sign-in blocker. Do not claim the agent is missing.
-10. When neither probe returned `found` and at least one returned `access-denied`, render the exact-agent message under **Existing-agent discovery and access** in `permission-guidance.md`, then say: **The current Microsoft login doesn’t have access to this agent. This agent might be owned by a different Microsoft login.** Do not recommend **Environment Maker** as existing-agent access remediation.
-11. Otherwise say: **Copilot Studio couldn’t complete the inspection of this agent. This agent might be owned by a different Microsoft login.** Do not continue to realm inspection.
+1. When the native `found` observation has `productIdentity.outcome: uncertain`, preserve its schema-identity evidence and stop. Say the agent was found but its agent type could not be established. Do not call it missing or unsupported.
+2. For a native `found` DA-GA observation, continue at the next DA-GA setup operation. Only this result makes native ALM realm inspection applicable.
+3. For a native `found` solution-backed Employee Self-Service observation, follow **Use the compatible kit** below. This includes classic CA and DA-Preview variants.
+4. For a native `found` custom or non-empty unknown observation, follow **Unsupported agent** below.
+5. When the native probe returned `not-found`, say: **Copilot Studio couldn’t find this agent. We can only inspect agents created by this Microsoft login.**
+6. For `authentication-required`, render the exact-agent message under **Existing-agent discovery and access** in `permission-guidance.md`, then state the native sign-in blocker. Do not claim the agent is missing.
+7. For `access-denied`, render the exact-agent access message there, then say: **The current Microsoft login doesn’t have access to this agent. This agent might be owned by a different Microsoft login.** Do not recommend **Environment Maker** as existing-agent access remediation.
+8. Otherwise say: **Copilot Studio couldn’t complete the inspection of this agent. This agent might be owned by a different Microsoft login.** Stop before realm inspection and use the recovery choices below.
 
-Rules 1, 3, 5, 7, 8, and 11 use the same recovery choices and routes defined under **Unsupported agent**. Rules 9 and 10 instead present **Use another account**, **Choose a different agent**, **Choose a different environment**, and **Go back**. **Use another account** retains the selected environment, agent, and ring, runs the parent account picker, rerenders **Existing-agent setup**, and then lets the session invoke both reconciliation probes again. For every stopped result, render **Choose the starting point and target environment** as complete, **Verify access and agent identity** as blocked, **Establish an editable Dev agent** and **Materialize the local workspace** as pending, and **Review the setup handoff** as in progress while the recovery choice is pending.
+Rules 1, 4, 5, and 8 use the recovery choices under **Unsupported agent**.
+Rules 6 and 7 instead present **Use another account**, **Choose a different
+agent**, **Choose a different environment**, and **Go back**. **Use another
+account** retains the environment, agent, and ring, runs the parent account
+picker, rerenders **Existing-agent setup**, and reruns the native probe.
+For every stopped result, render **Choose the starting point and target
+environment** as complete, **Verify access and agent identity** as blocked,
+**Establish an editable Dev agent** and **Materialize the local workspace** as
+pending, and **Review the setup handoff** as in progress while recovery is pending.
 
 ## Use the compatible kit
 

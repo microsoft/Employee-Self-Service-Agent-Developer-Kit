@@ -542,25 +542,10 @@ class TestTopicCheckpoints:
 
 
 class TestDaProfilesExcludeCeaSolutionGate:
-    """DA readiness profiles must gate on the DA package check, not the
-    classic (CEA) base-solution check.
-
-    ``ESS-SOLN-001`` only recognizes the CEA solution family, so a GA DA
-    environment (which installs the DA parent + Workday child packages,
-    not the CEA base) would be wrongly marked not-ready. ``WD-DA-PKG-001``
-    is the DA-native solution gate and must be present from the package-ready
-    boundary onward. Regression guard for the PR #327 carry-over finding.
-    """
+    """Keep package gates outside native DA readiness."""
 
     _DA_PROFILES = (
         "workday-da:setup-readiness",
-        "workday-da:package-ready",
-        "workday-da:dataverse-ready",
-        "workday-da:final",
-    )
-    _PACKAGE_GATED_PROFILES = (
-        "workday-da:package-ready",
-        "workday-da:dataverse-ready",
         "workday-da:final",
     )
 
@@ -570,11 +555,11 @@ class TestDaProfilesExcludeCeaSolutionGate:
             assert profile is not None, name
             assert "ESS-SOLN-001" not in profile.checkpoint_ids, name
 
-    def test_da_profiles_carry_the_da_package_gate(self):
-        for name in self._PACKAGE_GATED_PROFILES:
-            profile = registry.resolve_profile(name)
-            assert profile is not None, name
-            assert "WD-DA-PKG-001" in profile.checkpoint_ids, name
+    def test_native_final_does_not_carry_package_gates(self):
+        profile = registry.resolve_profile("workday-da:final")
+        assert profile is not None
+        assert "WD-DA-PKG-001" not in profile.checkpoint_ids
+        assert "ESS-SOLN-001" not in profile.checkpoint_ids
 
     def test_ess_soln_001_still_registered_for_cea_flows(self):
         # Removing it from the DA profiles must not deregister the check;
