@@ -47,6 +47,7 @@ from workday_connect_flightcheck import (
 from workday_connect_preflight import (
     WorkdayConnectPreflightError,
     prepare_connections_package,
+    repair_dataverse_target,
     run_preflight,
 )
 from workday_connect_readiness import (
@@ -300,6 +301,9 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = subparsers.add_parser("preflight")
     preflight.add_argument("--dataverse-url")
     preflight.add_argument("--maker-username")
+    repair = subparsers.add_parser("repair-dataverse-target")
+    for name in ("agent-id", "environment-id", "tenant-id", "ring", "maker-username"):
+        repair.add_argument(f"--{name}", required=True)
     prepare_connections = subparsers.add_parser("prepare-connections")
     prepare_connections.add_argument("--install-plan-hash")
     prepare_connections_approve = subparsers.add_parser(
@@ -1335,6 +1339,18 @@ def _preflight(
     return result
 
 
+def _repair_dataverse_target(
+    args: argparse.Namespace,
+    store: WorkdayConnectStore,
+) -> dict[str, Any]:
+    emit_lifecycle_event({}, {"event": "invoked", "phase": "preflight"})
+    return repair_dataverse_target(
+        Path(args.root), store=store, agent_id=args.agent_id,
+        environment_id=args.environment_id, tenant_id=args.tenant_id,
+        ring=args.ring, maker_username=args.maker_username,
+    )
+
+
 def _prepare_connections(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
@@ -1391,6 +1407,7 @@ _COMMAND_HANDLERS: dict[
     "record-validation": _record_validation,
     "record-validation-failure": _record_validation_failure,
     "preflight": _preflight,
+    "repair-dataverse-target": _repair_dataverse_target,
     "prepare-connections": _prepare_connections,
     "prepare-connections-approve": _prepare_connections_approve,
 }
@@ -1439,7 +1456,10 @@ def main() -> None:
             result = handler(args, store)
         else:
             with store.operation_guard():
-                _ensure_migration_baseline(store)
+                if args.command not in {"preflight", "repair-dataverse-target"}:
+                    store.require_address_recovery_resolved()
+                if args.command != "repair-dataverse-target":
+                    _ensure_migration_baseline(store)
                 result = handler(args, store)
         _emit(args.command, result)
     except (
@@ -1470,6 +1490,11 @@ def main() -> None:
                 remediation = str(getattr(exc, "customer_remediation", "") or "").strip()
                 if remediation:
                     blocker["remediation"] = remediation
+                details = getattr(exc, "details", None)
+                if phase_id == "preflight" and isinstance(details, dict):
+                    recovery = details.get("targetRecovery")
+                    if isinstance(recovery, dict):
+                        blocker["targetRecovery"] = recovery
                 if phase_id == "maker-validation":
                     existing_phase = (
                         store.load().get("phases", {}).get(phase_id, {})
@@ -1487,11 +1512,15 @@ def main() -> None:
                     ):
                         if key in existing_blocker:
                             blocker[key] = existing_blocker[key]
-                store.set_phase_status(
-                    phase_id,
-                    "blocked",
-                    blocker=blocker,
+                preserved = phase_id == "preflight" and store.record_address_recovery(
+                    blocker, maker_username=getattr(args, "maker_username", None),
                 )
+                if not preserved:
+                    store.set_phase_status(
+                        phase_id,
+                        "blocked",
+                        blocker=blocker,
+                    )
             except (
                 OSError,
                 WorkdayConnectModelError,

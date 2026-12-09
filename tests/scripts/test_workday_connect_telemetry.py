@@ -6,6 +6,24 @@
 from __future__ import annotations
 
 
+def test_address_repair_emits_invocation_without_changing_saved_progress(tmp_path, monkeypatch):
+    import workday_connect as controller
+    from workday_connect_store import WorkdayConnectStore
+
+    events = []
+    monkeypatch.setattr(controller, "emit_lifecycle_event", lambda state, event: events.append((state, event)))
+    monkeypatch.setattr(controller, "repair_dataverse_target", lambda *_args, **_kwargs: {"repaired": True})
+    args = controller.build_parser().parse_args([
+        "--root", str(tmp_path), "repair-dataverse-target",
+        "--agent-id", "agent", "--environment-id", "environment",
+        "--tenant-id", "tenant", "--ring", "prod", "--maker-username", "maker@example.com",
+    ])
+    store = WorkdayConnectStore(tmp_path)
+    assert controller._repair_dataverse_target(args, store) == {"repaired": True}
+    assert events == [({}, {"event": "invoked", "phase": "preflight"})]
+    assert not store.config_path.exists()
+
+
 def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
     import adk_telemetry
     import workday_connect_telemetry

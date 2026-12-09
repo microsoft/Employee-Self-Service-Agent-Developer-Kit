@@ -53,6 +53,20 @@ class WorkdayConnectModelError(ValueError):
     """Raised when lifecycle data violates the Workday connect contract."""
 
 
+def environment_id_key(value: Any) -> str:
+    return str(value or "").strip().casefold().removeprefix("default-")
+
+
+def lifecycle_status(phases: Mapping[str, Any]) -> str:
+    if phases["preflight"].get("addressRecovery"):
+        return "in-progress"
+    return (
+        "ready"
+        if all(phase["status"] == "complete" for phase in phases.values())
+        else "in-progress"
+    )
+
+
 class Phase(str, Enum):
     PREFLIGHT = "preflight"
     ENTRA = "entra"
@@ -589,6 +603,8 @@ def _target_deployment_status(
     if state.get("status") == "ready":
         return "ready"
     phases = state.get("phases") or {}
+    if (phases.get("preflight") or {}).get("addressRecovery"):
+        return "blocked"
     if any(
         isinstance(phase, Mapping)
         and phase.get("status") == PhaseStatus.BLOCKED.value
@@ -791,14 +807,7 @@ def _validate_target_state(realm: str, value: Any) -> None:
                 f"'{definition.identifier.value}' cannot be complete before "
                 f"'{definition.prerequisite.value}'."
             )
-    expected_status = (
-        "ready"
-        if all(
-            phase["status"] == PhaseStatus.COMPLETE.value
-            for phase in value["phases"].values()
-        )
-        else "in-progress"
-    )
+    expected_status = lifecycle_status(value["phases"])
     if value["status"] != expected_status:
         raise WorkdayConnectModelError(
             f"Workday target '{realm}' status must be '{expected_status}'."
@@ -1043,6 +1052,26 @@ def _validate_phase_state(phase_id: str, value: Any) -> None:
         raise WorkdayConnectModelError(
             f"Phase '{phase_id}' can contain a blocker only while blocked."
         )
+    recovery = value.get("addressRecovery")
+    if recovery is not None:
+        target = recovery.get("targetRecovery") if isinstance(recovery, dict) else None
+        if (
+            phase_id != "preflight"
+            or value["status"] != PhaseStatus.COMPLETE.value
+            or not isinstance(recovery, dict)
+            or any(
+                not str(recovery.get(key) or "").strip()
+                for key in ("operation", "errorType", "message")
+            )
+            or not isinstance(target, dict)
+            or target.get("kind") != "dataverse-address-refresh"
+            or any(
+                not isinstance(target.get(key), str) or not target[key].strip()
+                for key in ("agentId", "environmentId", "tenantId", "ring", "makerUsername")
+            )
+            or target.get("ring") not in {"prod", "preprod", "test"}
+        ):
+            raise WorkdayConnectModelError("Preflight address recovery has an invalid contract.")
     if not isinstance(value["completedActions"], list) or any(
         not isinstance(action, str) or not action
         for action in value["completedActions"]
@@ -1526,13 +1555,7 @@ def validate_state(state: Any) -> dict[str, Any]:
                 f"Phase '{definition.identifier.value}' cannot be complete "
                 f"before '{definition.prerequisite.value}'."
             )
-    expected_status = (
-        "ready"
-        if all(
-            phase["status"] == PhaseStatus.COMPLETE.value for phase in phases.values()
-        )
-        else "in-progress"
-    )
+    expected_status = lifecycle_status(phases)
     if state.get("status") != expected_status:
         raise WorkdayConnectModelError(
             f"Workday connect status must be '{expected_status}'."
@@ -1555,6 +1578,8 @@ def validate_state(state: Any) -> dict[str, Any]:
 
 def next_phase_id(state: Mapping[str, Any]) -> str | None:
     phases = state["phases"]
+    if phases["preflight"].get("addressRecovery"):
+        return "preflight"
     for definition in PHASE_DEFINITIONS:
         if phases[definition.identifier.value]["status"] != PhaseStatus.COMPLETE.value:
             return definition.identifier.value
@@ -1575,7 +1600,12 @@ def progress_text(state: Mapping[str, Any]) -> str:
     ]
     for index, definition in enumerate(PHASE_DEFINITIONS, start=1):
         status = state["phases"][definition.identifier.value]["status"]
-        if status == PhaseStatus.COMPLETE.value:
+        if (
+            definition.identifier.value == "preflight"
+            and state["phases"]["preflight"].get("addressRecovery")
+        ):
+            label = "Current - address recovery required"
+        elif status == PhaseStatus.COMPLETE.value:
             label = labels[status]
         elif definition.identifier.value == current_phase:
             label = (
@@ -1595,6 +1625,11 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     definition = PHASE_BY_ID[phase_id]
     what_happens = list(definition.what_happens)
+    if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
+        what_happens = [
+            "Refresh the saved Dataverse address for the same Development target and maker.",
+            "Retry Preflight without resetting completed administrator work.",
+        ]
     if phase_id == Phase.RUNTIME.value and state.get("activeTargetRealm") in {
         "test", "prod",
     }:

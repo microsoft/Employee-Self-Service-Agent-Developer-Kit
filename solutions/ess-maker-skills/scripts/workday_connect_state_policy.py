@@ -248,6 +248,7 @@ def discard_legacy_workday_admin_authorization(
 
 
 def reset_phase(phase: dict[str, Any]) -> None:
+    phase.pop("addressRecovery", None)
     administrator = default_administrator_state() if "administrator" in phase else None
     phase.update(
         {

@@ -647,6 +647,20 @@ def test_preflight_recovery_is_limited_to_the_setup_development_foundation() -> 
         assert "show the exact blocker and stop" in guide
 
 
+def test_preflight_url_mismatch_recovery_uses_scoped_repair_not_setup_redo() -> None:
+    text = " ".join(
+        (_WORKDAY_DA / "install-extension.md").read_text(encoding="utf-8").split()
+    )
+    recovery = text.split("## Dataverse address recovery", 1)[1].split("## ", 1)[0]
+    assert "Do not rerun Setup or choose **Redo setup for this agent**" in recovery
+    assert "Do not choose **Add or change an external HR or IT system**" in recovery
+    assert "same agent, environment, ring, and maker" in recovery
+    assert "Do not invoke Setup automatically" in recovery
+    assert "preserve local edits" in recovery
+    assert "workday_connect.py repair-dataverse-target" in recovery
+    assert "completed administrator evidence" in recovery
+
+
 def test_connections_are_proven_before_runtime_apply() -> None:
     text = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
     normalized = " ".join(text.split())
