@@ -1100,7 +1100,14 @@ while not (root / "go").exists():
     if time.monotonic() > deadline:
         raise TimeoutError("worker barrier")
     time.sleep(0.01)
-assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
+if sys.argv[3] == "drain":
+    for _ in range(6):
+        if adk._buffer_flush(adk.resolve_ikey()[0]):
+            break
+    else:
+        raise AssertionError("Concurrent telemetry buffer did not drain.")
+else:
+    assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
 (root / (sys.argv[3] + ".json")).write_text(json.dumps(events), encoding="utf-8")
 """
     command = [
@@ -1117,6 +1124,9 @@ assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
             assert worker.returncode == 0, (stdout, stderr)
         # A later fresh interpreter must honor the persisted start marker too.
         subprocess.run(command + ["later"], check=True, capture_output=True, timeout=30)
+        # A flush sends one snapshot; concurrent followers can remain durably
+        # queued after it. Drain those snapshots before asserting delivery.
+        subprocess.run(command + ["drain"], check=True, capture_output=True, timeout=30)
     finally:
         for worker in workers:
             if worker.poll() is None:
@@ -1882,6 +1892,92 @@ def test_connect_lifecycle_event_normalizes_unbounded_values(captured_post):
     assert data["remediation_id"] == ""
     assert data["correlation_id"] == ""
     assert data["agent_id"] == ""
+
+
+def test_journey_identity_chronology_and_unknown_dimensions(captured_post):
+    kwargs = {
+        "correlation_id": "6f7c8f9c-1234-4abc-9def-0123456789ab",
+        "event_sequence": 9,
+        "event_timestamp": "2026-11-24T08:00:00Z",
+        "journey_started_at": "2026-11-23T08:00:00Z",
+        "environment_id": "7f7c8f9c-1234-4abc-9def-0123456789ab",
+        "validation_realm": "dev",
+        "target_ring": "preprod",
+        "step_id": "servicenow-oidc",
+        "step_index": 4,
+        "step_attempt": 2,
+        "flow_version": 17,
+        "block": True,
+    }
+    adk.emit_connect_lifecycle("phase-completed", **kwargs)
+    first = _last_activity(captured_post)["data"]
+    adk.emit_connect_lifecycle("phase-completed", **kwargs)
+    second = _last_activity(captured_post)["data"]
+    assert first["event_id"] == second["event_id"]
+    assert first["event_timestamp"].startswith("2026-11-24T08:00:00")
+    assert first["journey_started_at"].startswith("2026-11-23T08:00:00")
+    assert first["environment_id"] == kwargs["environment_id"]
+    assert first["step_id"] == "servicenow-oidc"
+    assert first["step_attempt"] == 2
+    assert first["validation_realm"] == "dev"
+    assert first["target_ring"] == "preprod"
+    assert "platform_realm" not in first
+    adk.emit_connect_lifecycle(
+        "blocked", environment_id="secret", step_id="customer input",
+        event_timestamp="2026-11-24", validation_realm="preprod", target_ring="dev", block=True,
+    )
+    unknown = _last_activity(captured_post)["data"]
+    for field in ("environment_id", "step_id", "event_timestamp", "validation_realm", "target_ring", "event_id"):
+        assert unknown[field] == ""
+
+
+def test_auth_emission_does_not_inherit_another_tenant(captured_post):
+    adk.set_identity(tenant_id="7f7c8f9c-1234-4abc-9def-0123456789ab", tenant_name="Cached tenant")
+    adk.emit_auth_attempt(
+        service="agentbuilder", method="interactive", outcome="failure",
+        tenant_id="organizations", error_category="secret text",
+        adk_capability="connect", connector="workday",
+        correlation_id="6f7c8f9c-1234-4abc-9def-0123456789ab",
+        step_id="runtime", validation_realm="test", target_ring="prod",
+        block=True,
+    )
+    data = _last_activity(captured_post)["data"]
+    assert data["tenant_id"] == ""
+    assert data["tenant_name"] == ""
+    assert data["error_category"] == ""
+    assert data["auth_service"] == "agentbuilder"
+    assert data["outcome"] == "failure"
+    assert data["auth_attempt_id"]
+    assert data["adk_capability"] == "connect"
+    assert data["connector"] == "workday"
+    assert data["correlation_id"] == "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    assert data["step_id"] == "runtime"
+    assert data["validation_realm"] == "test"
+    assert data["target_ring"] == "prod"
+
+    adk.emit_auth_attempt(
+        service="agentbuilder", outcome="failure",
+        adk_capability="customer value", connector="customer value",
+        correlation_id="customer value", step_id="customer value",
+        validation_realm="preprod", target_ring="dev", block=True,
+    )
+    invalid = _last_activity(captured_post)["data"]
+    assert invalid["adk_capability"] == "unknown"
+    assert invalid["connector"] == "unknown"
+    assert invalid["correlation_id"] == ""
+    assert invalid["step_id"] == ""
+    assert invalid["validation_realm"] == ""
+    assert invalid["target_ring"] == ""
+
+
+def test_historical_connect_target_does_not_inherit_cached_tenant(captured_post):
+    adk.set_identity(tenant_id="7f7c8f9c-1234-4abc-9def-0123456789ab", tenant_name="Current tenant")
+    adk.emit_connect_lifecycle("abandoned", tenant_id="", block=True)
+    data = _last_activity(captured_post)["data"]
+    assert data["tenant_id"] == ""
+    assert data["tenant_name"] == ""
+    adk.emit_connect_lifecycle("invoked", block=True)
+    assert _last_activity(captured_post)["data"]["tenant_id"] == "7f7c8f9c-1234-4abc-9def-0123456789ab"
 
 
 def test_connect_lifecycle_accepts_bounded_servicenow_remediation(
@@ -3588,7 +3684,7 @@ def test_emit_flightcheck_error_carries_connector(captured_post, monkeypatch):
 
 
 def test_schema_version_bump_records_agent_type_dim():
-    # agent_type is added in 1.7.0 so cubes can version-gate the CA/DA split.
+    # Retain agent_type and script errors alongside the additive journey/auth fields.
     assert adk.SCHEMA_VERSION == "1.9.0"
 
 

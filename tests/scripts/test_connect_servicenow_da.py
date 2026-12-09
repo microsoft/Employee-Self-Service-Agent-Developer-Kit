@@ -7633,9 +7633,9 @@ def test_ready_to_send_messages_are_wrapped_in_one_fenced_block(
         )
         + " this message to your Microsoft Entra administrator to prepare "
         "ServiceNow sign-in.\n\n"
-        "When they reply, paste their response here without secrets. "
-        "We'll use it to prepare the ServiceNow handoff; you don't need to "
-        "interpret the settings.\n\n"
+        "When they reply, answer the questions below without secrets. "
+        "We'll use their answers to prepare the ServiceNow handoff; you "
+        "don't need to interpret the settings.\n\n"
     )
     for technical in (
         "Target agent:",
@@ -7651,16 +7651,14 @@ def test_ready_to_send_messages_are_wrapped_in_one_fenced_block(
     )[0].endswith(
         "We have the Entra values. Send this message to your ServiceNow "
         "administrator to set up employee matching.\n\n"
-        "It includes the values already supplied. When they reply, paste "
-        "their saved-configuration confirmation, **User Claim**, and "
-        "**User Field** here without secrets.\n\n"
+        "It includes the values already supplied. When they reply, answer "
+        "the questions below without secrets.\n\n"
     )
     if plugin is not None:
         assert plugin.split("**Ready-to-send message**")[0].endswith(
             "First, your ServiceNow administrator needs to confirm that this "
             "instance supports the HR scenarios.\n\n"
-            "Send them this message. When they reply, paste their "
-            "confirmation here.\n\n"
+            "Send them this message, then answer the question below.\n\n"
         )
 
 @pytest.mark.parametrize("profile_key", ("hrsd", "itsm"))
@@ -7743,7 +7741,7 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         item["canonicalQuestion"]["header"]
         for item in entra["questions"]
     ] == [
-        "What did your Entra administrator reply?",
+        "What's the Application (client) ID provided?",
     ]
     assert "Selected User Claim" not in json.dumps(entra["questions"])
     assert "non-sensitive reply" in entra["questions"][0]["canonicalQuestion"][
@@ -7753,10 +7751,10 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         canonical = item["canonicalQuestion"]
         arguments = item["askUserArguments"]
         field = arguments["requestedSchema"]["properties"]["response"]
+        assert canonical["card"] is True
         assert arguments["message"] == canonical["header"]
         assert "description" not in field
-        assert field["title"] == canonical["topic"]
-        assert field["title"] != canonical["header"]
+        assert field["title"] == canonical["header"]
         assert arguments["requestedSchema"]["required"] == ["response"]
 
     with snow.product_profile_context(profile_key):
@@ -7870,9 +7868,14 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
             tenant_id=TENANT_ID,
             claim_name="employee_id",
         )
-    assert len(service_now["questions"]) == 1
-    input_card = service_now["questions"][0]
+    assert len(service_now["questions"]) == 2
+    saved_card, input_card = service_now["questions"]
+    assert saved_card["canonicalQuestion"]["card"] is True
+    assert [
+        option["label"] for option in saved_card["canonicalQuestion"]["options"]
+    ] == ["Yes", "No"]
     assert input_card["canonicalQuestion"]["allowFreeformInput"] is True
+    assert input_card["canonicalQuestion"]["card"] is True
     assert "description" not in input_card["askUserArguments"][
         "requestedSchema"
     ]["properties"]["response"]
@@ -7886,7 +7889,10 @@ def test_direct_identity_handoff_uses_authoritative_source_and_adapter(
         ),
     }
     assert "```" not in service_now_completion["ordinaryReply"]["text"]
-    assert service_now_completion["questions"] == []
+    assert len(service_now_completion["questions"]) == 1
+    assert service_now_completion["questions"][0]["canonicalQuestion"][
+        "card"
+    ] is True
     assert recorded_mapping["tokenClaimName"] == "employee_id"
     assert recorded_mapping["serviceNowUserField"] == "u_employee_id"
     assert "savedMappingConfirmed" not in recorded_mapping
@@ -8074,13 +8080,13 @@ def test_direct_identity_handoff_pauses_before_instructions_until_ack(
     assert after_yes["decision"] == "instructions-required"
     assert after_yes["ordinaryReply"]["text"]
     assert after_yes["questions"][0]["canonicalQuestion"]["header"] == (
-        "What did your Entra administrator reply?"
+        "What's the Application (client) ID provided?"
     )
     assert [
         item["canonicalQuestion"]["header"]
         for item in after_client["questions"]
     ] == [
-        "Which claim name did your Entra administrator confirm?",
+        "What's the Claim name provided?",
     ]
     assert after_client["retainedDirectInput"] == {
         "applicationClientId": APP_CLIENT_ID,
@@ -8093,8 +8099,8 @@ def test_direct_identity_handoff_pauses_before_instructions_until_ack(
         "We have the Client ID. Next, we need the "
         "exact claim name your Entra administrator configured for "
         "ServiceNow to use (`email`, `upn`, or a custom claim name).\n\n"
-        "Ask your Entra administrator for that name, or paste the rest of "
-        "their non-sensitive reply. You don't need to resend the Client ID."
+        "Ask your Entra administrator for that name. You don't need to "
+        "resend the Client ID."
     )
     assert APP_CLIENT_ID not in claim_followup
     assert all(
@@ -8105,7 +8111,7 @@ def test_direct_identity_handoff_pauses_before_instructions_until_ack(
     assert same_group_resume["availability"]["acknowledged"] is True
     assert same_group_resume["questions"][0]["canonicalQuestion"][
         "header"
-    ] == "What did your Entra administrator reply?"
+    ] == "What's the Application (client) ID provided?"
     assert same_group_resume["questions"] == after_yes["questions"]
     assert path.read_bytes() == acknowledged_bytes
 
@@ -8605,7 +8611,7 @@ def test_direct_identity_cli_roundtrips_both_admin_stages(
     entra_handoff = json.loads(capsys.readouterr().out)
     assert entra_handoff["questions"][0]["askUserArguments"][
         "message"
-    ] == "What did your Entra administrator reply?"
+    ] == "What's the Application (client) ID provided?"
     assert snow.main(
         [
             "identity-direct-handoff",
@@ -8618,7 +8624,7 @@ def test_direct_identity_cli_roundtrips_both_admin_stages(
     after_client = json.loads(capsys.readouterr().out)
     assert after_client["questions"][0]["askUserArguments"][
         "message"
-    ] == "Which claim name did your Entra administrator confirm?"
+    ] == "What's the Claim name provided?"
     assert snow.main(
         [
             "record-identity-direct",
@@ -10354,7 +10360,7 @@ def test_record_test_untested_is_saved_never_pass_and_resumable(
         )
         assert guidance.endswith(
             "request that should return your real ServiceNow data, then "
-            "tell us whether it returned what you expected."
+            "answer the question below."
         )
         assert "finish without testing" not in guidance
 
@@ -10864,6 +10870,145 @@ def test_record_test_attestation_keeps_legacy_failure_category_compatible(
     )
 
     assert result["failureCategory"] == "permission"
+
+
+def _seed_unrecorded_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> dict[str, Any]:
+    monkeypatch.chdir(tmp_path)
+    components = _components(CONNECTION_ID)
+    state = _seed_passing_test(tmp_path, components)
+    state["evidence"].pop("test")
+    _lifecycle_path(tmp_path).write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr(
+        snow,
+        "_agentbuilder_client",
+        lambda _context: type(
+            "FakeAgentBuilder",
+            (),
+            {"fetch_components": lambda self, _agent_id: components},
+        )(),
+    )
+    return components
+
+
+def test_record_test_fail_records_note_and_breaks_the_retest_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+
+    first = snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="no-answer",
+        failure_note="The agent returned no answer.",
+    )
+
+    assert first["status"] == "failed"
+    assert first["failureCategory"] == "no-answer"
+    assert first["failureNote"] == "The agent returned no answer."
+    assert first["failureCount"] == 1
+    assert "We recorded: no answer: The agent returned no answer." in (
+        first["message"]
+    )
+    assert "Connection Settings" in first["message"]
+    assert "support contact" not in first["message"]
+    assert "ready to try" not in first["message"]
+    recorded = json.loads(_lifecycle_path(tmp_path).read_text("utf-8"))
+    assert recorded["evidence"]["test"]["failureNote"] == (
+        "The agent returned no answer."
+    )
+
+    again = snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="wrong-content",
+    )
+
+    assert again["failureCount"] == 2
+    assert "We can't identify the cause automatically" in again["message"]
+    for needed in ("link to this agent", "UTC time", "conversation ID", "connection"):
+        assert needed in again["message"]
+    assert "Connection Settings" not in again["message"]
+
+
+@pytest.mark.parametrize(
+    "note",
+    (
+        "Reply mentioned jane.doe@example.com.",
+        "See https://example.com/x for details.",
+        "Conversation 00000000-0000-0000-0000-000000000000 failed.",
+        "The agent mentioned case HRC0010023.",
+        "The agent said \"no cases found\".",
+        "Sent to jane doe at contoso dot com.",
+        "Sent to jane [at] contoso [dot] com.",
+        "Host snow01.corp.contoso failed.",
+        "Server 10.12.34.56 answered.",
+        "Token eyJhbGciOiJI.eyJzdWIiOiIx.SflKx failed.",
+        "Request 12345 failed.",
+        "Id deadbeef returned nothing.",
+        "The agent said \u201cno cases\u201d.",
+        "Reply contained\u200bhidden text.",
+        "Used 'jane doe' as the name.",
+        "x" * 141,
+    ),
+)
+def test_record_test_fail_rejects_sensitive_or_long_notes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    note: str,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+    before = _lifecycle_path(tmp_path).read_text("utf-8")
+
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow.record_test_attestation(
+            _context(),
+            prompt_category="list-my-open-hr-cases",
+            result="fail",
+            failure_category=None,
+            failure_note=note,
+        )
+
+    assert _lifecycle_path(tmp_path).read_text("utf-8") == before
+
+
+def test_record_test_note_is_only_allowed_with_a_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow.record_test_attestation(
+            _context(),
+            prompt_category="list-my-open-hr-cases",
+            result="pass",
+            failure_category=None,
+            failure_note="The agent answered correctly.",
+        )
+
+
+def test_current_test_failure_replaces_the_ready_to_test_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _seed_unrecorded_test(monkeypatch, tmp_path)
+    snow.record_test_attestation(
+        _context(),
+        prompt_category="list-my-open-hr-cases",
+        result="fail",
+        failure_category="connector",
+    )
+    state = json.loads(_lifecycle_path(tmp_path).read_text("utf-8"))
+
+    guidance = snow._dev_test_guidance(_context(), state)
+
+    assert "We recorded: connection problem." in guidance
+    assert "Connection Settings" in guidance
 
 
 def test_record_test_requires_current_connection_and_binding_proof(
@@ -13024,19 +13169,19 @@ def test_maker_phase_lead_ins_bridge_context_before_where_and_how(
     assert portal == (
         f"Next, we'll make sure the agent's {audience} {record_noun} links "
         "open in the right employee portal.\n\n"
-        "What is the full HTTPS base URL of your ServiceNow employee "
-        "portal? It may differ from the instance URL, so we won't assume "
-        "`/sp` or `/esc`."
+        "We need the base URL of your ServiceNow employee portal. It may "
+        "differ from the instance URL, so we won't assume `/sp` or `/esc`."
     )
-    assert snow.has_wait_cue(portal)
+    assert not snow.has_wait_cue(portal)
     if profile == "hrsd":
         expected_test = (
             "We're ready to try an HR request.\n\n"
             "In **Employee Self-Service HR's Test pane**, run a request that "
             "should return your real ServiceNow data—for example, **\"Show "
             "my open HR cases,\"** if you have open cases.\n\n"
-            "Come back and tell us what happened and whether it matched what "
-            "you expected. You don't need to paste case contents.\n\n"
+            "Come back and answer the question below about what happened "
+            "and whether it matched what you expected. You don't need to "
+            "paste case contents.\n\n"
             "You can also finish without testing; the integration will "
             "remain untested."
         )
@@ -13046,8 +13191,9 @@ def test_maker_phase_lead_ins_bridge_context_before_where_and_how(
             "In **Employee Self-Service IT's Test pane**, run a request that "
             "should return your real ServiceNow data—for example, **\"Show "
             "my open IT tickets,\"** if you have open tickets.\n\n"
-            "Come back and tell us what happened and whether it matched what "
-            "you expected. You don't need to paste ticket contents.\n\n"
+            "Come back and answer the question below about what happened "
+            "and whether it matched what you expected. You don't need to "
+            "paste ticket contents.\n\n"
             "You can also finish without testing; the integration will "
             "remain untested."
         )
@@ -13119,46 +13265,128 @@ def test_portal_url_ask_is_plain_text_per_setup_mode(
         second = guidance(standard)
 
     assert first.endswith(
-        "What is the full HTTPS base URL of your ServiceNow employee "
-        "portal? It may differ from the instance URL, so we won't assume "
-        "`/sp` or `/esc`."
+        "We need the base URL of your ServiceNow employee portal. It may "
+        "differ from the instance URL, so we won't assume `/sp` or `/esc`."
     )
     assert payroll == (
         f"Next, we'll make sure {audience} {singular} links open in the "
         "employee portal.\n\n"
-        "What is the full HTTPS base URL employees should use for "
-        f"{audience} {plural}?"
+        "We need the base URL employees should use for "
+        f"{audience} {plural}."
     )
     assert existing == (
         f"Next, we'll make sure the agent's {singular} links open in the "
         "employee portal.\n\n"
-        "What is the full HTTPS base URL employees should use for "
-        f"{audience} {plural}? It may differ from the ServiceNow instance "
+        "We need the base URL employees should use for "
+        f"{audience} {plural}. It may differ from the ServiceNow instance "
         "URL."
     )
     assert second == (
         f"Next, we'll make sure the {audience} agent's {singular} links "
         "open in the right employee portal.\n\n"
-        "What is the full HTTPS base URL of the portal employees should "
-        f"use for {audience} {plural}? It may differ from the {other} "
-        "portal."
+        "We need the base URL of the portal employees should use for "
+        f"{audience} {plural}. It may differ from the {other} portal."
     )
     for text in (first, payroll, existing, second):
-        assert snow.has_wait_cue(text)
+        assert not snow.has_wait_cue(text)
         assert "ask_user" not in text
 
 
-def test_portal_url_docs_ask_in_plain_text_not_a_card() -> None:
-    root = snow.SOLUTION_ROOT / "src" / "skills" / "connect"
-    for profile in ("hrsd", "itsm"):
-        text = (
-            root / f"servicenow-da-{profile}" / "actions"
-            / "configure-portal-url.md"
-        ).read_text(encoding="utf-8")
-        assert "plain chat text built by the controller" in text
-        assert "visible-handoff-question:v1 -->" not in text
-        assert "What is the full HTTPS base URL of your ServiceNow" not in text
-        assert "allowFreeformInput\": true" not in text
+def test_portal_url_question_is_a_typed_input_card() -> None:
+    question = snow._portal_url_question()
+    assert question["card"] is True
+    assert question["allowFreeformInput"] is True
+    assert not question.get("options")
+    assert question["header"] == question["question"]
+    adapted = snow.adapt_question_to_ask_user(question)
+    field = adapted["askUserArguments"]["requestedSchema"]["properties"][
+        "response"
+    ]
+    assert field["title"] == question["header"]
+    assert snow._pending_cards({"question": question}) == [question]
+    assert snow._pending_cards({"question": question}, typed=True) == []
+
+
+def test_admin_confirmation_question_is_a_yes_no_card_titled_by_question() -> None:
+    header = (
+        "Has your ServiceNow Administrator confirmed that the instance "
+        "supports the HR scenarios?"
+    )
+    question = snow._admin_confirmation_question(
+        topic="HR prerequisites", header=header
+    )
+    assert question["card"] is True
+    assert [o["label"] for o in question["options"]] == ["Yes", "No"]
+    adapted = snow.adapt_question_to_ask_user(question)
+    field = adapted["askUserArguments"]["requestedSchema"]["properties"][
+        "response"
+    ]
+    assert field["title"] == header
+
+
+def test_identity_stages_ask_input_and_saved_configuration_cards() -> None:
+    entra = [q["canonicalQuestion"] for q in snow._identity_direct_questions("entra")]
+    assert [q["header"] for q in entra] == [
+        "What's the Application (client) ID provided?"
+    ]
+    servicenow = [
+        q["canonicalQuestion"]
+        for q in snow._identity_direct_questions(
+            "servicenow", confirmed_claim_name="email"
+        )
+    ]
+    assert servicenow[0]["header"] == (
+        "Has your ServiceNow Administrator confirmed that the "
+        "configuration is saved?"
+    )
+    assert [o["label"] for o in servicenow[0]["options"]] == ["Yes", "No"]
+    assert all(q["card"] is True for q in entra + servicenow)
+
+
+def test_checklist_leads_with_moving_on_line_except_for_a_failed_step() -> None:
+    contract = _real_contract("servicenow-da-hrsd")
+    items = [
+        {
+            "id": phase["id"],
+            "customerLabel": snow._phase_customer_label(
+                phase["id"], phase["label"]
+            ),
+            "status": "current" if phase["id"] == "test" else "complete-verified",
+        }
+        for phase in contract["phases"]
+    ]
+    with snow.product_profile_context("hrsd"):
+        normal = snow._render_setup_checklist(
+            contract,
+            items,
+            title="Set up ServiceNow HR",
+            first_message=False,
+        )
+        first = snow._render_setup_checklist(
+            contract, items, title="Set up ServiceNow HR"
+        )
+        failed = snow._render_setup_checklist(
+            contract,
+            items,
+            title="Set up ServiceNow HR",
+            current_override=("test", "❌", "Needs attention"),
+            first_message=False,
+        )
+    assert normal.splitlines()[:2] == [
+        "Moving on to Test a ServiceNow request",
+        "",
+    ]
+    assert "Set up ServiceNow HR" not in normal
+    assert "Complete these tasks to finish setup." not in normal
+    assert "- ⬜ Test a ServiceNow request" in normal
+    assert first.splitlines()[:3] == [
+        "**Set up ServiceNow HR**",
+        "",
+        "Complete these tasks to finish setup.",
+    ]
+    assert "Moving on to" not in first
+    assert "Moving on to" not in failed
+    assert "- ❌ Test a ServiceNow request" in failed
 
 
 @pytest.mark.parametrize(
@@ -13526,7 +13754,7 @@ def test_resume_handoff_withholds_preflight_checkpoint_for_pending_instance(
     assert "Progress" not in body
     assert "Connection progress" not in body
     assert "**Phases**" not in body
-    assert "Complete these tasks to finish setup." in (
+    assert "Complete these tasks to finish setup." not in (
         result["transport"]["internal"]["ordinaryReply"]["text"]
     )
     assert result["businessGroupAvailabilityAccepted"] is False
@@ -14682,10 +14910,11 @@ def test_grouped_ordinary_reply_uses_canonical_status_glyphs_without_mutation(
             roles_available=None,
             availability_group_id=None,
             availability_context_sha256=None,
+            first_message=False,
         )
 
     ordinary = transport["internal"]["ordinaryReply"]["text"]
-    assert ordinary.splitlines()[4:] == [
+    assert ordinary.splitlines()[2:] == [
         "- ✅ Confirm HR ServiceNow prerequisites",
         "- ⬜ Confirm Microsoft Entra identity details",
         "- ⬜ Confirm ServiceNow single sign-on and user mapping",
@@ -14769,12 +14998,11 @@ def test_flat_setup_checklist_matches_spec_format_for_both_profiles(
         f"- {'✅' if label in checked else '⬜'} {label}" for label in labels
     ]
     assert text.splitlines() == [
-        f"**{title}**",
-        "",
-        "Complete these tasks to finish setup.",
+        "Moving on to Confirm ServiceNow single sign-on and user mapping",
         "",
         *expected,
     ]
+    assert title not in text
     assert not snow.has_wait_cue(text)
 
 
@@ -14856,7 +15084,10 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             "question"
         ] is None
         plugin_guidance = plugin_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in plugin_guidance
+        assert "Moving on to Confirm HR ServiceNow prerequisites" in (
+            plugin_guidance
+        )
+        assert "Set up ServiceNow HR" not in plugin_guidance
         assert "First, your ServiceNow administrator needs to confirm" in (
             plugin_guidance
         )
@@ -14896,7 +15127,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
         )
         entra_guidance = entra_yes["transport"]["internal"]["ordinaryReply"]["text"]
         # gate() already showed this unchanged checklist, so it is not repeated.
-        assert "Set up ServiceNow HR" in entra_guidance
+        assert "Moving on to " in entra_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-entra-registration.md",
             "does not prove app configuration",
@@ -14949,7 +15180,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=sso["contextIdentitySha256"],
         )
         sso_guidance = sso_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in sso_guidance
+        assert "Moving on to " in sso_guidance
         for technical in _TECHNICAL_CARD_BLOCKS[:4] + (
             "guide-servicenow-oidc.md",
             "Manual evidence does not prove a real employee token",
@@ -14993,7 +15224,7 @@ def test_hr_business_groups_are_distinct_and_maker_group_is_reused(
             availability_context_sha256=maker["contextIdentitySha256"],
         )
         maker_guidance = maker_yes["transport"]["internal"]["ordinaryReply"]["text"]
-        assert "Set up ServiceNow HR" in maker_guidance
+        assert "Moving on to " in maker_guidance
         auth_index = maker_guidance.index("Authentication type")
         resource_index = maker_guidance.index("Resource URI")
         instance_index = maker_guidance.index("Instance name")
@@ -17173,6 +17404,55 @@ def test_main_emits_authentication_marker_before_admin_discovery(
     }
 
 
+def test_auth_attribution_uses_servicenow_journey_and_current_phase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    correlation_id = "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    state_path = tmp_path / "lifecycle.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "telemetry": {"correlationId": correlation_id},
+                "progress": {"currentPhase": {"id": "servicenow-oidc"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(snow, "_lifecycle_state_path", lambda _context: state_path)
+    monkeypatch.setattr(
+        snow.realms,
+        "load_registry",
+        lambda *_args: {"activeTargetRealm": "test"},
+    )
+
+    assert snow._servicenow_auth_attribution(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        }
+    ) == {
+        "adk_capability": "connect",
+        "connector": "servicenow",
+        "correlation_id": correlation_id,
+        "step_id": "servicenow-oidc",
+        "validation_realm": "test",
+        "target_ring": "prod",
+    }
+    assert snow._servicenow_lifecycle_telemetry_state(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        },
+        {"ring": "test"},
+    ) == {
+        "activeTargetRealm": "test",
+        "ring": "prod",
+    }
+
+
 def test_old_receipts_with_retired_source_hash_still_validate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -18071,8 +18351,9 @@ def test_resume_render_block_final_is_grouped_final_text() -> None:
 
 
 def _assert_grouped_phase_view(text: str, contract: dict) -> None:
-    assert text.startswith("**Set up ServiceNow")
-    assert "Complete these tasks to finish setup." in text
+    # Later progress messages carry neither the title nor the lead line.
+    assert not text.startswith("**Set up ServiceNow")
+    assert "Complete these tasks to finish setup." not in text
     for removed in (
         "Connection progress:",
         "**Phases**",
@@ -18335,10 +18616,13 @@ def test_setup_checklist_shows_on_every_resume(
 
         first = resume({"preflight"})
         second = resume({"preflight"})
-        assert title in first
+        assert title not in first
+        assert "Complete these tasks to finish setup." not in first
+        assert "Moving on to " in first
         # A repeated resume still shows the checklist; the model may have
         # skipped the earlier output.
-        assert title in second
+        assert title not in second
+        assert "Moving on to " in second
         assert snow._lifecycle_state_path(context).read_bytes() == (
             lifecycle_before
         )
@@ -18356,14 +18640,71 @@ def test_setup_checklist_shows_on_every_resume(
         changed = resume(
             {"preflight", "plugin-prerequisites", "entra-registration"}
         )
-        assert title in changed
+        assert title not in changed
         assert "✅" in changed
         again = resume(
             {"preflight", "plugin-prerequisites", "entra-registration"}
         )
-        assert title in again
+        assert title not in again
         assert "✅" in again
 
+
+@pytest.mark.parametrize("profile", ["hrsd", "itsm"])
+def test_title_and_lead_appear_only_on_the_first_progress_message(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    profile: str,
+) -> None:
+    product = snow.PRODUCT_PROFILES[profile]
+    context = _profile_context(
+        profile,
+        agent_id="00000000-0000-4000-8000-000000002222",
+        agent_slug="employee-self-service-agent",
+    )
+    context["root"] = tmp_path
+    contract = json.loads(
+        (
+            snow.SOLUTION_ROOT
+            / "src"
+            / "skills"
+            / "connect"
+            / product.provider_key
+            / "contract.json"
+        ).read_text(encoding="utf-8")
+    )
+    contract_path = (
+        tmp_path
+        / "src"
+        / "skills"
+        / "connect"
+        / product.provider_key
+        / "contract.json"
+    )
+    contract_path.parent.mkdir(parents=True, exist_ok=True)
+    contract_path.write_text(json.dumps(contract), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    lead = "Complete these tasks to finish setup."
+    with snow.product_profile_context(profile):
+        title = snow._setup_title()
+        state = snow._state_base(context, _components())
+        state["attested"] = True
+        state["attestedAt"] = "2026-10-29T00:00:00Z"
+        state["acceptedContractRevision"] = contract["contractRevision"]
+        state["phases"] = {
+            phase["id"]: {"status": "pending", "checkpointResults": {}}
+            for phase in contract["phases"]
+        }
+        snow._write_lifecycle_state(context, state)
+        first = snow.resume_handoff(context)
+        second = snow.resume_handoff(context)
+
+    first_text = first["transport"]["internal"]["ordinaryReply"]["text"]
+    second_text = second["transport"]["internal"]["ordinaryReply"]["text"]
+    assert first_text.startswith(f"**{title}**")
+    assert lead in first_text
+    assert "Moving on to" not in first_text
+    assert title not in second_text
+    assert lead not in second_text
 
 def test_record_commands_never_carry_a_checklist_block() -> None:
     result = {

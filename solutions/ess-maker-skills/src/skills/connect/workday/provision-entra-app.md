@@ -213,16 +213,20 @@ by display name alone.
    administrator handoff. Confirm that person has the file plus the displayed
    thumbprint and expiration date. Do not paste the certificate into agent
    chat. The Entra phase is not complete until this transfer is confirmed.
-4. **Keep the two identifiers distinct.** The Workday SAML Service Provider ID
-   is `http://www.workday.com/{workdayTenant}`. The Entra application ID URI is
-   `api://{entraAppId}`. Never copy one into the other field.
+4. **Record the configured Application ID URI.** The Workday SAML Service
+   Provider ID and Entra Application ID URI have different roles; their
+   strings do not have to differ. Copy the exact existing URI from the paired
+   app registration. Do not generate `api://{entraAppId}`, infer an alias,
+   or change working SSO merely to match an example. If the URI is absent or
+   its intended use is unclear, request administrator and connector-owner
+   confirmation; missing evidence is not successful verification.
 5. **Confirm the application pairing.** Match the enterprise application to
    its app registration by the same Application ID. Do not pair by display
    name. Stop on no match or more than one matching app registration.
 6. **Expose the connector scope without replacing existing configuration.**
    Open **App registrations -> the exact Workday application -> Expose an API**.
-   Preserve every unrelated existing scope and authorized client. Set
-   the Application ID URI to `api://{entraAppId}`, add or repair only the
+   Preserve every unrelated existing scope and authorized client. Preserve
+   the configured Application ID URI, add or repair only the
    `user_impersonation` scope, then add authorized client application
    `4e4707ca-5f53-46a6-a819-f7765446e6ff` for that scope.
 7. **Add delegated permissions.** Open **App registrations -> the exact
@@ -252,7 +256,16 @@ contains every required value, location, instruction, and allowed example.
 After `record-entra` succeeds, the Entra app administrator sign-off is complete.
 The next phase must consume the recorded identifiers and transferred
 certificate without asking the maker to re-engage the Entra app administrator.
-Only an explicit controller-detected Entra target change may reopen this phase.
+An explicit controller-detected target change or missing URI provenance in
+older saved state may reopen confirmation. Preserve the saved identifiers and
+valid administrator answers; request only missing confirmation. Downstream
+evidence is retained, but its completion must be revalidated.
+
+The API Hub owner must confirm how `token:ResourceUri` resolves the resource
+and SAML audience for `aad3rdPartySamlWithGenericSecondLegCertificate`,
+including supported HTTP and `api://` alias arrangements. URI syntax and an
+administrator attestation alone do not prove connector compatibility. Do not
+prescribe a new URI arrangement until that contract is confirmed.
 
 After the concise handoff and workbook are shared, ask exactly:
 
@@ -319,7 +332,8 @@ Do not perform a maker-authenticated Graph reread after the maker provides the
 completed workbook path. Role-aware execution will perform those real API
 checks later.
 
-Persist the Application ID, derived `entraAppIdUri`, derived
+Persist the Application ID, administrator-confirmed `entraAppIdUri` with its
+observed value and evidence provenance, derived
 `workdaySamlEntityId`, derived `microsoftEntraIdentifier`, derived
 `entraLoginUrl`, the selected `replyUrl`, and safe certificate metadata. Object
 IDs and the scope GUID are optional future role-aware verification evidence;

@@ -7,7 +7,7 @@ description: Employee Self-Service samples for Microsoft Copilot Studio
 ---
 # Employee Self-Service Samples
 
-Reference samples for the Microsoft Employee Self-Service (ESS) agent built on Microsoft Copilot Studio. Each folder contains topic YAMLs, integration configuration, and supporting documentation that you can import into your environment. Workday DA GA includes a shared template-config setup topic.
+Reference samples for the Microsoft Employee Self-Service (ESS) agent built on Microsoft Copilot Studio. The folders contain topic YAMLs, integration configuration, evaluation test sets, and supporting documentation that you can use in your environment. Workday DA GA includes a shared template-config setup topic.
 
 > Samples are peer to [`solutions/`](../solutions/) and are intended as reference content, not as a supported product. See [SUPPORT.md](../SUPPORT.md).
 
@@ -15,11 +15,14 @@ Reference samples for the Microsoft Employee Self-Service (ESS) agent built on M
 
 | Folder | Description |
 |--------|-------------|
+| [ESSEvaluationSamples/](./ESSEvaluationSamples/) | Starter and templated CSV test sets, reference documents, and guidance for evaluating ESS agents in Copilot Studio. |
 | [Facilities/](./Facilities/) | Facilities management topics — facilities ticket creation, dining menu lookup, dining station search, guest invitations, and vehicle registration. |
 | [ServiceNow/](./ServiceNow/) | ServiceNow integration samples — employee HRSD scenarios such as HR case status lookup. |
 | [Workday/](./Workday/) | DA GA Workday employee and manager scenarios with a shared template-config setup topic. |
 
 ## Using these samples
+
+For evaluation resources, follow the [ESS Evaluation Samples guide](./ESSEvaluationSamples/). For topic samples:
 
 1. Browse to the folder for the scenario you want to enable.
 2. Follow the scenario's configuration instructions. For Workday DA GA, configure the [shared template-config setup topic](./Workday/#set-up-the-shared-configuration-topic) once, then copy the selected `topic.yaml` into your agent.

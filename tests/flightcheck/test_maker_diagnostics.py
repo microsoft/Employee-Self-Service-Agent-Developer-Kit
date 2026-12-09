@@ -3,8 +3,9 @@
 
 """Selected DA CLI and binding regressions replay validated native/dependency captures.
 
-Authentication is stubbed; HTTP contracts come from agentbuilder_readiness.yaml
-and env004_dependencies.yaml. Scalar mutations exercise recorded field types.
+Authentication is stubbed; HTTP contracts come from agentbuilder_readiness.yaml,
+env004_dependencies.yaml.
+Scalar mutations exercise recorded field types.
 Local-file, report and orchestration assertions do not simulate external APIs.
 """
 
@@ -23,7 +24,10 @@ import respx
 import yaml
 
 from tests.conftest import require_validated_mock
-from tests.mocks import graph as graph_mock, powerplatform as powerplatform_mock
+from tests.mocks import (
+    graph as graph_mock,
+    powerplatform as powerplatform_mock,
+)
 
 import setup_existing_da
 from agentbuilder import AgentBuilderClient, ConnectivityClient, derive_environment_host
