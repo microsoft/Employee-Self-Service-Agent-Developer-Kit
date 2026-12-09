@@ -16,7 +16,6 @@ from workday_connect_model import (
     PHASE_REQUIRED_ACTIONS,
     STATE_SCHEMA_VERSION,
     PhaseStatus,
-    WorkdayConnectModelError,
     default_administrator_state,
     default_lifecycle_state,
     default_state,
@@ -24,7 +23,6 @@ from workday_connect_model import (
     synchronize_active_target,
     utc_now,
     validate_state,
-    workday_saml_entity_id,
 )
 from workday_connect_state_policy import (
     discard_legacy_workday_admin_authorization,
@@ -323,13 +321,9 @@ def _migrate_legacy_state(document: Mapping[str, Any]) -> dict[str, Any]:
     app_id_uri = document.get("entraAppIdUri") or document.get("appIdUri")
     if app_id_uri:
         identifiers["entraAppIdUri"] = app_id_uri
-    if scope.get("workdayTenant"):
-        try:
-            identifiers["workdaySamlEntityId"] = workday_saml_entity_id(
-                scope["workdayTenant"]
-            )
-        except WorkdayConnectModelError:
-            pass
+    for key in ("workdaySamlEntityId", "connectorResourceUri"):
+        if document.get(key):
+            identifiers[key] = document[key]
 
     endpoints = state["endpoints"]
     endpoint_map = {

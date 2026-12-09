@@ -169,6 +169,30 @@ def _reject_secret_like_value(value: Any, label: str) -> None:
             _reject_secret_like_value(item, f"{label}[{index}]")
 
 
+def _application_id_uri(value: Any) -> str:
+    text = _safe_nonsecret_text(value, "Application ID URI")
+    try:
+        parsed = urlparse(text)
+    except ValueError as exc:
+        raise WorkdayConnectContractError(
+            "Application ID URI must be a valid absolute URI."
+        ) from exc
+    if (
+        not parsed.scheme
+        or not (parsed.netloc or parsed.path)
+        or any(character.isspace() for character in text)
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise WorkdayConnectContractError(
+            "Record the exact Application ID URI from the selected Workday "
+            "app registration, without credentials, query parameters, or fragments."
+        )
+    return text
+
+
 def _parse_labeled_worksheet(
     worksheet: str,
     *,
@@ -333,6 +357,26 @@ def _administrator_attestation(
     if observed_value is not None:
         result["observedValue"] = observed_value
     return result
+
+
+def _connector_resource_uri(value: Any) -> str:
+    text = _safe_nonsecret_text(value, "Connector resource URI")
+    parsed = urlparse(text)
+    if (
+        parsed.scheme.casefold() not in {"http", "https", "api"}
+        or not parsed.netloc
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(character.isspace() for character in text)
+    ):
+        raise WorkdayConnectContractError(
+            "Connector resource URI must be an absolute HTTP, HTTPS, or api URI "
+            "without credentials, query parameters, or fragments."
+        )
+    return text
 
 
 def _certificate_thumbprint(value: Any, label: str) -> str:

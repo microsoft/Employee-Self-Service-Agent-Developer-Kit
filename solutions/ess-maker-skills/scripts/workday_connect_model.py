@@ -233,16 +233,25 @@ ADMINISTRATOR_SUBSTAGES = (
     "collecting-evidence",
     "evidence-validated",
 )
+ENTRA_OBSERVED_IDENTIFIERS = {
+    "samlIdentifier": "workdaySamlEntityId",
+    "connectorResourceUri": "connectorResourceUri",
+    "applicationIdUri": "entraAppIdUri",
+}
 ADMINISTRATOR_PARTIAL_FIELDS = {
     Phase.ENTRA.value: frozenset(
         {
             "selectedDirectoryId",
             "selectedDirectoryDisplayName",
             "applicationId",
+            "applicationIdUri",
             "applicationDisplayName",
             "applicationObjectId",
             "servicePrincipalId",
             "applicationIdentifierUris",
+            "applicationSamlIdentifiers",
+            "samlIdentifier",
+            "connectorResourceUri",
             "applicationReplyUrls",
             "scopeGuid",
             "replyUrl",
@@ -289,7 +298,9 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
     Phase.ENTRA.value: frozenset(
         {
             "applicationId",
-            "replyUrl",
+            "samlIdentifier",
+            "connectorResourceUri",
+            "applicationIdUri",
             "entraChecks",
             "nameIdSource",
             "samlSigningOption",
@@ -305,6 +316,7 @@ ADMINISTRATOR_REQUIRED_FIELDS = {
             "networkReadinessOutcome",
             "apiClientOutcome",
             "optionalDomains",
+            "signOnRedirectUrl",
         }
     ),
 }
@@ -312,9 +324,9 @@ TENANT_FOUNDATION_REQUIRED_IDENTIFIER_KEYS = frozenset(
     {
         "entraAppId",
         "entraAppIdUri",
+        "connectorResourceUri",
         "microsoftEntraIdentifier",
         "entraLoginUrl",
-        "replyUrl",
         "workdaySamlEntityId",
         "signingCertificate",
         "oauthClientId",
@@ -1261,11 +1273,12 @@ def _validate_phase_state(phase_id: str, value: Any) -> None:
         if field in {
             "functionalAreaScopes",
             "applicationIdentifierUris",
+            "applicationSamlIdentifiers",
             "applicationReplyUrls",
         }:
             if (
                 not isinstance(field_value, list)
-                or not field_value
+                or (not field_value and field != "applicationReplyUrls")
                 or any(
                     not isinstance(item, str) or not item.strip()
                     for item in field_value
@@ -1390,9 +1403,11 @@ def _validate_tenant_foundation(value: Any) -> None:
             raise WorkdayConnectModelError(
                 f"Workday tenantFoundation.scope.{key} is required."
             )
+    # Legacy snapshots can load without a resource; capture and reuse remain strict.
     missing_identifiers = sorted(
         key
         for key in TENANT_FOUNDATION_REQUIRED_IDENTIFIER_KEYS
+        if key != "connectorResourceUri" or key in value["identifiers"]
         if value["identifiers"].get(key) is None or value["identifiers"].get(key) == ""
     )
     if missing_identifiers:

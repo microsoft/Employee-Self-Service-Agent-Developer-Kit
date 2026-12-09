@@ -54,7 +54,7 @@ def test_orchestrator_exposes_exactly_six_customer_phases() -> None:
     assert "setupStatus" not in skill
 
 
-def test_entra_and_workday_identifiers_remain_distinct() -> None:
+def test_entra_and_workday_identifiers_keep_roles_without_forced_formats() -> None:
     entra = (_WORKDAY_DA / "provision-entra-app.md").read_text(
         encoding="utf-8"
     )
@@ -66,15 +66,18 @@ def test_entra_and_workday_identifiers_remain_distinct() -> None:
     )
 
     for text in (entra, tenant, schema):
-        assert "http://www.workday.com/{tenant}" in text or (
-            "http://www.workday.com/{workdayTenant}" in text
-        )
-        assert "api://" in text
+        assert "administrator-confirmed" in text.casefold()
+    assert "do not choose the first or default" in " ".join(entra.split())
+    assert "Never require a tenant-derived value" in tenant
+    assert "no tenant-derived requirement" in schema
     assert (
         "Never select an application by display name alone"
         in " ".join(entra.split())
     )
-    assert "Never alias" in schema or "must never be aliases" in schema
+    assert "their strings may match" in schema
+    assert "no forced prefix" in schema
+    assert "never generate a URI or URI list" in schema
+    assert "administrator-confirmed `entraAppIdUri`" in entra
     assert "entra-handoff" in entra
     assert "workday-admin-packet" in tenant
     assert "--discovery-file" in entra

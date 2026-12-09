@@ -450,6 +450,7 @@ def test_preflight_carries_verified_tenant_into_entra_handoff(
         state,
         {
             "directoryDisplayName": "Contoso",
+            "workdayServiceProviderId": "http://www.workday.com/EXISTING",
             "applications": [
                 {
                     "displayName": "Workday exact",
@@ -461,6 +462,7 @@ def test_preflight_carries_verified_tenant_into_entra_handoff(
                     "identifierUris": [
                         "http://www.workday.com/contoso_impl"
                     ],
+                    "samlIdentifiers": ["http://www.workday.com/EXISTING"],
                 }
             ]
         },

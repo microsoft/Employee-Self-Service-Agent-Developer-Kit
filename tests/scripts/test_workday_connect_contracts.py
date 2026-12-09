@@ -71,6 +71,7 @@ def _state():
                 "00000000-0000-0000-0000-000000000000/saml2"
             ),
             "replyUrl": "https://www.workday.com/saml/acs",
+            "workdaySamlEntityId": "http://www.workday.com/contoso_impl",
         }
     )
     state["phases"]["preflight"]["status"] = "complete"
@@ -79,6 +80,21 @@ def _state():
 
 def _entra_checks():
     return {
+        "connectorResourceUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "http://www.workday.com/contoso_impl",
+        },
+        "samlIdentifier": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "http://www.workday.com/contoso_impl",
+        },
+        "applicationIdUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "api://44444444-4444-4444-4444-444444444444",
+        },
         "samlMode": {
             "outcome": "verified",
             "provenance": "microsoft-graph",
@@ -189,6 +205,109 @@ def _workday_state():
     return state
 
 
+def test_saml_bearer_preserves_non_tenant_identifier_and_multiple_reply_urls():
+    state = _state()
+    verification = _entra_verification(
+        reply_urls=[
+            "https://www.workday.com/saml/acs",
+            "https://example.workday.com/another-acs",
+        ]
+    )
+    verification.pop("replyUrl")
+    verification["checks"]["samlIdentifier"]["observedValue"] = (
+        "http://www.workday.com/EXISTING"
+    )
+    verification["application"]["samlIdentifiers"] = [
+        "http://www.workday.com/other",
+        "http://www.workday.com/EXISTING",
+    ]
+    result = validate_entra_verification(state, verification)
+    state["identifiers"].update(result["identifiers"])
+    assert state["identifiers"]["workdaySamlEntityId"] == (
+        "http://www.workday.com/EXISTING"
+    )
+    assert state["identifiers"]["replyUrls"] == verification["application"]["replyUrls"]
+    assert "replyUrl" not in result["identifiers"]
+    packet = build_workday_admin_packet(state)
+    assert packet["referenceValues"]["serviceProviderId"] == (
+        "http://www.workday.com/EXISTING"
+    )
+    response = _workday_response(
+        enabledServiceProviderId="http://www.workday.com/EXISTING",
+        signOnRedirectUrl="https://myapps.microsoft.com/signin/workday",
+    )
+    confirmed = validate_workday_admin_response(state, response)
+    assert confirmed["evidence"]["signOnRedirectUrl"] == response["signOnRedirectUrl"]
+    partial = validate_administrator_partial_evidence(state, "workday-admin", response)
+    assert partial["validFields"]["enabledServiceProviderId"] == response[
+        "enabledServiceProviderId"
+    ]
+    assert "signOnRedirectUrl" not in partial["fieldErrors"]
+
+
+@pytest.mark.parametrize("observed", [
+    "http://www.workday.com/contoso_impl/",
+    "http://www.workday.com/CONTOSO_IMPL",
+    "http://www.workday.com/other",
+])
+def test_workday_saml_identifier_requires_exact_confirmed_match(observed):
+    with pytest.raises(WorkdayConnectContractError, match="Entra"):
+        validate_workday_admin_response(
+            _workday_state(), _workday_response(enabledServiceProviderId=observed)
+        )
+
+
+def test_saml_bearer_does_not_require_browser_redirect():
+    response = _workday_response()
+    response.pop("signOnRedirectUrl")
+    result = validate_workday_admin_response(_workday_state(), response)
+    assert "signOnRedirectUrl" not in result["evidence"]
+
+
+def test_saml_identifier_does_not_replace_observed_application_uri_evidence():
+    verification = _entra_verification()
+    verification["checks"]["samlIdentifier"]["observedValue"] = (
+        "http://www.workday.com/EXISTING"
+    )
+    verification["application"]["samlIdentifiers"] = [
+        "http://www.workday.com/EXISTING",
+    ]
+    verification["application"]["identifierUris"] = [
+        "http://www.workday.com/EXISTING",
+    ]
+    with pytest.raises(WorkdayConnectContractError, match="Application ID URI.*not present"):
+        validate_entra_verification(_state(), verification)
+
+
+@pytest.mark.parametrize("reply_urls", [[], ["https://example.workday.com/other-acs"]])
+def test_explicit_browser_acs_requires_registered_reply_url(reply_urls):
+    with pytest.raises(WorkdayConnectContractError, match="Reply URL"):
+        validate_entra_verification(
+            _state(), _entra_verification(reply_urls=reply_urls)
+        )
+
+
+def test_bearer_setup_allows_no_reply_urls_without_selecting_browser_acs():
+    verification = _entra_verification(reply_urls=[])
+    verification.pop("replyUrl")
+    result = validate_entra_verification(_state(), verification)
+    assert result["identifiers"]["replyUrls"] == []
+    assert "replyUrl" not in result["identifiers"]
+
+
+@pytest.mark.parametrize("failure", ["missing", "unconfigured", "unproven"])
+def test_entra_saml_identifier_requires_configured_observed_evidence(failure):
+    verification = _entra_verification()
+    if failure == "missing":
+        verification["checks"].pop("samlIdentifier")
+    elif failure == "unconfigured":
+        verification["application"]["samlIdentifiers"] = ["urn:example:different"]
+    else:
+        verification["checks"]["samlIdentifier"].pop("provenance")
+    with pytest.raises(WorkdayConnectContractError, match="samlIdentifier|SAML Identifier"):
+        validate_entra_verification(_state(), verification)
+
+
 def _workday_response(**overrides):
     response = {
         "identityProviderOutcome": "verified-entra-issuer",
@@ -226,7 +345,8 @@ def _workday_response(**overrides):
 
 def _entra_worksheet() -> str:
     return """Application ID: 44444444-4444-4444-4444-444444444444
-Selected Reply URL: https://www.workday.com/saml/acs
+SAML Identifier (Entity ID): http://www.workday.com/contoso_impl
+Reply URLs: https://www.workday.com/saml/acs
 NameID source: user.userPrincipalName
 SAML signing: Sign SAML response and assertion
 Certificate thumbprint (active certificate row): AA11
@@ -236,11 +356,57 @@ Signing certificate: Yes, confirmed
 Authorized connector: Yes, confirmed
 Permissions and consent: Yes, permissions and consent are confirmed
 Employee assignment: Yes, access is confirmed or assignment is not required
+Connector resource URI: http://www.workday.com/contoso_impl
+Application ID URI: api://44444444-4444-4444-4444-444444444444
 """
 
 
+@pytest.mark.parametrize("legacy_label", ["Reply URL", "Selected Reply URL"])
+def test_legacy_reply_url_worksheet_requests_registered_list(legacy_label) -> None:
+    worksheet = _entra_worksheet().replace("Reply URLs:", f"{legacy_label}:")
+    with pytest.raises(WorkdayConnectContractError, match="Reply URLs.*updated workbook"):
+        parse_entra_return_worksheet(_state(), worksheet)
+
+    updated = parse_entra_return_worksheet(_state(), _entra_worksheet())
+    verified = validate_entra_verification(_state(), updated)
+    assert verified["identifiers"]["replyUrls"] == ["https://www.workday.com/saml/acs"]
+
+
+@pytest.mark.parametrize(
+    "mismatched",
+    [
+        ("samlIdentifier",),
+        ("connectorResourceUri",),
+        ("samlIdentifier", "connectorResourceUri"),
+    ],
+)
+def test_partial_entra_identifier_mismatches_preserve_sibling_checks(mismatched) -> None:
+    checks = _entra_checks()
+    fields = {
+        field: checks[field]["observedValue"]
+        for field in ("samlIdentifier", "connectorResourceUri")
+    }
+    for field in mismatched:
+        fields[field] = "https://example.com/different"
+    fields["entraChecks"] = checks
+    result = validate_administrator_partial_evidence(_state(), "entra", fields)
+
+    assert set(result["fieldErrors"]) == set(mismatched)
+    for field in ("samlIdentifier", "connectorResourceUri"):
+        if field in mismatched:
+            assert field not in result["validFields"]
+            assert field not in result["validFields"]["entraChecks"]
+        else:
+            assert result["validFields"][field] == checks[field]["observedValue"]
+            assert field in result["validFields"]["entraChecks"]
+    assert "samlMode" in result["validFields"]["entraChecks"]
+    assert all(field in checks for field in mismatched)
+
+
 def _workday_worksheet() -> str:
-    return """SAML row settings: Yes, all four values match exactly
+    return """SAML row settings: Yes, issuer, SP ID, and SSO URL match exactly
+Workday Service Provider ID: http://www.workday.com/contoso_impl
+Browser sign-on redirect URL: https://www.workday.com/saml/acs
 Certificate: The certificate transferred from the completed Entra handoff
 Certificate expiration: Yes, the expiration date matches exactly
 OAuth client ID: safe-client-id
@@ -382,6 +548,35 @@ def test_checked_in_administrator_workbooks_match_current_contracts() -> None:
         )
 
 
+@pytest.mark.parametrize("path", [ENTRA_ADMIN_WORKBOOK_PATH, WORKDAY_ADMIN_WORKBOOK_PATH])
+def test_administrator_workbook_ignorable_namespaces_are_declared(path: Path) -> None:
+    compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+    with ZipFile(path) as archive:
+        for name in archive.namelist():
+            if not name.endswith(".xml"):
+                continue
+            declared = set()
+            with archive.open(name) as stream:
+                for event, item in ET.iterparse(stream, events=("start-ns", "start")):
+                    if event == "start-ns":
+                        declared.add(item[0])
+                        continue
+                    ignorable = item.get(f"{{{compatibility}}}Ignorable", "").split()
+                    assert set(ignorable) <= declared, (name, set(ignorable) - declared)
+                    break
+
+
+@pytest.mark.parametrize("path", [ENTRA_ADMIN_WORKBOOK_PATH, WORKDAY_ADMIN_WORKBOOK_PATH])
+def test_administrator_workbook_cell_styles_exist(path: Path) -> None:
+    namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(path) as archive:
+        styles = ET.fromstring(archive.read("xl/styles.xml")).find("s:cellXfs", namespace)
+        assert styles is not None
+        worksheet = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+    for cell in worksheet.findall(".//s:sheetData/s:row/s:c", namespace):
+        assert 0 <= int(cell.get("s", "0")) < len(styles), cell.get("r")
+
+
 def test_workday_workbook_requires_client_reuse_or_registration_before_capture() -> None:
     namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with ZipFile(WORKDAY_ADMIN_WORKBOOK_PATH) as archive:
@@ -437,8 +632,24 @@ def _fill_detailed_workbook(path: Path, answers: dict[str, str]) -> None:
 
     def fill(content: bytes) -> bytes:
         worksheet = ET.fromstring(content)
-        for index, answer in enumerate(answers.values(), start=2):
-            row = worksheet.find(f"s:sheetData/s:row[@r='{index}']", namespace)
+        strings = []
+        with ZipFile(path) as archive:
+            if "xl/sharedStrings.xml" in archive.namelist():
+                strings = [
+                    "".join(node.itertext())
+                    for node in ET.fromstring(
+                        archive.read("xl/sharedStrings.xml")
+                    ).findall("s:si", namespace)
+                ]
+        for row in worksheet.findall("s:sheetData/s:row", namespace)[1:]:
+            index = row.get("r")
+            label_cell = row.find(f"s:c[@r='A{index}']", namespace)
+            label = (
+                strings[int(label_cell.find("s:v", namespace).text)]
+                if label_cell.get("t") == "s"
+                else "".join(label_cell.itertext())
+            )
+            answer = answers[label]
             reference = f"E{index}"
             cell = row.find(f"s:c[@r='{reference}']", namespace)
             if cell is None:
@@ -451,6 +662,46 @@ def _fill_detailed_workbook(path: Path, answers: dict[str, str]) -> None:
         return ET.tostring(worksheet, encoding="utf-8", xml_declaration=True)
 
     _rewrite_workbook_member(path, "xl/worksheets/sheet1.xml", fill)
+
+
+@pytest.mark.parametrize("redirect", ["", "https://myapps.microsoft.com/signin/workday"])
+def test_checked_in_workbooks_preserve_existing_saml_and_browser_configuration(
+    tmp_path, redirect,
+):
+    from shutil import copyfile
+
+    entity_id = "http://www.workday.com/EXISTING"
+    replies = ["https://example.workday.com/acs-one", "https://example.workday.com/acs-two"]
+    entra_path = tmp_path / "entra.xlsx"
+    copyfile(ENTRA_ADMIN_WORKBOOK_PATH, entra_path)
+    answers = _worksheet_answers(_entra_worksheet())
+    answers["SAML Identifier (Entity ID)"] = entity_id
+    answers["Reply URLs"] = "\n".join(replies)
+    answers["Connector resource URI"] = "https://example.com/confirmed-resource"
+    _fill_detailed_workbook(entra_path, answers)
+    state = _state()
+    result = validate_entra_verification(
+        state, parse_entra_return_worksheet(state, read_administrator_workbook(entra_path))
+    )
+    state["identifiers"].update(result["identifiers"])
+    assert result["identifiers"]["replyUrls"] == replies
+    assert "replyUrl" not in result["identifiers"]
+    assert result["identifiers"]["connectorResourceUri"] != entity_id
+
+    workday_path = tmp_path / "workday.xlsx"
+    copyfile(WORKDAY_ADMIN_WORKBOOK_PATH, workday_path)
+    answers = _worksheet_answers(_workday_worksheet())
+    answers["Workday Service Provider ID"] = entity_id
+    answers["Browser sign-on redirect URL"] = redirect
+    _fill_detailed_workbook(workday_path, answers)
+    result = validate_workday_admin_response(
+        state,
+        parse_workday_admin_return_worksheet(
+            state, read_administrator_workbook(workday_path)
+        ),
+    )
+    assert result["evidence"]["serviceProviderId"] == entity_id
+    assert result["evidence"].get("signOnRedirectUrl", "") == redirect
 
 
 @pytest.mark.parametrize(
@@ -585,7 +836,7 @@ def test_workday_workbook_returns_choice_and_endpoint_corrections_together() -> 
 
     worksheet = (
         _workday_worksheet()
-        .replace("Yes, all four values match exactly", "No")
+        .replace("Yes, issuer, SP ID, and SSO URL match exactly", "No")
         .replace("/ccx/api\n", "/ccx/api/contoso_impl\n")
         .replace("/ccx/service\n", "/ccx/service/contoso_impl\n")
     )
@@ -832,20 +1083,21 @@ def test_entra_handoff_selects_only_exact_service_provider_id():
         _state(),
         {
             "directoryDisplayName": "Contoso",
+            "workdayServiceProviderId": "http://www.workday.com/contoso_impl",
             "applications": [
                 {
                     "displayName": "Workday wrong",
                     "appId": "11111111-1111-1111-1111-111111111111",
                     "objectId": "22222222-2222-2222-2222-222222222222",
                     "servicePrincipalId": "33333333-3333-3333-3333-333333333333",
-                    "identifierUris": ["http://www.workday.com/contoso_impl_old"],
+                    "samlIdentifiers": ["http://www.workday.com/contoso_impl_old"],
                 },
                 {
                     "displayName": "Workday exact",
                     "appId": "44444444-4444-4444-4444-444444444444",
                     "objectId": "55555555-5555-5555-5555-555555555555",
                     "servicePrincipalId": "66666666-6666-6666-6666-666666666666",
-                    "identifierUris": ["http://www.workday.com/contoso_impl/"],
+                    "samlIdentifiers": ["http://www.workday.com/contoso_impl"],
                 },
             ]
         },
@@ -855,13 +1107,7 @@ def test_entra_handoff_selects_only_exact_service_provider_id():
     assert handoff["identifiers"]["workdaySamlEntityId"] == (
         "http://www.workday.com/contoso_impl"
     )
-    assert handoff["identifiers"]["entraAppIdUri"] == (
-        "api://44444444-4444-4444-4444-444444444444"
-    )
-    assert (
-        handoff["identifiers"]["workdaySamlEntityId"]
-        != (handoff["identifiers"]["entraAppIdUri"])
-    )
+    assert handoff["identifiers"]["entraAppIdUri"] is None
     assert "planHash" not in handoff
 
 
@@ -931,7 +1177,6 @@ def test_entra_handoff_can_request_explicit_creation():
     assert set(handoff["responseForm"]["required"]) == (
         ADMINISTRATOR_REQUIRED_FIELDS["entra"]
     )
-    assert len(handoff["responseForm"]["required"]) == 7
     assert handoff["responseForm"]["collection"]["mode"] == "xlsx-workbook"
     assert handoff["responseForm"]["collection"]["validator"] == (
         "parse_entra_return_worksheet"
@@ -945,7 +1190,7 @@ def test_entra_handoff_can_request_explicit_creation():
         handoff["responseForm"]["note"]
     )
     assert "Basic SAML Configuration" in capture_by_field[
-        "replyUrl"
+        "applicationReplyUrls"
     ]["portalLocation"]
     assert "Unique User Identifier" in capture_by_field[
         "nameIdSource"
@@ -1027,6 +1272,10 @@ def test_entra_customer_labeled_list_needs_no_table_headers() -> None:
     worksheet = """Directory: Workday MSFT DPT6
 Application name: Workday MSFT DPT6
 App ID: d64a50b6-f92c-43af-be17-53132d75b94d
+SAML Identifier (Entity ID): http://www.workday.com/contoso_impl
+Connector resource URI: http://www.workday.com/contoso_impl
+Reply URLs: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
+Application ID URI: http://www.workday.com/contoso_impl
 Reply URL: https://impl.workday.com/microsoft_dpt6/login-saml.htmld
 Name ID source: user.userprincipalname
 SAML signing: Sign SAML response and assertion
@@ -1047,6 +1296,7 @@ Existing configuration: Preserved without changes
         "d64a50b6-f92c-43af-be17-53132d75b94d"
     )
     assert parsed["certificate"]["validTo"] == "2028-06-23"
+    assert parsed["replyUrl"] in parsed["application"]["replyUrls"]
     assert parsed["checks"]["existingScopesPreserved"]["observedValue"] == (
         "preserved"
     )
@@ -1108,6 +1358,7 @@ def test_entra_handoff_reuses_matching_tenant_foundation():
         state,
         {
             "directoryDisplayName": "Contoso",
+            "selectedApplicationId": app_id,
             "applications": [
                 {
                     "displayName": "Workday exact",
@@ -1187,7 +1438,6 @@ def test_entra_verification_accepts_reduced_guided_evidence():
                 "displayName": "Workday exact",
                 "appId": app_id,
             },
-            "replyUrl": "https://www.workday.com/saml/acs",
             "certificate": {
                 "thumbprint": "AA11",
                 "validTo": "2027-01-01T00:00:00Z",
@@ -1205,10 +1455,8 @@ def test_entra_verification_accepts_reduced_guided_evidence():
     assert "scopeGuid" not in result["identifiers"]
     assert "validFrom" not in result["identifiers"]["signingCertificate"]
     assert "certificateValidFrom" not in result["partialEvidence"]
-    assert result["partialEvidence"]["applicationIdentifierUris"] == [
-        "http://www.workday.com/contoso_impl",
-        f"api://{app_id}",
-    ]
+    assert "replyUrl" not in result["identifiers"]
+    assert "applicationIdentifierUris" not in result["partialEvidence"]
 
 
 def test_entra_verification_binds_reply_url_to_graph_evidence():
@@ -1398,9 +1646,9 @@ def test_workday_packet_uses_service_provider_id_not_app_id_uri():
     assert "I'm not sure" in certificate_question["options"]
     identifier_question = packet["issuerConfirmationQuestion"]
     assert "identity-provider SSO service URL" in identifier_question["question"]
-    assert "sign-on redirect URL" in identifier_question["question"]
+    assert "need not equal" in identifier_question["question"]
     assert "http://www.workday.com/contoso_impl" in identifier_question["question"]
-    assert "Yes, all four values match exactly" in identifier_question["options"]
+    assert "Yes, issuer, SP ID, and SSO URL match exactly" in identifier_question["options"]
     assert "expiration date matches exactly" in (
         packet["certificateValidityQuestion"]["options"][0]
     )
@@ -1628,7 +1876,7 @@ def test_workday_labeled_worksheet_rejects_incomplete_or_failed_evidence(
         )
 
 
-def test_workday_packet_rejects_identifier_aliasing():
+def test_workday_packet_accepts_matching_confirmed_identifiers():
     state = _state()
     state["identifiers"].update(
         {
@@ -1641,11 +1889,77 @@ def test_workday_packet_rejects_identifier_aliasing():
         }
     )
 
-    with pytest.raises(WorkdayConnectContractError, match="remain distinct"):
-        build_workday_admin_packet(state)
+    packet = build_workday_admin_packet(state)
+    assert packet["referenceValues"]["entraApplicationIdUri"] == (
+        packet["referenceValues"]["serviceProviderId"]
+    )
 
 
-def test_workday_packet_rejects_tenant_drift():
+@pytest.mark.parametrize(
+    ("uri", "aliases"),
+    [
+        ("http://www.workday.com/contoso_impl", ["http://www.workday.com/contoso_impl"]),
+        ("api://44444444-4444-4444-4444-444444444444",
+         ["api://44444444-4444-4444-4444-444444444444"]),
+        ("https://example.com/workday", ["https://example.com/workday",
+                                        "http://www.workday.com/contoso_impl"]),
+    ],
+)
+def test_entra_uri_verification_preserves_explicit_value_and_aliases(uri, aliases):
+    verification = _entra_verification()
+    verification["application"]["identifierUris"] = aliases
+    verification["checks"]["applicationIdUri"]["observedValue"] = uri
+
+    result = validate_entra_verification(_state(), verification)
+
+    assert result["identifiers"]["entraAppIdUri"] == uri
+    assert result["partialEvidence"]["applicationIdentifierUris"] == aliases
+    assert result["evidence"]["checks"]["applicationIdUri"] == (
+        verification["checks"]["applicationIdUri"]
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "provenance", "wrong-app", "empty-list", "tenant"],
+)
+def test_entra_uri_verification_requires_bound_observed_evidence(failure):
+    verification = _entra_verification()
+    if failure == "missing":
+        verification["checks"].pop("applicationIdUri")
+    elif failure == "provenance":
+        verification["checks"]["applicationIdUri"].pop("provenance")
+    elif failure == "wrong-app":
+        verification["checks"]["applicationIdUri"]["observedValue"] = (
+            "https://example.com/another-application"
+        )
+    elif failure == "empty-list":
+        verification["application"]["identifierUris"] = []
+    else:
+        verification["tenantId"] = "another-tenant"
+
+    with pytest.raises(WorkdayConnectContractError):
+        validate_entra_verification(_state(), verification)
+
+
+def test_partial_uri_cannot_contradict_its_observed_evidence():
+    from workday_connect_administrator_contracts import (
+        validate_administrator_partial_evidence,
+    )
+
+    result = validate_administrator_partial_evidence(_state(), "entra", {
+        "applicationIdUri": "https://example.com/one",
+        "entraChecks": {"applicationIdUri": {
+            "outcome": "confirmed",
+            "provenance": "administrator-attestation",
+            "observedValue": "https://example.com/two",
+        }},
+    })
+    assert "applicationIdUri" in result["fieldErrors"]
+    assert "applicationIdUri" not in result["validFields"]
+    assert "entraChecks" not in result["validFields"]
+
+
+def test_workday_packet_preserves_non_tenant_derived_identifier():
     state = _state()
     state["identifiers"].update(
         {
@@ -1658,8 +1972,10 @@ def test_workday_packet_rejects_tenant_drift():
         }
     )
 
-    with pytest.raises(WorkdayConnectContractError, match="does not match"):
-        build_workday_admin_packet(deepcopy(state))
+    packet = build_workday_admin_packet(deepcopy(state))
+    assert packet["referenceValues"]["serviceProviderId"] == (
+        "http://www.workday.com/other"
+    )
 
 
 def test_workday_admin_response_validates_exact_endpoints():
@@ -1771,8 +2087,8 @@ def test_workday_admin_response_requires_exact_functional_area_scopes():
         ),
         (
             "signOnRedirectUrl",
-            "https://www.workday.com/other/acs",
-            "does not match",
+            "http://example.com/unsafe",
+            "HTTPS",
         ),
     ],
 )
