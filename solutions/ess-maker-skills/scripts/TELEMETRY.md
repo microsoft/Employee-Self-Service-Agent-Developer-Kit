@@ -82,19 +82,161 @@ When adding an event class, or changing the fields in an existing class:
    If access or propagation blocks completion, record an owner and follow-up
    rather than claiming the event is fully onboarded.
 
-For a **single reviewed nonpersonal table**, the following illustrates the
-operation in an authenticated production session using the official
-`Microsoft.DataMap` PowerShell module. Replace the placeholder with the exact
-canonical table URI from the catalog; do not run it for an unreviewed asset.
-Capture the existing tags before writing and compare the readback afterward.
+### Exact asset lookup does not require RDD discovery
+
+A `403` from the resource-discovery / RDD API does **not** establish that
+DataMap tag reads or writes are denied. Discovery and exact-resource tagging
+are separate API operations. Try the supported exact-resource read before
+declaring tagging blocked; do not request broader discovery access merely
+because that optional lookup failed.
+
+Resolve the exact physical catalog location from private deployment records
+or an authorized project owner. The URI shape is:
+
+```text
+https://<physical-cluster-host>/<database>/<table>
+```
+
+`https://kusto.aria.microsoft.com` is the authenticated **query gateway**,
+not the canonical asset host. A `404` for a guessed gateway-based asset URI
+does not prove the table is absent or its canonical asset inaccessible.
+Confirm the table exists using the gateway's database schema, then read the
+physical URI and check the returned `URI`, `Store`, and final
+`Microsoft.ServiceTree` owner against private service inventory. Resolve dev
+and prod independently; do not assume the same physical host for every
+project, region, or future deployment.
+
+Keep physical cluster addresses, ServiceTree IDs, package-feed locations,
+and verification evidence in private operational records. Public examples
+must use placeholders, not actual deployment identifiers.
+
+### Official PowerShell session
+
+Use the official `Microsoft.DataMap` module; the commands below were verified
+with version `1.9.4` in PowerShell 7. Obtain the approved organization-scoped
+package-feed location from internal installation guidance. An incorrect
+project-scoped feed URL can return `FeedIdNotFound` even when the correct
+feed is accessible.
+
+On Windows, the validated session setup loads the Microsoft-signed WAM
+runtime supplied by an installed `Az.Accounts` module. This avoids mistaking
+local broker/assembly-loading errors for denied DataMap permissions. Do not
+download an arbitrary replacement DLL or weaken signature checks.
 
 ```powershell
-$uri = '<canonical Kusto table URI from DataMap>'
-Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+$az = Get-Module -ListAvailable Az.Accounts |
+    Where-Object { Test-Path (Join-Path $_.ModuleBase 'lib\netstandard2.0\msalruntime.dll') } |
+    Sort-Object Version -Descending | Select-Object -First 1
+if (-not $az) { throw 'An installed Az.Accounts WAM runtime is required for this Windows setup.' }
+$broker = Join-Path $az.ModuleBase 'lib\netstandard2.0\msalruntime.dll'
+$signature = Get-AuthenticodeSignature -LiteralPath $broker
+if ($signature.Status -ne 'Valid' -or
+    $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    throw 'Microsoft WAM runtime signature verification failed.'
+}
+[void][System.Runtime.InteropServices.NativeLibrary]::Load($broker)
+Import-Module Microsoft.DataMap -RequiredVersion 1.9.4
+[void][System.Reflection.Assembly]::Load('System.Text.Encodings.Web')
+[void][System.Reflection.Assembly]::Load('System.Text.Json')
+Set-DataMapConnectionSettings -Environment Production
+```
+
+Use normal corporate sign-in. Never print tokens or commit authentication
+state. An optional service-level `Test-UserPermission` check from
+`Microsoft.DataMap.Rbac` is not a substitute for the exact read, actual write,
+and readback. A real exact-resource `403` or write `TAG_ACCESS_EXCEPTION`
+remains an authorization blocker; do not infer success from module setup.
+
+### PipelineInfo_ClientIp: check the value, not just the column name
+
+The presence of `PipelineInfo_ClientIp` alone is **not a reason to block**
+the reviewed ADK nonpersonal classification. The stored Aria pipeline IPv4
+values checked for ADK have their last octet zeroed, rendered as `.000`;
+they are not full client IP addresses. The applicable internal privacy
+guidance treats removal of that octet as removing the individual IP
+identifier. This is different from hashing a full IP or retaining a raw one.
+
+For auth-attempt telemetry, the diagnostic fields are a random auth-attempt
+GUID, GUID-only correlation IDs, bounded authentication outcomes/categories,
+and duration, not a token, user account identifier, or raw exception field.
+Verify that the current stored schema retains those constraints and the
+approved retention. Those checks, together with the verified scrubbed IP
+representation, support the existing ADK System Metadata/OII classification;
+the column name does not introduce a new privacy blocker.
+
+Recheck the current table rather than treating that observation as a promise
+about future data. Run an aggregate-only query through the authenticated
+gateway; do not dump IP values into chat, a PR, or a public issue:
+
+```kusto
+adk_auth_attempt
+| extend ipParts=split(PipelineInfo_ClientIp, ".")
+| extend scrubbedIp=PipelineInfo_ClientIp matches regex @"^\d{1,3}\.\d{1,3}\.\d{1,3}\.000$"
+    and toint(ipParts[0]) between (0 .. 255)
+    and toint(ipParts[1]) between (0 .. 255)
+    and toint(ipParts[2]) between (0 .. 255)
+| summarize rows=count(),
+    populatedIp=countif(isnotempty(PipelineInfo_ClientIp)),
+    scrubbedIp=countif(scrubbedIp),
+    unexpectedIp=countif(isnotempty(PipelineInfo_ClientIp) and not(scrubbedIp))
+```
+
+Replace only the table identifier for another reviewed event class. A
+positive populated count with `unexpectedIp == 0` confirms the checked stored
+values match the known scrubbed format. An empty table or all-empty IP column
+provides no evidence of pipeline scrubbing. Full IPs, IPv6, other unexpected
+representations, new identifying fields, or data outside the approved scope
+require investigation/privacy guidance before applying `NonPersonal`.
+Scrubbed IPs alone do not classify the rest of a table, and this check does
+not establish upstream raw-IP processing or retention.
+
+### Read, tag one reviewed table, and independently verify
+
+After confirming the current schema, classification, and aggregate checks,
+use the authenticated session above. Replace both placeholders using private
+deployment records for the single reviewed table. Do not copy deployment
+identifiers or the resulting snapshots into this public repository.
+
+```powershell
+$uri = '<canonical table URI from private deployment records>'
+$expectedServiceId = '<service owner GUID from private inventory>'
+if ($uri.StartsWith('<') -or $expectedServiceId.StartsWith('<')) {
+    throw 'Replace both placeholders with the reviewed asset and owner first.'
+}
+$before = Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+if ($before.URI -ne $uri -or $before.Store -ne 'Kusto') {
+    throw 'Unexpected catalog asset identity.'
+}
+$owner = @($before.Tags | Where-Object {
+    $_.TagName -eq 'Microsoft.ServiceTree' -and $_.IsFinal -and
+    $_.TagProperties['ServiceId'] -eq $expectedServiceId
+})
+if ($owner.Count -eq 0) { throw 'Expected final ESS ADK ownership is missing.' }
+$conflicts = @($before.Tags | Where-Object {
+    $_.TagName -like 'Privacy.*' -and $_.IsFinal -and
+    $_.TagName -ne 'Privacy.Asset.NonPersonal'
+})
+if ($conflicts.Count -gt 0) { throw 'Review conflicting final privacy classifications first.' }
 Set-DataMapResourceTag -ResourceUri $uri -Store Kusto `
     -TagName Privacy.Asset.NonPersonal -SkipPatternConversion
-Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+$after = Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+$final = @($after.Tags | Where-Object {
+    $_.TagName -eq 'Privacy.Asset.NonPersonal' -and $_.IsFinal -and
+    -not $_.IsInherited -and [string]::IsNullOrEmpty($_.Column) -and
+    [string]::IsNullOrEmpty($_.InnerField)
+})
+if ($after.URI -ne $uri -or $after.Store -ne 'Kusto' -or $final.Count -eq 0) {
+    throw 'Final direct table-level classification was not verified.'
+}
 ```
+
+Save the before/after snapshots privately and compare all original tag IDs,
+properties, and final/inherited flags; preserve ownership, region, residency,
+lineage, and scanner suggestions. Repeat the read in a fresh authenticated
+process before reporting success. A `DataScan.Detection.IPAddress` detector tag
+is not the same as a final `Privacy.Subject.IPAddress` classification; scanner
+suggestions alone also do not override the reviewed scope. Do not delete
+detector tags or replace other tags to silence a concern or force a result.
 
 In the PR, link the internal tracking item containing the classification and
 verification evidence, or an explicitly owned follow-up if the table does not

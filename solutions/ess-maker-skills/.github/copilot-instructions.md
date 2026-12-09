@@ -890,6 +890,13 @@ Before opening a PR, ask:
    `scope="profile:workday-da:post-connection"`? Update the derivation in
    `scripts/flightcheck/telemetry.py` and check the additive emitters in
    `scripts/adk_telemetry.py`.
+5. Does this change add an event class or change stored telemetry fields?
+   Follow `scripts/TELEMETRY.md#privacy-tagging-for-new-event-classes` for
+   DataMap tagging and readback. An RDD discovery denial does not prove that
+   exact-asset reads/writes are denied, and `PipelineInfo_ClientIp` alone does
+   not prove full IPs are stored: verify the canonical asset, approved schema,
+   and aggregate scrubbed-IP representation before deciding whether tagging
+   is blocked. Do not extend `NonPersonal` to unreviewed or identifying data.
 
 If none applies, note "no telemetry impact" in the PR description. If telemetry
 work is deliberately deferred, link the follow-up work item. Never add a
