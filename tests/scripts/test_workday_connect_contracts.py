@@ -542,6 +542,35 @@ def test_checked_in_administrator_workbooks_match_current_contracts() -> None:
         )
 
 
+@pytest.mark.parametrize("path", [ENTRA_ADMIN_WORKBOOK_PATH, WORKDAY_ADMIN_WORKBOOK_PATH])
+def test_administrator_workbook_ignorable_namespaces_are_declared(path: Path) -> None:
+    compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+    with ZipFile(path) as archive:
+        for name in archive.namelist():
+            if not name.endswith(".xml"):
+                continue
+            declared = set()
+            with archive.open(name) as stream:
+                for event, item in ET.iterparse(stream, events=("start-ns", "start")):
+                    if event == "start-ns":
+                        declared.add(item[0])
+                        continue
+                    ignorable = item.get(f"{{{compatibility}}}Ignorable", "").split()
+                    assert set(ignorable) <= declared, (name, set(ignorable) - declared)
+                    break
+
+
+@pytest.mark.parametrize("path", [ENTRA_ADMIN_WORKBOOK_PATH, WORKDAY_ADMIN_WORKBOOK_PATH])
+def test_administrator_workbook_cell_styles_exist(path: Path) -> None:
+    namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(path) as archive:
+        styles = ET.fromstring(archive.read("xl/styles.xml")).find("s:cellXfs", namespace)
+        assert styles is not None
+        worksheet = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+    for cell in worksheet.findall(".//s:sheetData/s:row/s:c", namespace):
+        assert 0 <= int(cell.get("s", "0")) < len(styles), cell.get("r")
+
+
 def test_workday_workbook_requires_client_reuse_or_registration_before_capture() -> None:
     namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with ZipFile(WORKDAY_ADMIN_WORKBOOK_PATH) as archive:
