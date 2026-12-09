@@ -228,6 +228,9 @@ Workday → Entra Admin + Workday Admin).
 ### Native no-Dataverse agent readiness (DA-xxx)
 
 The shared DA route uses the maker scope above, including hybrid agents with Dataverse.
+
+Foundation setup uses the stable `agent-access` and `agent-content` selectors. Integration connection diagnostics use the applicable checkpoints or profiles for the selected agent's active dependencies.
+
 The table below describes retained older narrow-scope behavior;
 its Dev-only authoring admission and candidate-connection fallback are not
 used by DA full diagnostics.

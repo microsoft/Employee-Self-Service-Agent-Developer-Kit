@@ -840,7 +840,8 @@ def test_da_servicenow_skill_uses_shared_lifecycle_and_maker_actions() -> None:
     assert "Show my open HR cases" in test
     assert "record `--result untested`" in test
     assert "--prompt-category list-my-open-hr-cases" in test
-    assert "--failure-category" not in test
+    assert "Maker shares a Test pane screenshot or text" in test
+    assert "--failure-note" in test
     assert "decides pass, fail, or untested" in " ".join(test.split())
     assert "Do not require a non-empty" not in test
     assert "automatically treat" not in test
@@ -1192,7 +1193,8 @@ def test_da_servicenow_itsm_skill_uses_isolated_shared_lifecycle() -> None:
     assert "empty result or an error" not in test
     assert "`--result empty`" in test
     assert "`--result untested`" in test
-    assert "--failure-category" not in test
+    assert "Maker shares a Test pane screenshot or text" in test
+    assert "--failure-note" in test
     assert "decides pass, fail, or untested" in " ".join(test.split())
     assert "Do not require a non-empty" not in test
     assert "automatically treat" not in test

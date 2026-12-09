@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import requests
 
 from .runner import BLOCK_REASON_CHECKPOINT_CONTRACT, CheckResult, Status
+from .da_checks import resolve_setup_checkpoint
 
 if TYPE_CHECKING:
     from .registry import CheckpointSpec
@@ -284,7 +285,7 @@ class DAExecutor:
             key for key in definition.prerequisites
             if key in self.rows and (
                 self.rows[key].status in {"Blocked", "Error", "Manual"}
-                or (key in {"DA-AGENT-001", "DA-CONTENT-001"} and self.rows[key].status == "Failed")
+                or (key in {resolve_setup_checkpoint("agent-access"), resolve_setup_checkpoint("agent-content")} and self.rows[key].status == "Failed")
             )
         ]
         if unsafe:
