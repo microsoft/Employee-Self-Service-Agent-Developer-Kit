@@ -441,7 +441,7 @@ def test_exif_orientation_change_is_reviewed_and_uploaded(
 
 
 @pytest.mark.parametrize("format", ["JPEG", "PNG"])
-def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
+def test_exif_equivalent_logo_is_submitted_with_oriented_dimensions(
     client, tmp_path, format
 ):
     data = exif_logo((192, 96), format=format, orientation=6)
@@ -456,8 +456,8 @@ def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
 
     plan = basics.prepare(client, TARGET, logo=str(source))
     review = basics.review_output(plan, tmp_path)
-    assert review["status"] == "no_change"
-    assert review["changedProperties"] == []
+    assert review["status"] == "review"
+    assert review["changedProperties"] == ["logo"]
     assert review["proposed"]["logoDetails"] == {
         "format": format,
         "width": 96,
@@ -474,8 +474,10 @@ def test_exif_equivalent_logo_is_unchanged_with_oriented_dimensions(
     saved = basics.save(
         client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
     )
-    assert saved["status"] == "no_change"
-    assert not client.writes
+    assert saved["status"] == "saved"
+    assert saved["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(data)
     assert source.read_bytes() == data
 
 
@@ -542,7 +544,7 @@ def test_cli_e2e_server_transformation_is_not_an_exact_match_or_automatic_retry(
         Path(logos["logo"]).write_bytes(png(198, color="red"))
         proposal = ["--logo", logos["logo"], "--name", "People Support"]
         client.mutate = lambda state: state["bot"].update(
-            iconBase64=encoded(png(192, color="red"))
+            iconBase64=encoded(png(192, color="green"))
         )
     else:
         proposal = ["--name", "x" * 30]
@@ -562,7 +564,7 @@ def test_cli_e2e_server_transformation_is_not_an_exact_match_or_automatic_retry(
     if property == "logo":
         assert saved["properties"]["name"] == "saved"
         image = saved["observedLogo"]
-        assert Path(image["preview"]).read_bytes() == png(192, color="red")
+        assert Path(image["preview"]).read_bytes() == png(192, color="green")
         assert image["sourceComparison"] == "different"
         assert "does not mean the upload failed" in image["verification"]
         assert "not confirmed" in image["verification"]
@@ -643,7 +645,7 @@ def test_agent_studio_link_does_not_guess_an_unknown_ring(client):
 def _save_processed_logo(cli, client, logos, capsys, *, combined=False):
     Path(logos["logo"]).write_bytes(png(198, color="red"))
     client.mutate = lambda state: state["bot"].update(
-        iconBase64=encoded(png(192, color="red"))
+        iconBase64=encoded(png(192, color="green"))
     )
     arguments = ["--logo", logos["logo"]]
     if combined:
@@ -711,14 +713,14 @@ def test_cli_previous_logo_gets_one_confirmation_without_resume_or_repeat_upload
     assert resolved["writesDisabled"] is False
     assert resolved["writeAttempted"] is False
     assert len(client.writes) == 1
-    assert client.state["bot"]["iconBase64"] == encoded(png(192, color="red"))
+    assert client.state["bot"]["iconBase64"] == encoded(png(192, color="green"))
     if combined:
         assert client.state["bot"]["displayName"] == "People Support"
     assert basics.main(["view"]) == 0
     assert "logoConfirmation" not in result_json(capsys)
 
     client.mutate = None
-    Path(logos["logo"]).write_bytes(png(192, color="green"))
+    Path(logos["logo"]).write_bytes(png(192, color="purple"))
     assert basics.main(["preview", "--logo", logos["logo"]]) == 0
     replacement = result_json(capsys)
     assert len(client.writes) == 1
@@ -730,7 +732,7 @@ def test_cli_previous_logo_gets_one_confirmation_without_resume_or_repeat_upload
     )
     assert result_json(capsys)["properties"] == {"logo": "saved"}
     assert len(client.writes) == 2
-    assert client.writes[-1]["iconBase64"] == encoded(png(192, color="green"))
+    assert client.writes[-1]["iconBase64"] == encoded(png(192, color="purple"))
 
 
 def test_cli_later_exact_logo_match_resolves_pause_without_user_confirmation(
@@ -1275,7 +1277,7 @@ def test_valid_png_over_one_mib_is_saved_without_conversion(client, tmp_path):
 
     assert result["status"] == "saved"
     assert client.writes[0]["iconBase64"] == encoded(data)
-    assert not basics.prepare(client, TARGET, logo=str(source))["changes"]
+    assert list(basics.prepare(client, TARGET, logo=str(source))["changes"]) == ["logo"]
 
 
 def test_animated_png_is_saved_without_conversion(client, tmp_path):
@@ -1290,7 +1292,7 @@ def test_animated_png_is_saved_without_conversion(client, tmp_path):
 
     assert result["status"] == "saved"
     assert client.writes[0]["iconBase64"] == encoded(data)
-    assert not basics.prepare(client, TARGET, logo=str(source))["changes"]
+    assert list(basics.prepare(client, TARGET, logo=str(source))["changes"]) == ["logo"]
 
 
 @pytest.mark.parametrize(
@@ -1370,8 +1372,7 @@ def test_save_preserves_full_entity_and_components(client, logos, properties, tm
 
 
 def test_noop_and_unapproved_changes_never_write(client, logos, tmp_path):
-    Path(logos["logo"]).write_bytes(png(192))
-    plan = basics.prepare(client, TARGET, name="Employee Support", **logos)
+    plan = basics.prepare(client, TARGET, name="Employee Support")
     assert not plan["changes"]
     assert (
         basics.save(
@@ -1446,6 +1447,45 @@ def test_rejected_saves_are_not_success_or_retried(client, status, tmp_path):
     assert result["status"] == "unfinished"
     assert result["properties"]["name"] == ("failed" if status < 500 else "unverified")
     assert result["requestId"] == "save-request"
+    assert len(client.writes) == 1
+
+
+def test_logo_413_releases_pending_marker_after_confirmed_readback(
+    client, logos, tmp_path
+):
+    plan = basics.prepare(client, TARGET, **logos)
+    client.status = 413
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+
+    assert result["status"] == "unfinished"
+    assert result["properties"] == {"logo": "failed"}
+    assert result["preservation"] == "confirmed"
+    assert result["httpStatus"] == 413
+    assert result["writesDisabled"] is False
+    assert "readBackIssue" not in result
+    assert not (tmp_path / basics.WRITE_PENDING_FILE).exists()
+    assert len(client.writes) == 1
+
+
+def test_logo_413_readback_failure_keeps_writes_disabled(client, logos, tmp_path):
+    plan = basics.prepare(client, TARGET, **logos)
+    client.status = 413
+    client.fail_after_write = True
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+
+    assert result["status"] == "unverified"
+    assert result["properties"] == {"logo": "unverified"}
+    assert result["preservation"] == "unverified"
+    assert result["httpStatus"] == 413
+    assert result["writesDisabled"] is True
+    assert result["readBackIssue"]["httpStatus"] == 403
+    assert (tmp_path / basics.WRITE_PENDING_FILE).exists()
     assert len(client.writes) == 1
 
 
@@ -1635,7 +1675,7 @@ def test_malformed_readback_remains_unverified(client, tmp_path):
 
 
 @pytest.mark.parametrize("unapplied", ["name", "logo"])
-def test_partial_success_retry_omits_confirmed_property(
+def test_partial_success_retry_resubmits_explicit_logo(
     client, logos, tmp_path, unapplied
 ):
     original = copy.deepcopy(client.state)
@@ -1660,7 +1700,8 @@ def test_partial_success_retry_omits_confirmed_property(
         for field in ("name", "logo")
     }
     recheck = basics.prepare(client, TARGET, name="New Name", **logos)
-    assert set(recheck["changes"]) == {unapplied}
+    expected = {"logo", *(["name"] if unapplied == "name" else [])}
+    assert set(recheck["changes"]) == expected
     assert len(client.writes) == 1
 
 
@@ -1996,8 +2037,8 @@ def test_logo_only_does_not_confirm_unrequested_name_change(client, logos, tmp_p
 
 @pytest.mark.parametrize(
     "observed",
-    [None, "invalid", encoded(png(191, color="red")), encoded(png(192, color="green"))],
-    ids=["absent", "unreadable", "wrong-dimensions", "wrong-pixels"],
+    [None, "invalid", encoded(png(192, color="green"))],
+    ids=["absent", "unreadable", "wrong-image"],
 )
 def test_logo_readback_does_not_confirm_a_mismatched_source(
     client, logos, tmp_path, observed
@@ -2015,7 +2056,74 @@ def test_logo_readback_does_not_confirm_a_mismatched_source(
     assert len(client.writes) == 1
 
 
-def test_identical_source_pixels_are_a_noop_despite_png_encoding(
+def test_logo_readback_does_not_confirm_visually_similar_previous_logo(
+    client, tmp_path
+):
+    current = png(192)
+    with Image.open(io.BytesIO(current)) as image:
+        proposed = image.convert("RGBA")
+    proposed.paste((50, 50, 50, 255), (122, 150, 192, 192))
+    stream = io.BytesIO()
+    proposed.save(stream, format="PNG")
+    proposed_bytes = stream.getvalue()
+    source = tmp_path / "badged-logo.png"
+    source.write_bytes(proposed_bytes)
+    client.state["bot"]["iconBase64"] = encoded(current)
+    client.mutate = lambda state: state["bot"].update(iconBase64=encoded(current))
+    assert basics._logos_equivalent(current, proposed_bytes)
+
+    plan = basics.prepare(client, TARGET, logo=str(source))
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+
+    assert result["properties"] == {"logo": "unverified"}
+    assert result["status"] == "unfinished"
+    assert result["writesDisabled"] is True
+    assert result["observedLogo"]["sourceComparison"] == "different"
+    assert "differs from the original upload" in result["observedLogo"]["verification"]
+    assert len(client.writes) == 1
+
+
+def test_logo_readback_accepts_visually_equivalent_resize(client, logos, tmp_path):
+    with Image.open(logos["logo"]) as image:
+        resized = image.resize((96, 96), Image.Resampling.LANCZOS)
+        stream = io.BytesIO()
+        resized.save(stream, format="PNG")
+    client.mutate = lambda state: state["bot"].update(
+        iconBase64=encoded(stream.getvalue())
+    )
+    plan = basics.prepare(client, TARGET, **logos)
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["properties"] == {"logo": "saved"}
+    assert result["status"] == "saved"
+    assert result["writesDisabled"] is False
+    assert len(client.writes) == 1
+
+
+def test_logo_readback_accepts_equivalent_aspect_reshape(client, logos, tmp_path):
+    source = exif_logo((192, 96), format="PNG", orientation=1)
+    Path(logos["logo"]).write_bytes(source)
+    with Image.open(io.BytesIO(source)) as image:
+        reshaped = image.resize((96, 192), Image.Resampling.LANCZOS)
+        stream = io.BytesIO()
+        reshaped.save(stream, format="PNG")
+    client.mutate = lambda state: state["bot"].update(
+        iconBase64=encoded(stream.getvalue())
+    )
+    plan = basics.prepare(client, TARGET, **logos)
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["properties"] == {"logo": "saved"}
+    assert result["status"] == "saved"
+    assert result["writesDisabled"] is False
+    assert len(client.writes) == 1
+
+
+def test_identical_source_pixels_are_submitted_despite_png_encoding(
     client, logos, tmp_path
 ):
     with Image.open(io.BytesIO(png(192))) as image:
@@ -2024,13 +2132,68 @@ def test_identical_source_pixels_are_a_noop_despite_png_encoding(
         encoded(Path(logos["logo"]).read_bytes()) != client.state["bot"]["iconBase64"]
     )
     plan = basics.prepare(client, TARGET, **logos)
-    assert not plan["changes"]
+    assert plan["changes"] == {
+        "logo": encoded(Path(logos["logo"]).read_bytes())
+    }
     result = basics.save(
         client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
     )
-    assert result["status"] == "no_change"
-    assert result["writeAttempted"] is False
-    assert not client.writes
+    assert result["status"] == "saved"
+    assert result["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+
+
+def test_exact_current_logo_is_submitted_when_explicitly_requested(
+    client, tmp_path
+):
+    source = tmp_path / "same-logo.png"
+    current = base64.b64decode(client.state["bot"]["iconBase64"])
+    source.write_bytes(current)
+
+    plan = basics.prepare(client, TARGET, logo=str(source))
+    review = basics.review_output(plan, tmp_path)
+    assert review["status"] == "review"
+    assert review["changedProperties"] == ["logo"]
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["status"] == "saved"
+    assert result["properties"] == {"logo": "saved"}
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(current)
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_visible_logo_overlay_is_uploaded_despite_tolerant_similarity(
+    client, tmp_path, combined
+):
+    current = png(192)
+    with Image.open(io.BytesIO(current)) as image:
+        proposed = image.convert("RGBA")
+    proposed.paste((50, 50, 50, 255), (122, 150, 192, 192))
+    stream = io.BytesIO()
+    proposed.save(stream, format="PNG")
+    proposed_bytes = stream.getvalue()
+    source = tmp_path / "badged-logo.png"
+    source.write_bytes(proposed_bytes)
+    client.state["bot"]["iconBase64"] = encoded(current)
+    assert basics._logos_equivalent(current, proposed_bytes)
+
+    changes = {"logo": str(source)}
+    if combined:
+        changes["name"] = "People Support"
+    plan = basics.prepare(client, TARGET, **changes)
+    review = basics.review_output(plan, tmp_path)
+    assert "logo" in review["changedProperties"]
+
+    result = basics.save(
+        client, plan, plan["reviewId"], current_target=TARGET, root=tmp_path
+    )
+    assert result["status"] == "saved"
+    assert result["properties"]["logo"] == "saved"
+    assert len(client.writes) == 1
+    assert client.writes[0]["iconBase64"] == encoded(proposed_bytes)
 
 
 def test_confirmed_absent_source_can_receive_first_logo(client, logos, tmp_path):
@@ -3775,7 +3938,7 @@ def test_cli_e2e_uncertain_save_rechecks_without_resending(
 
 
 @pytest.mark.parametrize("unapplied", ["name", "logo"])
-def test_cli_e2e_partial_success_recovery_only_saves_remaining_property(
+def test_cli_e2e_partial_success_recovery_resubmits_explicit_logo(
     cli, client, logos, capsys, unapplied
 ):
     before = copy.deepcopy(client.state)
@@ -3809,9 +3972,12 @@ def test_cli_e2e_partial_success_recovery_only_saves_remaining_property(
     assert len(client.writes) == 1
     assert basics.main(["preview", *arguments]) == 0
     remaining = result_json(capsys)
-    assert remaining["changedProperties"] == [unapplied]
+    expected = ["name", "logo"] if unapplied == "name" else ["logo"]
+    assert remaining["changedProperties"] == expected
     assert basics.main(["save", *arguments, "--approval", remaining["reviewId"]]) == 0
-    assert result_json(capsys)["properties"] == {unapplied: "saved"}
+    assert result_json(capsys)["properties"] == {
+        property_name: "saved" for property_name in expected
+    }
     assert len(client.writes) == 2
     assert client.state["bot"]["displayName"] == "dev1"
     assert client.state["bot"]["iconBase64"] == encoded(

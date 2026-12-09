@@ -184,7 +184,7 @@ The checklist is a view, not another state model. It tracks local workspace setu
 - `connectionStatus: workspace-ready` with canonical workspace evidence and `SETUP-07` in state `done` completes local workspace materialization, independently of `connectReady`;
 - reviewing the factual completion report completes the handoff stage in the conversation and does not write another readiness marker.
 
-Before canonical setup begins, mark the first unresolved checklist stage with 🔄 and leave later stages marked ⬜. Mark a checklist stage ⛔ only when the operation named by that stage is itself blocked, and preserve its failure causes in the response. A blocked access, connection, or content FlightCheck belongs in the runtime-readiness table and does not change an already completed checklist marker. Do not mark a stage complete from a skipped internal setup record.
+Before canonical setup begins, mark the first unresolved checklist stage with 🔄 and leave later stages marked ⬜. Mark a checklist stage ⛔ only when the operation named by that stage is itself blocked, and preserve its failure causes in the response. A blocked access or content FlightCheck belongs in the runtime-readiness table and does not change an already completed checklist marker. Do not mark a stage complete from a skipped internal setup record.
 
 ## Choose the sign-in account
 
@@ -202,7 +202,7 @@ Parse `DA_AGENTBUILDER_ACCOUNTS_JSON:`. This is a local read and does not authen
 
 For **Help me decide** on the multiple-account surface, follow the shared contract above. Establish whether the maker is accessing an existing agent, creating a fresh agent, or only discovering environments. Explain that an existing-agent path needs the login that created the exact agent, a fresh-agent path needs a login whose environment permissions allow agent creation, and environment discovery needs a login that can access the target environment. Recommend only an account the maker identifies as satisfying the applicable reason; otherwise recommend the Microsoft account picker.
 
-Retain a confirmed cached sign-in name as `{SETUP_ACCOUNT}` and append `--account "{SETUP_ACCOUNT}"` to every `setup_existing_da.py`, `setup_mos_starter.py`, `setup_alm_export.py`, `setup_alm_import.py`, and `reconcile_setup_agent.py` command in this invocation. Never infer a corp account.
+Retain a confirmed cached sign-in name as `{SETUP_ACCOUNT}` and append `--account "{SETUP_ACCOUNT}"` to every `setup_existing_da.py`, `setup_mos_starter.py`, `setup_alm_export.py`, `setup_alm_import.py`, and `reconcile_setup_agent.py` command in this invocation, except `setup_existing_da.py maintain-flightcheck`. That command only consumes a local report and updates local setup state; do not pass it `--account` or `--select-account`. Never infer a corp account.
 
 Every authenticated setup command must return and verify the actual non-secret
 sign-in name. A login hint is not identity proof. When the returned account is
@@ -214,7 +214,7 @@ that identity without silently switching accounts.
 
 Pass `--preferred-username "{SETUP_ACCOUNT}"` to every setup-owned `flightcheck/cli.py` command, including retries and rechecks. Use the current `{SETUP_ACCOUNT}` after any account change.
 
-When no cached account exists, or the maker selects **Use a different user** or **Use the Microsoft account picker**, omit `--account` and append `--select-account` only to the first read-only command that can authenticate. Parse `DA_AGENTBUILDER_AUTH_JSON:` from that command's output, retain its non-empty `account` as `{SETUP_ACCOUNT}`, and use `--account "{SETUP_ACCOUNT}"` for every later command in this invocation. The picker establishes the identity once; later commands reuse its cached token and sign-in name.
+When no cached account exists, or the maker selects **Use a different user** or **Use the Microsoft account picker**, omit `--account` and append `--select-account` only to the first read-only command that can authenticate. Parse `DA_AGENTBUILDER_AUTH_JSON:` from that command's output, retain its non-empty `account` as `{SETUP_ACCOUNT}`, and use `--account "{SETUP_ACCOUNT}"` for every later command covered by the account-scoping rule above. The picker establishes the identity once; later authenticated commands reuse its cached token and sign-in name.
 
 `reconcile_setup_agent.py` does not accept `--select-account`, and a command that may mutate remote state must not establish the selected identity. When reconciliation or a mutating operation would otherwise be the first authenticated command, first run `setup_existing_da.py list-environments --ring "{RING}" --select-account` only to establish `{SETUP_ACCOUNT}`. Do not use its environment rows to replace an already selected target. Parse `DA_AGENTBUILDER_AUTH_JSON:`, retain the selected account, and pass it to reconciliation or mutation with `--account "{SETUP_ACCOUNT}"`. Do not pass `--select-account` to `reconcile_setup_agent.py` or a mutating command.
 
@@ -484,12 +484,11 @@ continuation:
    choice control without a recommended action.
 4. Otherwise, recommend **Add or change an external HR or IT system**.
 
-Do not treat **Connections: Not required**, an aggregate diagnostic row, or the
-presence or absence of native logical connector references as authoritative
-evidence that an applicable integration is configured. Those observations
-establish only the Foundation requirement or broad diagnostic state. Use only
-evidence whose owning integration route defines the checked configuration
-surface to suppress the default integration recommendation. The integration
+Use only authoritative product-specific evidence from the owning integration
+route's checked configuration surface to establish that an applicable
+integration is configured and suppress the default integration recommendation.
+Foundation readiness and general diagnostic results describe their own
+verification scope. The integration
 recommendation reflects the absence of completion evidence; it does not claim
 that an integration is missing or broken.
 
@@ -554,7 +553,7 @@ Then end the request.
 
 Replace `{FINAL_RUNTIME_READINESS_BLOCK}` with the complete `### Runtime
 readiness` block already rendered in the final handoff during this invocation.
-Reuse that block verbatim, including the four rows, statuses, evidence summaries,
+Reuse that block verbatim, including the three rows, statuses, evidence summaries,
 observation times, and Overall verdict. Do not regenerate the table from
 placeholders or read state again.
 
@@ -650,8 +649,8 @@ resolved workspace agent. Return to the caller's entry point in this same
 invocation, carrying the verified target and maker, without asking the maker
 to repeat Connect or choose it from the post-setup menu. This preparation
 return takes precedence over the usual post-attachment readiness-check and
-terminal-choice handoff. Do not wait for `connect_ready: true`, because
-integration connections may be needed to resolve runtime readiness. Do not
+terminal-choice handoff. Do not wait for `connect_ready: true`; the integration's
+Connect workflow owns connection verification. Do not
 claim that overall setup readiness passed or mark unfinished records done.
 Carry any unresolved local-cleanup warning into the return.
 

@@ -1100,7 +1100,14 @@ while not (root / "go").exists():
     if time.monotonic() > deadline:
         raise TimeoutError("worker barrier")
     time.sleep(0.01)
-assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
+if sys.argv[3] == "drain":
+    for _ in range(6):
+        if adk._buffer_flush(adk.resolve_ikey()[0]):
+            break
+    else:
+        raise AssertionError("Concurrent telemetry buffer did not drain.")
+else:
+    assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
 (root / (sys.argv[3] + ".json")).write_text(json.dumps(events), encoding="utf-8")
 """
     command = [
@@ -1117,6 +1124,9 @@ assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
             assert worker.returncode == 0, (stdout, stderr)
         # A later fresh interpreter must honor the persisted start marker too.
         subprocess.run(command + ["later"], check=True, capture_output=True, timeout=30)
+        # A flush sends one snapshot; concurrent followers can remain durably
+        # queued after it. Drain those snapshots before asserting delivery.
+        subprocess.run(command + ["drain"], check=True, capture_output=True, timeout=30)
     finally:
         for worker in workers:
             if worker.poll() is None:

@@ -7,11 +7,13 @@ Use the bounded operations below from the topic-testing skill. The session owns 
 - [Resolve and inspect](#resolve-and-inspect)
 - [Explicit activation](#explicit-activation)
 - [Prepare the test browser](#prepare-the-test-browser)
+- [Browser recovery](#browser-recovery)
 - [Confirm browser readiness](#confirm-browser-readiness)
 - [Start a new Test conversation](#start-a-new-test-conversation)
 - [Capture an approved turn](#capture-an-approved-turn)
 - [Optional exact-response assertion](#optional-exact-response-assertion)
 - [Observe uncertainty without sending again](#observe-uncertainty-without-sending-again)
+- [Verify updated values](#verify-updated-values)
 - [Observe topic values temporarily](#observe-topic-values-temporarily), including [owned cleanup](#remove-only-owned-instrumentation)
 - [Fix and retest](#fix-and-retest)
 
@@ -94,6 +96,24 @@ Keep the browser and its profile available for follow-up checks, reporting and r
 
 Prepare a fresh window when the existing one is unavailable or unusable, after inspecting its state and reconciling any uncertain Send. Retain the prior browser identities and evidence; completing one check is not a reason to replace the browser. A replacement can require the maker to sign in again.
 
+## Browser recovery
+
+Browser recovery (including Playwright recovery) within `/test` means refreshing and rechecking the selected test browser and Test pane, reinspecting their live page, frames and controls, and modifying Playwright tooling when needed to restore reliable browser interaction. It does not expand the authorized testing scope.
+
+Use the retained failure facts and the exact selected page to choose safe recovery within the existing authorization. Reconcile any uncertain Send through observation before a refresh, navigation or other action that changes its conversation boundary. Honor pause and stop choices immediately.
+
+### Playwright recovery ownership
+
+Treat Playwright recovery across `/test` browser preparation, attachment, control discovery, interaction and capture as session-owned testing maintenance, including during test-only requests; it does not authorize agent-content changes. Do not ask the maker to approve inspecting, correcting or validating this Playwright tooling, or continuing the already-authorized test after recovery. Do not present an approval question or control for these actions.
+
+Inspect live frame DOM and composer visibility alongside cached frame metadata. A stale frame URL can differ from the live document; identify the Test frame through its observed controls. Distinguish an unavailable New chat navigation control from an unavailable message composer, and verify conversation freshness separately.
+
+Reinspect the relevant local Playwright code when tooling disagrees with the live browser. Read existing local changes and preserve unrelated edits while integrating the smallest necessary correction. Existing local changes alone are not an approval gate. Validate the correction with targeted tooling checks and read-only readiness checks, carry valid maker readiness forward, then resume authorized tests. Preserve exact-target selection, identity checks, document/turn correlation, uncertain-Send safeguards and evidence recording. Keep recovery choices in the session and capture bounded to its existing operation.
+
+### Human dependencies
+
+Resolve safe session-owned Playwright recovery before requesting maker assistance. Ask only for a remaining human action such as sign-in, missing external permission, new scope or genuinely conflicting user intent; Playwright recovery within `/test` does not itself require maker approval. Explain any limitation that still prevents safe progress.
+
 ### Browser refresh signals
 
 If expected controls are not visible, the session may use an available browser/CDP tool to issue `Emulation.clearDeviceMetricsOverride` against the exact selected test page, then recheck visibility. This is a separate session-directed action, not an option of the testing CLI or an automatic capture step.
@@ -172,6 +192,13 @@ python scripts/topic_test.py observe `
 Observation follows the original capture or exact run without another Send, retains its graded/non-graded mode, and writes separate evidence. It preserves the original target, page, prompt and turn boundary, rejects a different document or advanced conversation, and does not erase the original error. If no boundary was recorded, no Send action was entered by the tool; establish readiness before a separately authorized new attempt.
 
 Keep evidence directories and returned facts. Screenshot/output failures retain their causes and do not authorize replay. Known capture, remote write or readback facts survive a subsequent local recording failure. Report unavailable correlation or required readback explicitly.
+
+## Verify updated values
+
+Use at least the following strategies; this is not an exhaustive list. Confirm the changed record's persisted values rather than only echoing submitted inputs.
+
+1. **Topic output retrieval (heavily preferred).** Retrieve the updated record's relevant values through the topic under test and capture its output. Use existing retrieval/output where sufficient; otherwise add minimal temporary retrieval/output within the authorized editable scope. Follow [temporary value observation](#observe-topic-values-temporarily), including its authoring, concurrency and cleanup requirements, for temporary changes. Track all owned retrieval/output changes, remove only those changes afterward and verify cleanup while preserving legitimate fixes. Compare the returned values with the expected values and retain the correlated evidence.
+2. **Maker verification in the supporting ISV (fallback).** When topic output retrieval is unavailable or insufficient within the existing scope and access, ask the maker to inspect the exact changed record in the supporting ISV. Supply the record identifier, relevant field labels/internal names and expected values. Record what the maker confirms as maker-reported evidence, distinct from directly observed topic output.
 
 ## Observe topic values temporarily
 

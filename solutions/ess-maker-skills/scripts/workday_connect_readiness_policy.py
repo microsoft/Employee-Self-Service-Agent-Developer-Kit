@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
+from flightcheck.da_checks import resolve_setup_checkpoint
+
 
 PHASE_ORDER = (
     "preflight",
@@ -38,8 +40,8 @@ CHECKPOINT_POLICIES: dict[str, CheckpointPolicy] = {
     "ENV-002": CheckpointPolicy("preflight"),
     "ENV-009": CheckpointPolicy("runtime"),
     "ENV-CAPACITY-001": CheckpointPolicy("preflight"),
-    "DA-AGENT-001": CheckpointPolicy("preflight"),
-    "DA-CONTENT-001": CheckpointPolicy("preflight"),
+    resolve_setup_checkpoint("agent-access"): CheckpointPolicy("preflight"),
+    resolve_setup_checkpoint("agent-content"): CheckpointPolicy("preflight"),
     "WD-DA-PKG-001": CheckpointPolicy("connections"),
     "WD-DA-FLOW-001": CheckpointPolicy("runtime"),
     "WD-ENTRA-SCOPE-001": CheckpointPolicy("entra"),
@@ -104,8 +106,8 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
     "workday-da:setup-readiness": ProfilePolicy(
         phase_id="preflight",
         checkpoints=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
         ),
         families={},
         clients=("agentbuilder",),
@@ -171,8 +173,8 @@ PROFILE_POLICIES: dict[str, ProfilePolicy] = {
     "workday-da:final": ProfilePolicy(
         phase_id="maker-validation",
         checkpoints=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
             "WD-DA-PKG-001",
             "WD-DA-FLOW-001",
             "WD-ENTRA-SIGNOPT-001",
