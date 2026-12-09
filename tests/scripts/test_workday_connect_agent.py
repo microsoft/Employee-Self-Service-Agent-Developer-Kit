@@ -2008,7 +2008,7 @@ def test_reentering_invalid_uri_cannot_restore_stale_confirmation(entra_evidence
         )
 
 
-@pytest.mark.parametrize("browser_redirect", [None, "https://myapps.microsoft.com/"])
+@pytest.mark.parametrize("browser_redirect", [None, "https://myapps.microsoft.com"])
 def test_combined_uri_and_saml_fixes_reach_workday_signoff(
     entra_evidence_store, monkeypatch, browser_redirect,
 ):
