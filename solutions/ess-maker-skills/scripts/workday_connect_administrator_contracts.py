@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from workday_connect_contract_common import (
     WorkdayConnectContractError,
     _absolute_https_url,
+    _application_id_uri,
     _certificate_thumbprint,
     _date_only,
     _https_url,
@@ -21,8 +22,8 @@ from workday_connect_contract_common import (
     required_text as _required_text,
 )
 from workday_connect_entra_contracts import (
+    _ENTRA_ACCEPTED_CHECKS,
     ENTRA_PRESERVATION_OUTCOMES,
-    _ENTRA_CHECKS,
     _normalize_entra_check,
 )
 from workday_connect_model import (
@@ -105,6 +106,8 @@ def validate_administrator_partial_evidence(
                     "Entra applicationIdentifierUris",
                     allow_empty=False,
                 )
+            if name == "applicationIdUri":
+                return _application_id_uri(value)
             if name == "applicationReplyUrls":
                 reply_urls = _safe_string_list(
                     value,
@@ -120,7 +123,9 @@ def validate_administrator_partial_evidence(
                     raise WorkdayConnectContractError(
                         "entraChecks must contain an object."
                     )
-                unexpected_checks = sorted(set(value) - _ENTRA_CHECKS)
+                unexpected_checks = sorted(
+                    set(value) - _ENTRA_ACCEPTED_CHECKS
+                )
                 if unexpected_checks:
                     raise WorkdayConnectContractError(
                         "entraChecks contains unsupported checks: "
@@ -343,6 +348,19 @@ def validate_administrator_partial_evidence(
             valid_fields[name] = validate_field(name, value)
         except WorkdayConnectContractError as exc:
             field_errors[name] = str(exc)
+    uri_check = (valid_fields.get("entraChecks") or {}).get("applicationIdUri")
+    if uri_check:
+        if (
+            "applicationIdUri" in valid_fields
+            and valid_fields["applicationIdUri"] != uri_check["observedValue"]
+        ):
+            valid_fields.pop("applicationIdUri", None)
+            valid_fields.pop("entraChecks", None)
+            field_errors["applicationIdUri"] = (
+                "Application ID URI does not match its observed evidence."
+            )
+        else:
+            valid_fields["applicationIdUri"] = uri_check["observedValue"]
     combined = {
         **dict(administrator.get("partialEvidence") or {}),
         **valid_fields,

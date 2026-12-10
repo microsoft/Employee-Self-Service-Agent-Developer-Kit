@@ -14,7 +14,7 @@ import re
 import sys
 import stat
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 try:
     import msal
@@ -36,6 +36,7 @@ except ImportError:
     sys.exit(1)
 
 from http_errors import APIError, raise_api_error  # noqa: E402
+from auth_telemetry import observe_auth, record_auth_result  # noqa: E402
 
 
 # Microsoft public client ID for Power Platform CLI / Dataverse delegated access.
@@ -197,6 +198,7 @@ def _dataverse_accepts_token(env_url, token):
     return resp.status_code != 401
 
 
+@observe_auth("dataverse")
 def authenticate(
     env_url,
     preferred_username=None,
@@ -237,7 +239,9 @@ def authenticate(
     result = None
     authenticated_account = None
     if selected_account:
+        record_auth_result(None, "silent", tenant_id=tenant)
         result = app.acquire_token_silent([scope], account=selected_account)
+        record_auth_result(result, "silent", tenant_id=tenant)
         if result and "access_token" in result:
             authenticated_account = selected_account
 
@@ -267,7 +271,9 @@ def authenticate(
             if preferred_username
             else {"prompt": "select_account"}
         )
+        record_auth_result(None, "interactive", tenant_id=tenant)
         result = app.acquire_token_interactive([scope], **interactive_options)
+        record_auth_result(result, "interactive", tenant_id=tenant)
         authenticated_account = None
 
     if "access_token" not in result:
@@ -398,6 +404,7 @@ def clear_token_cache(env_url=None, *, cache=None, app=None, account=None):
     _persist_token_cache(cache, cache_path)
 
 
+@observe_auth("flow")
 def get_flow_token(env_url):
     """Get a Flow Management API access token via MSAL interactive browser auth.
 
@@ -429,14 +436,18 @@ def get_flow_token(env_url):
     accounts = app.get_accounts()
     result = None
     if accounts:
+        record_auth_result(None, "silent", tenant_id=tenant)
         result = app.acquire_token_silent([FLOW_API_SCOPE], account=accounts[0])
+        record_auth_result(result, "silent", tenant_id=tenant)
 
     if not result or "access_token" not in result:
         print(f"Opening browser for sign-in (tenant: {tenant})...")
         print("Please select the account that has access to the flows.")
+        record_auth_result(None, "interactive", tenant_id=tenant)
         result = app.acquire_token_interactive(
             [FLOW_API_SCOPE], prompt="select_account"
         )
+        record_auth_result(result, "interactive", tenant_id=tenant)
 
     if "access_token" not in result:
         # Don't echo error_description - it can include tenant IDs (CWE-209).
@@ -449,10 +460,12 @@ def get_flow_token(env_url):
     return result["access_token"]
 
 
-def query_all(env_url, token, entity_set, select, filter_expr=None):
+def query_all(env_url, token, entity_set, select, filter_expr=None, *, strict_collection=False):
     """Query a Dataverse table with automatic @odata.nextLink pagination.
 
-    Returns all records across all pages.
+    Returns all records across all pages. With strict_collection, malformed
+    records, continuations and repeated pages raise ValueError rather than
+    admitting an incomplete inventory.
     """
     _validate_https_url(env_url)
     headers = {**HEADERS_BASE, "Authorization": f"Bearer {token}"}
@@ -461,6 +474,8 @@ def query_all(env_url, token, entity_set, select, filter_expr=None):
         url += f"&$filter={quote(filter_expr, safe='')}"
 
     all_records = []
+    collection_url = urlsplit(url)
+    seen_urls = set()
     page = 0
     _start = time.perf_counter()
     while url:
@@ -474,7 +489,33 @@ def query_all(env_url, token, entity_set, select, filter_expr=None):
             # api-error metrics alongside create/update/delete/get failures.
             _emit_api_call(entity_set, "read", _start, status=resp.status_code)
         raise_api_error(resp, resource_name=entity_set, operation="read")
-        data = resp.json()
+        try:
+            data = resp.json()
+            if strict_collection:
+                if (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("value"), list)
+                    or any(not isinstance(record, dict) for record in data["value"])
+                ):
+                    raise ValueError(f"{entity_set} returned an invalid collection.")
+                seen_urls.add(url)
+                next_link = data.get("@odata.nextLink")
+                if next_link is not None:
+                    if not isinstance(next_link, str) or not next_link.strip():
+                        raise ValueError(f"{entity_set} returned an invalid continuation.")
+                    continuation = urlsplit(next_link)
+                    if (
+                        continuation.scheme != "https"
+                        or continuation.netloc.casefold() != collection_url.netloc.casefold()
+                        or continuation.path != collection_url.path
+                        or continuation.fragment
+                    ):
+                        raise ValueError(f"{entity_set} returned an invalid continuation.")
+                    if next_link in seen_urls:
+                        raise ValueError(f"{entity_set} returned a repeated continuation.")
+        except ValueError as exc:
+            _emit_api_call(entity_set, "read", _start, error=exc)
+            raise
         records = data.get("value", [])
         all_records.extend(records)
         url = data.get("@odata.nextLink")

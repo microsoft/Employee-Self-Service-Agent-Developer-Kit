@@ -365,6 +365,7 @@ def _discover_mcs_connections(
     env_url = str(config["dataverseEndpoint"]).rstrip("/")
     client = PPAdminClient(discover_tenant(env_url))
     client.authenticate(
+        include_bap=False,
         include_flow=False,
         preferred_username=signed_in_username,
     )
@@ -503,6 +504,7 @@ def resolve_tool_connections(
     env_url = str(config["dataverseEndpoint"]).rstrip("/")
     client = PPAdminClient(discover_tenant(env_url))
     client.authenticate(
+        include_bap=False,
         include_flow=False,
         preferred_username=signed_in_username,
     )
@@ -1739,4 +1741,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from adk_telemetry import script_error_boundary
+
+    with script_error_boundary("evaluation_runs"):
+        raise SystemExit(main())

@@ -18,45 +18,52 @@ family) it records:
 * the **owning category function** (the same callable ``cli.py`` registers
   for ``--scope`` runs),
 * the **clients** that function needs to evaluate this checkpoint
-  (``graph`` / ``dataverse`` / ``pp_admin`` / ``pva``),
+  (``graph`` / ``dataverse`` / ``bap`` / ``pp_admin`` / ``pva``),
 * whether it needs ``.local/config.json`` and a ``dataverseEndpoint``,
 * the **prerequisite checkpoint IDs** whose category functions must run
   first to hydrate shared state.
 
 ``cli.py`` reads this registry to (a) implement ``--list-checkpoints``
-without any broad run, and (b) for ``--checkpoint <ID>``, initialise only
-the clients the target's transitive prerequisite closure declares, run the
+without any broad run, and (b) for ``--checkpoint <ID>``, initialise the
+effective clients declared by the target and its prerequisite policy, run the
 owning functions in canonical order, then filter results down to the
 target.
 
-**Scope:** the ESS + Workday *setup* checkpoints only — not the entire
-FlightCheck surface. Other integrations (ServiceNow ``SN-*``, graph
-connector ``EXT-*``, ``SAP-*``) and the pre-existing ``ENV-003`` row stay
-validated by the existing ``--scope`` runs and are deliberately out of
-registry scope. ``ENV-004`` was re-pointed to the Declarative Agent
-minimalBots components + ALM API and is now registered here (clients
-``AGENTBUILDER``) so it can run via the plan/``--checkpoint`` path like the
-other DA checks. See
+**Scope:** setup-owned ESS/Workday checkpoints plus provider-owned lifecycle
+checkpoints that must support exact ``--checkpoint`` execution, including
+``SN-DA-HRSD-*``. Legacy generic ServiceNow ``SN-*``, graph connector
+``EXT-*``, and ``SAP-*`` remain validated by their existing ``--scope`` runs.
+``ENV-004`` is registered here after moving to the Declarative Agent
+minimalBots components + ALM API (client ``AGENTBUILDER``). See
 ``plans/workday-setup/flightcheck-single-checkpoint.md``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
+
+from .da_checks import DAValidation, attach_inventory, resolve_setup_checkpoint, validate_da_definitions
 
 from flightcheck.runner import Priority, Role
 from flightcheck.checks.entra_app import run_entra_app_checks
+from flightcheck.checks.entra_profile import run_entra_profile_checks
 from flightcheck.checks.environment import (
     run_capacity_check,
     run_environment_checks,
     run_preferred_solution_check,
 )
 from flightcheck.checks.native_agent import run_native_agent_checks
+from flightcheck.checks.servicenow_da_hrsd import (
+    run_servicenow_da_hrsd_checks,
+)
+from flightcheck.checks.servicenow_da_itsm import (
+    run_servicenow_da_itsm_checks,
+)
 from flightcheck.checks.publishing import run_publishing_checks
 from flightcheck.checks.external_systems import run_external_systems_checks
 from flightcheck.checks.solution import run_solution_checks
-from flightcheck.checks.workday import run_workday_checks
+from flightcheck.checks.workday import WORKDAY_LITMUS_TAG, run_workday_checks
 from flightcheck.checks.workday_da import run_workday_da_checks
 from flightcheck.checks.workday_tenant import run_workday_tenant_checks
 from flightcheck.checks.workday_extension import run_workday_extension_checks
@@ -71,6 +78,9 @@ from flightcheck.checks.topics import run_topic_checks
 GRAPH = "graph"
 DATAVERSE = "dataverse"
 PP_ADMIN = "pp_admin"
+# BAP-only environment/DLP reads share runner.pp_admin without requiring
+# the PowerApps connection or Flow audiences used by legacy mixed checks.
+BAP = "bap"
 PVA = "pva"
 # Power Platform Licensing API client (PowerPlatformClient) — distinct from the
 # BAP admin client (PP_ADMIN). Used to read per-environment Copilot Studio
@@ -83,6 +93,7 @@ ALL_CLIENTS = frozenset(
         GRAPH,
         DATAVERSE,
         PP_ADMIN,
+        BAP,
         PVA,
         POWERPLATFORM,
         AGENTBUILDER,
@@ -102,6 +113,8 @@ CATEGORY_ORDER = [
     "Infrastructure",
     "Environment",
     "Native Agent",
+    "ServiceNow DA HRSD",
+    "ServiceNow DA ITSM",
     "Solution",
     "Authentication",
     "Entra App",
@@ -129,6 +142,10 @@ class CheckpointSpec:
     checkpoints whose exact IDs cannot be enumerated ahead of time
     (``WD-FLOW-001``, ``WD-FLOW-002``, ...). When ``is_family`` is True the
     key matches any emitted ID of the form ``"{key}-..."``.
+
+    ``inherit_prereq_clients`` defaults to the historical transitive union.
+    Providers that evaluate genuine prerequisites inside their target row may
+    opt out and initialize only the target's declared clients.
     """
 
     key: str
@@ -142,12 +159,20 @@ class CheckpointSpec:
     priority: str = Priority.HIGH.value
     roles: tuple = ()
     is_family: bool = False
+    inherit_prereq_clients: bool = True
+    provider: str = ""
+    profile: str = ""
     # listable=False registers a checkpoint so it can satisfy another
     # checkpoint's prerequisite resolution, while hiding it from
     # --list-checkpoints (it belongs to another scope's surface — e.g.
     # WD-001 is an External-Systems checkpoint we only register because the
     # below-early-return Workday checks need it to hydrate _workday_flows).
     listable: bool = True
+    da: DAValidation | None = None
+    legacy_family: str = ""
+    custom_tags: tuple[str, ...] = ()
+    graph_scopes: tuple[str, ...] | None = None
+    graph_permission_optional: bool = False
 
 
 @dataclass
@@ -163,6 +188,8 @@ class ResolvedPlan:
     # (category_label, category_fn) pairs to register on the runner, ordered
     # by CATEGORY_ORDER (prerequisites' functions first), de-duped by function.
     ordered_fns: list = field(default_factory=list)
+    graph_scopes: tuple[str, ...] | None = None
+    graph_permission_optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,12 +207,23 @@ class ProfileSpec:
 # table and the owned-prefix allow-list below.
 # ---------------------------------------------------------------------------
 _SPECS: list[CheckpointSpec] = [
+    CheckpointSpec(
+        key="AUTH-PROFILE-001",
+        category_fn=run_entra_profile_checks,
+        category_label="Authentication",
+        clients=frozenset({GRAPH}),
+        requires_config=False,
+        priority=Priority.MEDIUM.value,
+        roles=(Role.ENTRA_ADMIN.value,),
+        graph_scopes=("https://graph.microsoft.com/User.Read.All",),
+        graph_permission_optional=True,
+    ),
     # ---- Environment (skill-1 reuse) ----
     CheckpointSpec(
         key="ENV-001",
         category_fn=run_environment_checks,
         category_label="Environment",
-        clients=frozenset({PP_ADMIN}),
+        clients=frozenset({BAP}),
         requires_config=False,
         requires_dataverse_endpoint=True,
         priority=Priority.CRITICAL.value,
@@ -195,7 +233,7 @@ _SPECS: list[CheckpointSpec] = [
         key="ENV-002",
         category_fn=run_environment_checks,
         category_label="Environment",
-        clients=frozenset({PP_ADMIN}),
+        clients=frozenset({BAP}),
         requires_config=False,
         requires_dataverse_endpoint=True,
         prereqs=("ENV-001",),
@@ -218,7 +256,7 @@ _SPECS: list[CheckpointSpec] = [
     ),
     # ---- Native AgentBuilder readiness ----
     CheckpointSpec(
-        key="DA-AGENT-001",
+        key=resolve_setup_checkpoint("agent-access"),
         category_fn=run_native_agent_checks,
         category_label="Native Agent",
         clients=frozenset({AGENTBUILDER}),
@@ -228,13 +266,13 @@ _SPECS: list[CheckpointSpec] = [
         roles=(Role.ESS_MAKER.value,),
     ),
     CheckpointSpec(
-        key="DA-CONTENT-001",
+        key=resolve_setup_checkpoint("agent-content"),
         category_fn=run_native_agent_checks,
         category_label="Native Agent",
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.HIGH.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -245,13 +283,142 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-CONTENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-content"),),
         priority=Priority.HIGH.value,
         roles=(
             Role.ESS_MAKER.value,
             Role.POWER_PLATFORM_ADMIN.value,
         ),
         is_family=True,
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-PKG-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-ADMIN-PREFLIGHT-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-PKG-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-PLUGIN-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-ADMIN-PREFLIGHT-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.SERVICENOW_ADMIN.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-ENTRA-SETUP-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-PLUGIN-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.ENTRA_ADMIN.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-OIDC-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-ENTRA-SETUP-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.SERVICENOW_ADMIN.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-TOPICS-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-CREDENTIAL-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-CREDENTIAL-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-OIDC-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value, Role.SERVICENOW_ADMIN.value),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-PORTAL-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=("SN-DA-HRSD-TOPICS-001",),
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value, Role.SERVICENOW_ADMIN.value),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
+    ),
+    CheckpointSpec(
+        key="SN-DA-HRSD-TEST-001",
+        category_fn=run_servicenow_da_hrsd_checks,
+        category_label="ServiceNow DA HRSD",
+        clients=frozenset({AGENTBUILDER, CONNECTIVITY}),
+        requires_config=True,
+        requires_dataverse_endpoint=False,
+        prereqs=(
+            "SN-DA-HRSD-TOPICS-001",
+            "SN-DA-HRSD-CREDENTIAL-001",
+            "SN-DA-HRSD-PORTAL-001",
+        ),
+        priority=Priority.HIGH.value,
+        roles=(Role.ESS_MAKER.value,),
+        inherit_prereq_clients=False,
+        provider="servicenow-da-hrsd",
+        profile="hrsd",
     ),
     CheckpointSpec(
         key="PUB-001",
@@ -297,7 +464,7 @@ _SPECS: list[CheckpointSpec] = [
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
-    # ---- Workday DA: WD-DA-PKG-001 (setup/workday-da skill, step DA1.1) ----
+    # ---- Workday DA: WD-DA-PKG-001 (connect/workday lifecycle) ----
     # WD-DA-PKG-001: the Workday extension package for the Declarative Agent
     # (DA) flavor of ESS is installed in the target env. Queries the
     # Dataverse `solutions` table for the DA parent (HR/IT) plus its Workday
@@ -342,7 +509,7 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -353,7 +520,7 @@ _SPECS: list[CheckpointSpec] = [
         clients=frozenset({AGENTBUILDER}),
         requires_config=True,
         requires_dataverse_endpoint=False,
-        prereqs=("DA-AGENT-001",),
+        prereqs=(resolve_setup_checkpoint("agent-access"),),
         priority=Priority.CRITICAL.value,
         roles=(Role.ESS_MAKER.value,),
     ),
@@ -448,6 +615,7 @@ _SPECS: list[CheckpointSpec] = [
         prereqs=("WD-001",),
         priority=Priority.HIGH.value,
         roles=(Role.WORKDAY_ADMIN.value, Role.ESS_MAKER.value),
+        custom_tags=(WORKDAY_LITMUS_TAG,),
     ),
     # ---- Workday: connection-reference binding completeness ----
     # Reads cached refs from WD-PKG-001 and needs _workday_flows (WD-001).
@@ -754,6 +922,38 @@ _SPECS: list[CheckpointSpec] = [
     ),
 ]
 
+
+def _itsm_specs_from_hrsd() -> list[CheckpointSpec]:
+    specs = []
+    for spec in _SPECS:
+        if not spec.key.startswith("SN-DA-HRSD"):
+            continue
+        if spec.key == "SN-DA-HRSD-PLUGIN-001":
+            continue
+        prereqs = tuple(
+            prereq.replace("SN-DA-HRSD", "SN-DA-ITSM")
+            for prereq in spec.prereqs
+            if prereq != "SN-DA-HRSD-PLUGIN-001"
+        )
+        if spec.key == "SN-DA-HRSD-ENTRA-SETUP-001":
+            prereqs = ("SN-DA-ITSM-ADMIN-PREFLIGHT-001",)
+        specs.append(
+            replace(
+                spec,
+                key=spec.key.replace("SN-DA-HRSD", "SN-DA-ITSM"),
+                category_fn=run_servicenow_da_itsm_checks,
+                category_label="ServiceNow DA ITSM",
+                prereqs=prereqs,
+                provider="servicenow-da-itsm",
+                profile="itsm",
+            )
+        )
+    return specs
+
+
+_SPECS.extend(_itsm_specs_from_hrsd())
+
+_SPECS = attach_inventory(_SPECS, CheckpointSpec)
 REGISTRY: dict[str, CheckpointSpec] = {spec.key: spec for spec in _SPECS}
 
 
@@ -762,8 +962,8 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         name="workday-da:setup-readiness",
         description="Selected native agent readiness for Workday Connect.",
         checkpoint_ids=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
         ),
     ),
     ProfileSpec(
@@ -797,7 +997,6 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
             # "WD-CONN-102",
             "WD-API-CLIENT-001",
             "WD-TENANT-001",
-            "WD-NET-001",
         ),
     ),
     ProfileSpec(
@@ -833,8 +1032,8 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
         name="workday-da:final",
         description="Full DA Workday Connect final readiness profile.",
         checkpoint_ids=(
-            "DA-AGENT-001",
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-access"),
+            resolve_setup_checkpoint("agent-content"),
             "WD-DA-PKG-001",
             "WD-DA-FLOW-001",
             # Role-aware execution will trigger these live Entra API checks later.
@@ -853,7 +1052,6 @@ _PROFILE_DEFINITIONS: tuple[ProfileSpec, ...] = (
             "DV-CONN-001",
             "WD-REST-001",
             "WD-REST-002",
-            "WD-NET-001",
             "WD-DA-TOPIC-001",
             "WD-DA-WIRING-001",
             "WD-DA-ATTACH-001",
@@ -918,6 +1116,8 @@ OWNED_PREFIXES: tuple = (
     "PUB",
     "TOPIC-TRIGGER",
     "TOPIC-INTEGRATION",
+    "SN-DA-HRSD",
+    "SN-DA-ITSM",
 )
 
 
@@ -1000,6 +1200,27 @@ def _closure(checkpoint_id: str, _seen: Optional[set] = None) -> list[Checkpoint
     return specs
 
 
+def _graph_specs(specs) -> list[CheckpointSpec]:
+    return [
+        spec for spec in specs
+        if GRAPH in spec.clients or (spec.da is not None and spec.da.strategy == "graph")
+    ]
+
+
+def graph_permission_is_optional(specs) -> bool:
+    graph_specs = _graph_specs(specs)
+    return bool(graph_specs) and all(spec.graph_permission_optional for spec in graph_specs)
+
+
+def graph_scopes_for_specs(specs) -> tuple[str, ...] | None:
+    graph_specs = _graph_specs(specs)
+    if not graph_specs or any(spec.graph_scopes is None for spec in graph_specs):
+        return None
+    return tuple(sorted({
+        scope for spec in graph_specs for scope in (spec.graph_scopes or ())
+    }))
+
+
 def transitive_requirements(checkpoint_id: str) -> ResolvedPlan:
     """Resolve a target to its full execution plan.
 
@@ -1013,15 +1234,24 @@ def transitive_requirements(checkpoint_id: str) -> ResolvedPlan:
     target_spec = _resolve_or_raise(checkpoint_id)
     closure = _closure(checkpoint_id)
 
-    clients: frozenset = frozenset()
-    pp_admin_flow_required = False
+    clients: frozenset = (
+        frozenset()
+        if target_spec.inherit_prereq_clients
+        else target_spec.clients
+    )
+    pp_admin_flow_required = (
+        False
+        if target_spec.inherit_prereq_clients
+        else target_spec.pp_admin_flow_required
+    )
     requires_config = False
     requires_dataverse_endpoint = False
     for spec in closure:
-        clients = clients | spec.clients
-        pp_admin_flow_required = (
-            pp_admin_flow_required or spec.pp_admin_flow_required
-        )
+        if target_spec.inherit_prereq_clients:
+            clients = clients | spec.clients
+            pp_admin_flow_required = (
+                pp_admin_flow_required or spec.pp_admin_flow_required
+            )
         requires_config = requires_config or spec.requires_config
         requires_dataverse_endpoint = (
             requires_dataverse_endpoint or spec.requires_dataverse_endpoint
@@ -1054,6 +1284,12 @@ def transitive_requirements(checkpoint_id: str) -> ResolvedPlan:
         requires_config=requires_config,
         requires_dataverse_endpoint=requires_dataverse_endpoint,
         ordered_fns=unique,
+        graph_scopes=graph_scopes_for_specs(
+            closure if target_spec.inherit_prereq_clients else [target_spec]
+        ),
+        graph_permission_optional=graph_permission_is_optional(
+            closure if target_spec.inherit_prereq_clients else [target_spec]
+        ),
     )
 
 
@@ -1083,10 +1319,13 @@ def profile_requirements(profile_name: str) -> ResolvedPlan:
     requires_dataverse_endpoint = False
     seen_fns: set = set()
     unique: list[tuple] = []
+    graph_plans = []
 
     for checkpoint_id in profile.checkpoint_ids:
         plan = transitive_requirements(checkpoint_id)
         clients = clients | plan.clients
+        if GRAPH in plan.clients:
+            graph_plans.append(plan)
         pp_admin_flow_required = (
             pp_admin_flow_required or plan.pp_admin_flow_required
         )
@@ -1116,6 +1355,14 @@ def profile_requirements(profile_name: str) -> ResolvedPlan:
         requires_config=requires_config,
         requires_dataverse_endpoint=requires_dataverse_endpoint,
         ordered_fns=unique,
+        graph_scopes=(
+            tuple(sorted({scope for plan in graph_plans for scope in (plan.graph_scopes or ())}))
+            if graph_plans and all(plan.graph_scopes is not None for plan in graph_plans)
+            else None
+        ),
+        graph_permission_optional=(
+            bool(graph_plans) and all(plan.graph_permission_optional for plan in graph_plans)
+        ),
     )
 
 
@@ -1169,6 +1416,7 @@ def matches(target: str, emitted_id: str) -> bool:
             emitted_spec is not None
             and not emitted_spec.is_family
             and emitted_spec.key != fam_key
+            and emitted_spec.legacy_family != fam_key
         ):
             return False
         return emitted_id == fam_key or emitted_id.startswith(fam_key + "-")
@@ -1209,6 +1457,10 @@ def validate_registry() -> None:
     # deliberately stubbed/narrowed REGISTRY in a unit test doesn't trip on
     # profiles referencing checkpoints it left out.
     if _SHIPPED_REGISTRY_KEYS <= frozenset(REGISTRY):
+        try:
+            validate_da_definitions(REGISTRY)
+        except ValueError as exc:
+            raise RegistryError(str(exc)) from exc
         for profile in PROFILES.values():
             for checkpoint_id in profile.checkpoint_ids:
                 if resolve(checkpoint_id) is None:

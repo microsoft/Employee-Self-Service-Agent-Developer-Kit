@@ -35,8 +35,11 @@ from workday_connect_model import (
     TARGET_REALMS,
     PhaseStatus,
     WorkdayConnectModelError,
+    canonical_plan,
     default_administrator_state,
     default_state,
+    environment_id_key,
+    lifecycle_status,
     next_phase_summary,
     plan_hash,
     progress_text,
@@ -53,11 +56,12 @@ from workday_connect_state_policy import (
     blocker_category as _blocker_category,
     discard_legacy_workday_admin_authorization,
     foundation_matches_current_entra as _foundation_matches_current_entra,
+    has_confirmed_application_id_uri,
     invalidate_after_phase as _invalidate_after_phase,
     invalidate_from_phase as _invalidate_from_phase,
-    legacy_administrator_partial_evidence,
     normalize_lifecycle_history,
     reset_phase as _reset_phase,
+    reopen_unconfirmed_application_id_uri,
     tenant_foundation_from_state as _tenant_foundation_from_state,
 )
 CONFIG_PATH = Path(".local/connect/workday-da/config.json")
@@ -118,6 +122,47 @@ class WorkdayConnectStoreError(RuntimeError):
 
 class WorkdayConnectPlanChangedError(WorkdayConnectStoreError):
     """Raised when an approved plan no longer matches the current plan."""
+
+
+def _is_runtime_creation_progress(
+    plan: Mapping[str, Any],
+    approved_plan: Mapping[str, Any] | None,
+    approved_hash: str | None,
+) -> bool:
+    """Allow newly assigned IDs only within an unchanged approved runtime scope."""
+    if not isinstance(approved_plan, Mapping):
+        return False
+    if plan_hash(approved_plan) != approved_hash:
+        return False
+    current = canonical_plan(plan)
+    approved = canonical_plan(approved_plan)
+    if current["phase"] != "runtime" or approved["phase"] != "runtime":
+        return False
+    current_authorization = current.get("delegatedAuthorization")
+    approved_authorization = approved.get("delegatedAuthorization")
+    if not isinstance(current_authorization, Mapping) or not isinstance(
+        approved_authorization, Mapping
+    ):
+        return False
+    if current_authorization.get("teamId") is not None and not current_authorization.get(
+        "authorizationId"
+    ):
+        return False
+    authorization = dict(current_authorization)
+    changed = False
+    for key in ("authorizationId", "teamId"):
+        value = authorization.get(key)
+        if approved_authorization.get(key) is None and value is not None:
+            if not isinstance(value, str):
+                return False
+            try:
+                uuid.UUID(value)
+            except ValueError:
+                return False
+            authorization[key] = None
+            changed = True
+    current["delegatedAuthorization"] = authorization
+    return changed and plan_hash(current) == approved_hash
 
 
 def _remediation_id(blocker: Mapping[str, Any] | None) -> str:
@@ -213,6 +258,31 @@ def _append_lifecycle_event(
         "resumeCount": lifecycle["resumeCount"],
         "timestamp": timestamp,
     }
+    attempts = lifecycle.setdefault("stepAttempts", {})
+    if phase:
+        if phase not in attempts:
+            complete_history = (
+                not journal
+                or journal[0]["sequence"] == 1
+                or any(
+                    item["correlationId"] == lifecycle["correlationId"]
+                    and item["event"] == "invoked"
+                    for item in journal
+                )
+            )
+            attempts[phase] = (
+                sum(
+                    item["phase"] == phase
+                    and item["correlationId"] == lifecycle["correlationId"]
+                    and item["event"] in {"phase-started", "phase-resumed"}
+                    for item in journal
+                )
+                if complete_history else None
+            )
+        if event in {"phase-started", "phase-resumed"}:
+            if attempts[phase] is not None:
+                attempts[phase] += 1
+    record["stepAttempt"] = int(attempts.get(phase) or 0)
     if phase:
         active_starts = lifecycle["activePhaseStartedAt"]
         phase_durations = lifecycle["phaseDurationsMs"]
@@ -299,6 +369,7 @@ def _rotate_lifecycle(state: dict[str, Any]) -> None:
     lifecycle["startedAt"] = utc_now()
     lifecycle["retryCount"] = 0
     lifecycle["resumeCount"] = 0
+    lifecycle["stepAttempts"] = {phase_id: 0 for phase_id in PHASE_BY_ID}
     lifecycle["phaseDurationsMs"] = {
         phase_id: 0 for phase_id in PHASE_BY_ID
     }
@@ -310,17 +381,43 @@ def _rotate_lifecycle(state: dict[str, Any]) -> None:
         _append_lifecycle_event(state, "invoked")
 
 
+def _reopen_unconfirmed_workday_administrator(state: dict[str, Any]) -> None:
+    phase = (state.get("phases") or {}).get("workday-admin") or {}
+    reuse = next(
+        (
+            record
+            for record in reversed(phase.get("evidence") or [])
+            if isinstance(record, Mapping)
+            and record.get("action") == "tenant-foundation-reused"
+        ),
+        {},
+    )
+    if reuse.get("provenance") != "stored-tenant-foundation":
+        return
+    _invalidate_from_phase(state, "workday-admin")
+    state["status"] = "in-progress"
+    if "deploymentStatus" in state:
+        state["deploymentStatus"] = "partially-configured"
+    state["updatedAt"] = utc_now()
+
+
 def _normalize_current_state(
     document: Mapping[str, Any],
 ) -> dict[str, Any]:
     state = copy.deepcopy(dict(document))
     discard_legacy_workday_admin_authorization(state)
     normalize_lifecycle_history(state)
+    _reopen_unconfirmed_workday_administrator(state)
+    reopen_unconfirmed_application_id_uri(state, state.get("identifiers") or {})
     targets = state.get("targets")
     if isinstance(targets, dict):
         for target in targets.values():
             if isinstance(target, dict):
                 normalize_lifecycle_history(target)
+                _reopen_unconfirmed_workday_administrator(target)
+                reopen_unconfirmed_application_id_uri(
+                    target, state.get("identifiers") or {}
+                )
     synchronize_active_target(state)
     return state
 
@@ -464,6 +561,8 @@ def _transition_phase_state(
             administrator["invalidFields"] = []
             administrator["updatedAt"] = utc_now()
     previous_status = phase["status"]
+    if phase_id == "preflight":
+        phase.pop("addressRecovery", None)
     phase["status"] = status
     phase["blocker"] = dict(blocker) if blocker else None
     phase["updatedAt"] = utc_now()
@@ -757,7 +856,7 @@ def _upgrade_or_migrate_state(
     workspace_root: Path,
 ) -> dict[str, Any]:
     try:
-        state = migrate_state(document)
+        state = _normalize_current_state(migrate_state(document))
         _refresh_migrated_profile_fingerprints(
             workspace_root,
             document,
@@ -904,6 +1003,14 @@ def _initialize_promoted_target_from_foundation_in_state(
     foundation = state.get("tenantFoundation")
     if not isinstance(foundation, Mapping):
         return False
+    if not has_confirmed_application_id_uri(
+        foundation, foundation.get("identifiers") or {}
+    ):
+        raise WorkdayConnectStoreError(
+            "Confirm the Application ID URI on the existing Workday Entra "
+            "handoff before reusing this legacy tenant foundation. Keep "
+            "the existing identifiers unchanged."
+        )
     target = state["targets"].get(realm)
     identity = (
         target.get("identity")
@@ -1157,14 +1264,7 @@ class WorkdayConnectStore:
             journal = state["lifecycle"]["journal"]
             previous_sequence = int(journal[-1]["sequence"]) if journal else 0
             mutation(state)
-            state["status"] = (
-                "ready"
-                if all(
-                    phase["status"] == PhaseStatus.COMPLETE.value
-                    for phase in state["phases"].values()
-                )
-                else "in-progress"
-            )
+            state["status"] = lifecycle_status(state["phases"])
             state["updatedAt"] = utc_now()
             synchronize_active_target(state)
             validate_state(state)
@@ -1243,6 +1343,13 @@ class WorkdayConnectStore:
             changed_keys = {
                 key for key, value in values.items() if state[section].get(key) != value
             }
+            if (
+                section == "scope"
+                and "environmentId" in changed_keys
+                and environment_id_key(state[section].get("environmentId"))
+                == environment_id_key(values["environmentId"])
+            ):
+                changed_keys.remove("environmentId")
             invalidation_phase = _section_invalidation_phase(
                 section,
                 changed_keys,
@@ -1464,14 +1571,58 @@ class WorkdayConnectStore:
                     "Complete the administrator phase before marking its "
                     "evidence validated."
                 )
-            administrator["partialEvidence"].update(
-                copy.deepcopy(safe_fields)
-            )
+            incoming = copy.deepcopy(safe_fields)
+            partial = administrator["partialEvidence"]
+            if phase_id == "entra":
+                if any(
+                    key in incoming
+                    and key in partial
+                    and incoming[key] != partial[key]
+                    for key in ("applicationId", "selectedDirectoryId")
+                ):
+                    partial.clear()
+                retained_checks = partial.get("entraChecks") or {}
+                if (
+                    {"applicationIdUri", "entraChecks"}
+                    & set(administrator["invalidFields"])
+                    or partial.get("applicationIdUri")
+                    != (retained_checks.get("applicationIdUri") or {}).get("observedValue")
+                ):
+                    retained_checks.pop("applicationIdUri", None)
+                if isinstance(incoming.get("entraChecks"), Mapping):
+                    incoming["entraChecks"] = {
+                        **(partial.get("entraChecks") or {}),
+                        **incoming["entraChecks"],
+                    }
+            partial.update(incoming)
             for field in requested_invalid:
                 administrator["partialEvidence"].pop(field, None)
-            administrator["invalidFields"] = list(
-                dict.fromkeys(requested_invalid)
-            )
+            outstanding = list(requested_invalid)
+            if phase_id == "entra":
+                checks = partial.get("entraChecks") or {}
+                uri_check = checks.get("applicationIdUri") or {}
+                uri_invalid = (
+                    "applicationIdUri" in requested_invalid
+                    or (
+                        "applicationIdUri" in administrator["invalidFields"]
+                        and "applicationIdUri" not in incoming
+                    )
+                )
+                if (
+                    uri_invalid
+                    or (
+                        uri_check
+                        and (
+                            not partial.get("applicationIdUri")
+                            or partial["applicationIdUri"]
+                            != uri_check.get("observedValue")
+                        )
+                    )
+                ):
+                    checks.pop("applicationIdUri", None)
+                if uri_invalid:
+                    outstanding.append("applicationIdUri")
+            administrator["invalidFields"] = list(dict.fromkeys(outstanding))
             administrator["substage"] = substage
             administrator["updatedAt"] = utc_now()
             if phase["status"] in {
@@ -1558,71 +1709,126 @@ class WorkdayConnectStore:
         state = self._mutate(mutation)
         return state, reused
 
-    def restore_workday_foundation(self) -> tuple[dict[str, Any], bool]:
-        """Reuse Workday administrator evidence after a fresh Entra reread."""
-        reused = False
+    def record_preflight_checks(
+        self,
+        checks: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Persist local compatibility results without discarding target work."""
+        def mutation(state: dict[str, Any]) -> None:
+            state["phases"]["preflight"]["prerequisiteChecks"] = copy.deepcopy(checks)
+            blocked = [check for check in checks if check["status"] == "blocked"]
+            phase_id = next(
+                (
+                    definition.identifier.value
+                    for definition in PHASE_DEFINITIONS
+                    if state["phases"][definition.identifier.value]["status"]
+                    != PhaseStatus.COMPLETE.value
+                ),
+                PHASE_DEFINITIONS[-1].identifier.value,
+            )
+            phase = state["phases"][phase_id]
+            previous = phase.get("blocker") or {}
+            is_prerequisite_blocker = (
+                previous.get("errorType") == "WorkdayConnectPrerequisiteError"
+            )
+            if blocked:
+                _transition_phase_state(
+                    state, phase_id, PhaseStatus.BLOCKED.value,
+                    blocker={
+                        "operation": "preflight",
+                        "errorType": "WorkdayConnectPrerequisiteError",
+                        "message": "; ".join(check["name"] for check in blocked),
+                        "details": {"verificationChecks": copy.deepcopy(checks)},
+                        "resumeStatus": (
+                            previous["resumeStatus"] if is_prerequisite_blocker
+                            else phase["status"]
+                        ),
+                        "previousBlocker": copy.deepcopy(
+                            previous.get("previousBlocker") if is_prerequisite_blocker
+                            else phase.get("blocker")
+                        ),
+                    },
+                    invalidate_downstream=False,
+                )
+            elif is_prerequisite_blocker:
+                _transition_phase_state(
+                    state, phase_id, previous["resumeStatus"],
+                    blocker=previous.get("previousBlocker"),
+                    invalidate_downstream=False,
+                )
+
+        return self._mutate(mutation)
+
+    def record_address_recovery(
+        self,
+        blocker: Mapping[str, Any],
+        *,
+        maker_username: str | None = None,
+    ) -> bool:
+        recorded = False
 
         def mutation(state: dict[str, Any]) -> None:
-            nonlocal reused
-            foundation = state.get("tenantFoundation")
-            if not isinstance(foundation, Mapping):
-                return
+            nonlocal recorded
+            phase = state["phases"]["preflight"]
+            previous = phase.get("addressRecovery") or {}
+            recovery = blocker.get("targetRecovery") or previous.get("targetRecovery")
+            scope = state["scope"]
+            maker = state["operators"].get("powerPlatformMaker") or {}
             if (
-                state["phases"]["preflight"]["status"] != PhaseStatus.COMPLETE.value
-                or state["phases"]["entra"]["status"] != PhaseStatus.COMPLETE.value
+                phase["status"] != PhaseStatus.COMPLETE.value
+                or state["activeTargetRealm"] != "dev"
+                or not isinstance(recovery, Mapping)
+                or recovery.get("kind") != "dataverse-address-refresh"
+                or not maker.get("username")
+                or (
+                    maker_username
+                    and maker_username.casefold() != str(maker["username"]).casefold()
+                )
+                or not environment_id_key(scope.get("environmentId"))
+                or environment_id_key(scope.get("environmentId"))
+                != environment_id_key(recovery.get("environmentId"))
+                or any(
+                    not expected or str(actual or "").casefold() != str(expected).casefold()
+                    for actual, expected in (
+                        (recovery.get("agentId"), (scope.get("agent") or {}).get("botId")),
+                        (recovery.get("tenantId"), scope.get("entraTenantId")),
+                        (maker.get("tenantId"), scope.get("entraTenantId")),
+                        (recovery.get("makerUsername") or maker["username"], maker["username"]),
+                        (recovery.get("ring"), scope.get("ring")),
+                    )
+                )
             ):
                 return
-            if not _foundation_matches_current_entra(state, foundation):
-                return
-            foundation_identifiers = foundation.get("identifiers") or {}
-            for key in _WORKDAY_IDENTIFIER_KEYS:
-                if foundation_identifiers.get(key) is not None:
-                    state["identifiers"][key] = copy.deepcopy(
-                        foundation_identifiers[key]
-                    )
-            state["endpoints"].update(
-                copy.deepcopy(dict(foundation.get("endpoints") or {}))
+            phase["addressRecovery"] = {
+                **copy.deepcopy(dict(blocker)),
+                "targetRecovery": {
+                    **dict(recovery),
+                    "ring": str(scope["ring"]).casefold(),
+                    "makerUsername": maker["username"],
+                },
+                "remediation": (
+                    "Refresh the saved Dataverse address for the same Development "
+                    "target and maker, then retry Preflight."
+                ),
+            }
+            _append_lifecycle_event(
+                state, "blocked", phase="preflight", outcome="blocked",
+                blocker_category="state",
             )
-            snapshot = (foundation.get("phases") or {}).get("workday-admin")
-            if not isinstance(snapshot, Mapping):
-                return
-            phase = state["phases"]["workday-admin"]
-            _reset_phase(phase)
-            phase["status"] = PhaseStatus.ACTIVE.value
-            phase["completedActions"] = copy.deepcopy(
-                list(snapshot.get("completedActions") or [])
-            )
-            phase["evidence"] = copy.deepcopy(list(snapshot.get("evidence") or []))
-            snapshot_administrator = snapshot.get("administrator")
-            if isinstance(snapshot_administrator, Mapping):
-                phase["administrator"] = copy.deepcopy(
-                    dict(snapshot_administrator)
-                )
-            else:
-                phase["administrator"] = default_administrator_state()
-                phase["administrator"]["partialEvidence"] = (
-                    legacy_administrator_partial_evidence(
-                        state,
-                        "workday-admin",
-                    )
-                )
-            phase["administrator"]["substage"] = "collecting-evidence"
-            phase["administrator"]["invalidFields"] = []
-            phase["administrator"]["updatedAt"] = utc_now()
-            phase["evidence"].append(
-                {
-                    "action": "tenant-foundation-reused",
-                    "outcome": "verified",
-                    "provenance": "stored-tenant-foundation",
-                    "foundationCapturedAt": foundation["capturedAt"],
-                    "capturedAt": utc_now(),
-                }
-            )
-            phase["updatedAt"] = utc_now()
-            reused = True
+            recorded = True
 
-        state = self._mutate(mutation)
-        return state, reused
+        self._mutate(mutation)
+        return recorded
+
+    def require_address_recovery_resolved(self) -> None:
+        recovery = self.load()["phases"]["preflight"].get("addressRecovery")
+        if recovery:
+            error = WorkdayConnectStoreError(
+                "Run repair-dataverse-target and retry Preflight for the same "
+                "Development target and maker before continuing."
+            )
+            error.suppress_blocker_persistence = True
+            raise error
 
     def set_phase_status(
         self,
@@ -1697,7 +1903,27 @@ class WorkdayConnectStore:
                 return
             if evidence_changed:
                 phase["validationProfiles"] = {}
-                _invalidate_after_phase(state, phase_id)
+                previous_checks = (existing_evidence or {}).get("checks") or {}
+                new_checks = (evidence or {}).get("checks") or {}
+                uri_confirmation_only = (
+                    phase_id == "entra"
+                    and action == "administrator-configuration-verified"
+                    and any(
+                        record.get("action") == "legacy-application-uri-unconfirmed"
+                        for record in phase["evidence"]
+                    )
+                    and {
+                        key: value for key, value in previous_checks.items()
+                        if key != "applicationIdUri"
+                    } == {
+                        key: value for key, value in new_checks.items()
+                        if key != "applicationIdUri"
+                    }
+                    and (new_checks.get("applicationIdUri") or {}).get("observedValue")
+                    == state["identifiers"].get("entraAppIdUri")
+                )
+                if not uri_confirmation_only:
+                    _invalidate_after_phase(state, phase_id)
                 if phase["status"] == PhaseStatus.COMPLETE.value:
                     _transition_phase_state(
                         state,
@@ -1974,12 +2200,19 @@ class WorkdayConnectStore:
             phase = state["phases"][phase_id]
             previous_status = phase["status"]
             plan_changed = phase.get("approvedPlanHash") != approved_hash
+            creation_progress = (
+                phase_id == "runtime"
+                and plan_changed
+                and _is_runtime_creation_progress(
+                    plan, phase.get("approvedPlan"), phase.get("approvedPlanHash")
+                )
+            )
             if (
                 phase["status"] == PhaseStatus.COMPLETE.value
-                or plan_changed
+                or (plan_changed and not creation_progress)
             ):
                 _invalidate_after_phase(state, phase_id)
-            if plan_changed:
+            if plan_changed and not creation_progress:
                 _reset_phase(phase)
             phase["approvedPlan"] = dict(plan)
             phase["approvedPlanHash"] = approved_hash
@@ -2015,12 +2248,20 @@ class WorkdayConnectStore:
             raise WorkdayConnectStoreError(f"Unknown Workday phase: {phase_id}.")
         current_hash = plan_hash(current_plan)
         stored_hash = phase.get("approvedPlanHash")
-        if current_hash != approved_hash or stored_hash != approved_hash:
+        if stored_hash != approved_hash or (
+            current_hash != approved_hash
+            and not (
+                phase_id == "runtime"
+                and _is_runtime_creation_progress(
+                    current_plan, phase.get("approvedPlan"), stored_hash
+                )
+            )
+        ):
             raise WorkdayConnectPlanChangedError(
                 "The Workday change plan or target changed after approval. "
                 "Review and approve the current plan before applying it."
             )
-        return current_hash
+        return approved_hash
 
     def status(self) -> dict[str, Any]:
         from workday_connect_flightcheck import (
@@ -2030,6 +2271,7 @@ class WorkdayConnectStore:
         from workday_connect_readiness_policy import PHASE_REQUIRED_PROFILES
 
         state = self.load()
+        address_recovery = state["phases"]["preflight"].get("addressRecovery")
         effective_state = effective_validation_state(
             self.workspace_root,
             state,
@@ -2064,6 +2306,8 @@ class WorkdayConnectStore:
                 if profile_name in current_profiles
             )
             readiness_accepted = (
+                not address_recovery
+                and
                 bool(required_profiles)
                 and
                 phase["status"] == PhaseStatus.COMPLETE.value
@@ -2098,6 +2342,14 @@ class WorkdayConnectStore:
                         definition.identifier.value
                     ]
                 )
+                captured_fields = set(administrator["partialEvidence"])
+                if definition.identifier.value == "entra":
+                    partial = administrator["partialEvidence"]
+                    uri_check = (partial.get("entraChecks") or {}).get(
+                        "applicationIdUri"
+                    ) or {}
+                    if partial.get("applicationIdUri") != uri_check.get("observedValue"):
+                        captured_fields.discard("applicationIdUri")
                 phase_status["administrator"] = {
                     "substage": administrator["substage"],
                     "capturedFields": sorted(
@@ -2107,8 +2359,7 @@ class WorkdayConnectStore:
                         administrator["invalidFields"]
                     ),
                     "outstandingFields": sorted(
-                        required_fields
-                        - administrator["partialEvidence"].keys()
+                        required_fields - captured_fields
                     ),
                 }
             phases.append(phase_status)
@@ -2132,14 +2383,20 @@ class WorkdayConnectStore:
                 for realm in TARGET_REALMS
             ],
             "phases": phases,
-            "nextPhaseId": next_phase,
+            "nextPhaseId": "preflight" if address_recovery else next_phase,
             "nextPhaseSummary": next_phase_summary(state),
             "progressText": progress_text(state),
             "blocker": self._customer_safe_blocker(
-                next_phase,
-                state["phases"][next_phase]["blocker"]
-                if next_phase is not None
-                else None
+                "preflight" if address_recovery else next_phase,
+                address_recovery or (
+                    state["phases"][next_phase]["blocker"]
+                    if next_phase is not None
+                    else None
+                ),
+            ),
+            **(
+                {"targetRecovery": dict(address_recovery["targetRecovery"])}
+                if address_recovery else {}
             ),
         }
 

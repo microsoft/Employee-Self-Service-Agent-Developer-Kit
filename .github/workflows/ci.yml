@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
 
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     # pwsh is preinstalled on GitHub-hosted ubuntu runners. The harness only
     # parses and string-matches the setup scripts (no OS-specific execution),
@@ -85,10 +85,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
 
@@ -102,6 +102,7 @@ jobs:
       run: >-
         python -m pytest
         tests/mcp/agentconfig_core
+        tests/mcp/test_import_isolation.py
         tests/scripts/test_mcp_config.py
         -q
 
@@ -110,10 +111,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
 
@@ -137,6 +138,32 @@ jobs:
         node extension.test.js
         npm run validate
 
+  org-announcements:
+    name: Org Announcements configuration
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Set up Python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: '3.11'
+
+    - name: Install Python dependencies
+      run: >-
+        pip install
+        -r requirements-dev.txt
+        -r solutions/ess-maker-skills/src/mcp/agentconfig_org_announcements/requirements.txt
+
+    - name: Run Org Announcements tests
+      run: >-
+        python -m pytest
+        tests/mcp/agentconfig_org_announcements
+        tests/setup/test_org_announcements_integration.py
+        tests/setup/test_da_setup_router.py
+        -q
+
   flightcheck-tests:
     name: FlightCheck offline test suite
     runs-on: ubuntu-latest
@@ -151,10 +178,10 @@ jobs:
     # a learn.microsoft.com article still exists) — stale-path detection is a
     # separate, networked concern kept out of this deterministic job.
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
 
@@ -173,7 +200,7 @@ jobs:
     name: Lifecycle script test suite
     runs-on: ubuntu-latest
 
-    # Runs the tests/scripts suites, which cover the evaluation lifecycle
+    # Runs tests/test_adk_telemetry.py and the tests/scripts suites, which cover the evaluation lifecycle
     # (create/generate, review, runs, CSV export, push scoping) and the other
     # scripts helpers. Previously only tests/flightcheck ran in CI, so these
     # suites — including the evaluation review/run/CSV lifecycle tests — were
@@ -186,10 +213,10 @@ jobs:
     # this job and are unrelated to the script suites; remove the ignores when
     # that installer feature lands.
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
 
@@ -200,7 +227,7 @@ jobs:
 
     - name: Run lifecycle script test suite
       run: >-
-        python -m pytest tests/scripts
+        python -m pytest tests/scripts tests/test_adk_telemetry.py
         --ignore=tests/scripts/test_installer_launch.py
         --ignore=tests/scripts/test_installer_maker_profile.py
         -q

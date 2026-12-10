@@ -25,6 +25,7 @@ import pytest
 import minimalbot_evaluation as mbe
 import evaluation_runs
 import push
+import topic_authoring
 
 
 ENV_ID = "214d162d-0479-e7b3-b118-3ba749943035"
@@ -425,6 +426,14 @@ class _RecordingClient:
         return {
             "updatedComponents": len(updates),
             "verifiedComponents": len(updates),
+            "components": [
+                {
+                    "id": update["componentId"],
+                    "schemaName": update["schemaName"],
+                    "dialog": update["dialog"],
+                }
+                for update in updates
+            ],
         }
 
 
@@ -580,7 +589,7 @@ def test_scoped_minimalbot_topic_dry_run_is_non_mutating(
     _write_existing_topic_change(tmp_path)
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     push._minimalbot_push(
         _minimalbot_config(str(tmp_path)),
@@ -600,7 +609,7 @@ def test_scoped_minimalbot_topic_push_pins_account_and_updates_baseline(
     _write_existing_topic_change(tmp_path)
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     push._minimalbot_push(
         _minimalbot_config(str(tmp_path)),
@@ -653,6 +662,15 @@ def test_minimalbot_activation_rejects_non_workday_topic(tmp_path):
         )
 
 
+def test_workday_reviewed_inventory_excludes_retired_access_check():
+    schema = "gptagent_copilotforemployeeselfservicehr"
+
+    assert (
+        f"{schema}.topic.WorkdaySystemAccessCheck"
+        not in mbe.reviewed_workday_topic_schemas(schema)
+    )
+
+
 def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
     _write_workday_topics(tmp_path)
     component_map_path = tmp_path / ".component-map.json"
@@ -673,7 +691,7 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
 
     with pytest.raises(
         mbe.MinimalBotEvaluationError,
-        match="reviewed 23-topic",
+        match="reviewed 22-topic",
     ):
         mbe.resolve_workday_dialogs(
             tmp_path,
@@ -681,7 +699,13 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
         )
 
 
-def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
+@pytest.mark.parametrize("extra_suffix", [
+    "WorkdayEmployeeScenariosHandoff",
+    "WorkdaySystemAccessCheck",
+])
+def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
+    tmp_path, extra_suffix,
+):
     schema = "gptagent_copilotforemployeeselfservicehr"
     expected_topics = frozenset(
         json.loads(
@@ -710,16 +734,16 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
             "schemaName": f"{schema}.topic.{suffix}",
             "displayName": f"Workday {suffix}",
         }
-    handoff_path = "topics/employee-handoff.mcs.yml"
-    tmp_path.joinpath(handoff_path).write_text(
+    extra_path = "topics/unreviewed.mcs.yml"
+    tmp_path.joinpath(extra_path).write_text(
         "kind: AdaptiveDialog\n",
         encoding="utf-8",
     )
-    component_map[handoff_path] = {
+    component_map[extra_path] = {
         "componentKind": "DialogComponent",
-        "componentId": "employee-handoff",
-        "schemaName": f"{schema}.topic.WorkdayEmployeeScenariosHandoff",
-        "displayName": "Workday Employee Scenarios Handoff",
+        "componentId": "unreviewed-topic",
+        "schemaName": f"{schema}.topic.{extra_suffix}",
+        "displayName": f"Workday {extra_suffix}",
     }
     tmp_path.joinpath(".component-map.json").write_text(
         json.dumps(component_map),
@@ -728,11 +752,12 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
 
     resolved = mbe.resolve_workday_dialogs(tmp_path, schema)
 
-    assert len(resolved) == 23
+    assert len(resolved) == 22
     schemas = {entry["schemaName"] for entry in resolved}
     assert f"{schema}.topic.EmployeeUpdatePhoneNumber" in schemas
     assert f"{schema}.topic.GetReferenceData" in schemas
     assert f"{schema}.topic.WorkdayEmployeeScenariosHandoff" not in schemas
+    assert f"{schema}.topic.WorkdaySystemAccessCheck" not in schemas
 
 
 def test_minimalbot_activation_rejects_local_topic_content_changes(
@@ -748,7 +773,7 @@ def test_minimalbot_activation_rejects_local_topic_content_changes(
     working_workflow.write_text('{"state":"unpushed"}', encoding="utf-8")
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     with pytest.raises(
         SystemExit,
