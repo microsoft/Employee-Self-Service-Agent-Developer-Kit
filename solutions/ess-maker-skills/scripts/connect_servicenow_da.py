@@ -42,6 +42,7 @@ from agentbuilder import (
     derive_environment_host,
     validate_environment_host,
 )
+from auth_telemetry import auth_context
 from servicenow_connect_telemetry import (
     emit_lifecycle_event as emit_servicenow_lifecycle_event,
     prepare_lifecycle_projection,
@@ -4978,16 +4979,17 @@ def _authenticate_maker(
     environment = context["environment"]
     extra: dict[str, Any] = {} if scopes is None else {"scopes": scopes}
     try:
-        result = authenticate(
-            environment["tenant_id"],
-            environment["ring"],
-            cache_path=TOKEN_CACHE,
-            force_account_selection=force_account_selection,
-            account_hint=context.get("account"),
-            require_account_identity=True,
-            return_account_identity=True,
-            **extra,
-        )
+        with auth_context(provider=lambda: _servicenow_auth_attribution(context)):
+            result = authenticate(
+                environment["tenant_id"],
+                environment["ring"],
+                cache_path=TOKEN_CACHE,
+                force_account_selection=force_account_selection,
+                account_hint=context.get("account"),
+                require_account_identity=True,
+                return_account_identity=True,
+                **extra,
+            )
     except AgentBuilderAccountMismatch as exc:
         pinned = context.get("accountPin")
         expected = context.get("account")
@@ -5002,6 +5004,76 @@ def _authenticate_maker(
     token, account = result if isinstance(result, tuple) else (result, None)
     _record_verified_maker_account(context, account)
     return token
+
+
+def _servicenow_auth_attribution(
+    context: dict[str, Any],
+) -> dict[str, str]:
+    target = _servicenow_target_telemetry(context)
+    attribution = {
+        "adk_capability": "connect",
+        "connector": "servicenow",
+        "correlation_id": "",
+        "step_id": "",
+        **target,
+    }
+    path = _lifecycle_state_path(context)
+    if not path.is_file():
+        return attribution
+    try:
+        state = _load_json(path)
+    except ServiceNowConnectError:
+        return attribution
+    telemetry = state.get("telemetry")
+    if isinstance(telemetry, dict):
+        attribution["correlation_id"] = str(
+            telemetry.get("correlationId") or ""
+        )
+    progress = state.get("progress")
+    current = (
+        progress.get("currentPhase")
+        if isinstance(progress, dict)
+        else None
+    )
+    if isinstance(current, dict):
+        attribution["step_id"] = str(current.get("id") or "")
+    return attribution
+
+
+def _servicenow_target_telemetry(
+    context: dict[str, Any],
+) -> dict[str, str]:
+    environment = context.get("environment")
+    target_ring = (
+        str(environment.get("ring") or "")
+        if isinstance(environment, dict)
+        else ""
+    )
+    validation_realm = ""
+    try:
+        registry = realms.load_registry(
+            Path(context["root"]),
+            ACTIVE_PROFILE.provider_key,
+            _agent_slug(context),
+        )
+        validation_realm = str(registry.get("activeTargetRealm") or "")
+    except (OSError, KeyError, ValueError, realms.ServiceNowRealmError):
+        pass
+    return {
+        "validation_realm": validation_realm,
+        "target_ring": target_ring,
+    }
+
+
+def _servicenow_lifecycle_telemetry_state(
+    context: dict[str, Any],
+    state: dict[str, Any],
+) -> dict[str, Any]:
+    projected = dict(state)
+    target = _servicenow_target_telemetry(context)
+    projected["activeTargetRealm"] = target["validation_realm"]
+    projected["ring"] = target["target_ring"] or str(state.get("ring") or "")
+    return projected
 
 
 def _record_verified_maker_account(
@@ -5237,7 +5309,10 @@ def initialize_lifecycle_state(
     _create_json_atomic_no_clobber(path, state)
     for event in events:
         try:
-            emit_servicenow_lifecycle_event(state, event)
+            emit_servicenow_lifecycle_event(
+                _servicenow_lifecycle_telemetry_state(context, state),
+                event,
+            )
         except Exception:  # noqa: BLE001 - telemetry cannot break Connect
             continue
     return {
@@ -6191,7 +6266,10 @@ def _write_lifecycle_state(
     _write_json_atomic(path, state)
     for event in events:
         try:
-            emit_servicenow_lifecycle_event(state, event)
+            emit_servicenow_lifecycle_event(
+                _servicenow_lifecycle_telemetry_state(context, state),
+                event,
+            )
         except Exception:  # noqa: BLE001 - telemetry cannot break Connect
             continue
 
@@ -6247,6 +6325,7 @@ def _prepare_lifecycle_telemetry(
             allowed_remediation_ids=frozenset(
                 allowed_remediation_ids
             ),
+            flow_version=int(contract.get("contractRevision") or 0),
         )
     except Exception as exc:  # noqa: BLE001 - telemetry cannot break Connect
         print(
