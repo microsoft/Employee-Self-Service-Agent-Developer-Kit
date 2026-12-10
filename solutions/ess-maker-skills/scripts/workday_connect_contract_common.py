@@ -169,6 +169,30 @@ def _reject_secret_like_value(value: Any, label: str) -> None:
             _reject_secret_like_value(item, f"{label}[{index}]")
 
 
+def _application_id_uri(value: Any) -> str:
+    text = _safe_nonsecret_text(value, "Application ID URI")
+    try:
+        parsed = urlparse(text)
+    except ValueError as exc:
+        raise WorkdayConnectContractError(
+            "Application ID URI must be a valid absolute URI."
+        ) from exc
+    if (
+        not parsed.scheme
+        or not (parsed.netloc or parsed.path)
+        or any(character.isspace() for character in text)
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise WorkdayConnectContractError(
+            "Record the exact Application ID URI from the selected Workday "
+            "app registration, without credentials, query parameters, or fragments."
+        )
+    return text
+
+
 def _parse_labeled_worksheet(
     worksheet: str,
     *,

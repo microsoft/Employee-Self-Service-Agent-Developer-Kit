@@ -248,6 +248,7 @@ def discard_legacy_workday_admin_authorization(
 
 
 def reset_phase(phase: dict[str, Any]) -> None:
+    phase.pop("addressRecovery", None)
     administrator = default_administrator_state() if "administrator" in phase else None
     phase.update(
         {
@@ -305,6 +306,91 @@ def tenant_foundation_from_state(
         },
         "capturedAt": utc_now(),
     }
+
+
+def has_confirmed_application_id_uri(
+    container: Mapping[str, Any],
+    identifiers: Mapping[str, Any],
+) -> bool:
+    phase = (container.get("phases") or {}).get("entra") or {}
+    partial = (phase.get("administrator") or {}).get("partialEvidence") or {}
+    if partial.get("applicationId") != identifiers.get("entraAppId"):
+        return False
+    for record in phase.get("evidence") or []:
+        if record.get("action") != "administrator-configuration-verified":
+            continue
+        check = (record.get("checks") or {}).get("applicationIdUri") or {}
+        return (
+            bool(identifiers.get("entraAppIdUri"))
+            and check.get("observedValue") == identifiers.get("entraAppIdUri")
+            and (
+                str(check.get("provenance") or "").casefold(),
+                str(check.get("outcome") or "").casefold(),
+            )
+            in {
+                ("administrator-attestation", "confirmed"),
+                ("microsoft-graph", "verified"),
+            }
+        )
+    return False
+
+
+def reopen_unconfirmed_application_id_uri(
+    container: dict[str, Any],
+    identifiers: Mapping[str, Any],
+) -> None:
+    phase = (container.get("phases") or {}).get("entra")
+    if (
+        not isinstance(phase, dict)
+        or phase.get("status") != PhaseStatus.COMPLETE.value
+        or not (identifiers.get("entraAppIdUri") or identifiers.get("entraAppId"))
+        or has_confirmed_application_id_uri(container, identifiers)
+    ):
+        return
+    administrator = phase["administrator"]
+    administrator["partialEvidence"] = {
+        **legacy_administrator_partial_evidence(
+            {**container, "identifiers": identifiers}, "entra"
+        ),
+        **administrator["partialEvidence"],
+    }
+    partial = administrator["partialEvidence"]
+    phase["evidence"].append({
+        "action": "legacy-application-uri-unconfirmed",
+        "provenance": "legacy-unconfirmed",
+        "savedApplicationIdUri": identifiers.get("entraAppIdUri"),
+        "applicationIdentifierUris": partial.pop("applicationIdentifierUris", None),
+        "applicationIdUriCheck": copy.deepcopy(
+            (partial.get("entraChecks") or {}).get("applicationIdUri")
+        ),
+    })
+    partial.pop("applicationIdUri", None)
+    if isinstance(partial.get("entraChecks"), dict):
+        partial["entraChecks"].pop("applicationIdUri", None)
+    administrator["invalidFields"] = list(
+        dict.fromkeys([*administrator["invalidFields"], "applicationIdUri"])
+    )
+    administrator["substage"] = "collecting-evidence"
+    phase["status"] = PhaseStatus.ACTIVE.value
+    phase["validationProfiles"] = {}
+    for phase_id, downstream in container["phases"].items():
+        if phase_id in {"preflight", "entra"}:
+            continue
+        if downstream["status"] == PhaseStatus.COMPLETE.value:
+            downstream["status"] = PhaseStatus.ACTIVE.value
+            if downstream.get("administrator"):
+                admin = downstream["administrator"]
+                admin["partialEvidence"] = {
+                    **legacy_administrator_partial_evidence(
+                        {**container, "identifiers": identifiers}, phase_id
+                    ),
+                    **admin["partialEvidence"],
+                }
+                admin["substage"] = "collecting-evidence"
+        downstream["validationProfiles"] = {}
+    container["status"] = "in-progress"
+    if "deploymentStatus" in container:
+        container["deploymentStatus"] = "partially-configured"
 
 
 def _normalized_foundation_value(value: Any) -> Any:
@@ -377,6 +463,7 @@ def legacy_administrator_partial_evidence(
         checks = administrator_evidence.get("checks") or {}
         certificate = identifiers.get("signingCertificate") or {}
         candidates = {
+            "entraChecks": checks,
             "applicationId": identifiers.get("entraAppId"),
             "replyUrl": identifiers.get("replyUrl"),
             "microsoftEntraIdentifier": identifiers.get("microsoftEntraIdentifier"),
