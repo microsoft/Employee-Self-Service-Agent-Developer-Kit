@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping
 
+from auth_telemetry import auth_context
 from workday_connect_agent import (
     WorkdayConnectAgentError,
     verify_agent_binding,
@@ -47,6 +48,7 @@ from workday_connect_flightcheck import (
 from workday_connect_preflight import (
     WorkdayConnectPreflightError,
     prepare_connections_package,
+    repair_dataverse_target,
     run_preflight,
 )
 from workday_connect_readiness import (
@@ -300,6 +302,9 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = subparsers.add_parser("preflight")
     preflight.add_argument("--dataverse-url")
     preflight.add_argument("--maker-username")
+    repair = subparsers.add_parser("repair-dataverse-target")
+    for name in ("agent-id", "environment-id", "tenant-id", "ring", "maker-username"):
+        repair.add_argument(f"--{name}", required=True)
     prepare_connections = subparsers.add_parser("prepare-connections")
     prepare_connections.add_argument("--install-plan-hash")
     prepare_connections_approve = subparsers.add_parser(
@@ -396,9 +401,27 @@ def _merge_entra_verification(
 ) -> dict[str, Any]:
     scope = state.get("scope") or {}
     expected_tenant_id = str(scope.get("entraTenantId") or "").strip()
-    partial = dict(
-        state["phases"]["entra"]["administrator"]["partialEvidence"]
-    )
+    administrator = state["phases"]["entra"]["administrator"]
+    partial = dict(administrator["partialEvidence"])
+    retained_checks = partial.get("entraChecks")
+    if isinstance(retained_checks, Mapping):
+        retained_checks = dict(retained_checks)
+        uri_check = retained_checks.get("applicationIdUri") or {}
+        if (
+            {"applicationIdUri", "entraChecks"}
+            & set(administrator["invalidFields"])
+            or not partial.get("applicationIdUri")
+            or partial["applicationIdUri"] != uri_check.get("observedValue")
+        ):
+            retained_checks.pop("applicationIdUri", None)
+        partial["entraChecks"] = retained_checks
+    supplied_application = verification.get("application")
+    if (
+        isinstance(supplied_application, Mapping)
+        and supplied_application.get("appId")
+        and supplied_application["appId"] != partial.get("applicationId")
+    ):
+        partial = {}
     merged = dict(verification)
     merged.setdefault(
         "tenantId",
@@ -423,6 +446,10 @@ def _merge_entra_verification(
     application_value = merged.get("application")
     if application_value is None or isinstance(application_value, Mapping):
         application = dict(application_value or {})
+        same_application = (
+            not application.get("appId")
+            or application["appId"] == partial.get("applicationId")
+        )
         for target, source in (
             ("displayName", "applicationDisplayName"),
             ("appId", "applicationId"),
@@ -431,14 +458,8 @@ def _merge_entra_verification(
             ("identifierUris", "applicationIdentifierUris"),
             ("replyUrls", "applicationReplyUrls"),
         ):
-            application.setdefault(target, partial.get(source))
-        app_id = str(application.get("appId") or "").strip()
-        workday_tenant = str(scope.get("workdayTenant") or "").strip()
-        if not application.get("identifierUris") and app_id and workday_tenant:
-            application["identifierUris"] = [
-                workday_saml_entity_id(workday_tenant),
-                f"api://{app_id}",
-            ]
+            if same_application:
+                application.setdefault(target, partial.get(source))
         reply_url = str(
             merged.get("replyUrl") or partial.get("replyUrl") or ""
         ).strip()
@@ -465,6 +486,11 @@ def _merge_entra_verification(
         ("checks", "entraChecks"),
     ):
         merged.setdefault(key, partial.get(partial_key))
+    if isinstance(verification.get("checks"), Mapping):
+        merged["checks"] = {
+            **(partial.get("entraChecks") or {}),
+            **verification["checks"],
+        }
     if expected_tenant_id:
         merged.setdefault(
             "microsoftEntraIdentifier",
@@ -784,6 +810,8 @@ def _record_entra(
         once_per_lifecycle=True,
     )
     store.set_phase_status("entra", "complete")
+    if store.load()["phases"]["workday-admin"]["status"] == "complete":
+        store.capture_tenant_foundation()
     return {
         "verified": True,
         "tenantFoundationReused": False,
@@ -1312,6 +1340,18 @@ def _preflight(
     return result
 
 
+def _repair_dataverse_target(
+    args: argparse.Namespace,
+    store: WorkdayConnectStore,
+) -> dict[str, Any]:
+    emit_lifecycle_event({}, {"event": "invoked", "phase": "preflight"})
+    return repair_dataverse_target(
+        Path(args.root), store=store, agent_id=args.agent_id,
+        environment_id=args.environment_id, tenant_id=args.tenant_id,
+        ring=args.ring, maker_username=args.maker_username,
+    )
+
+
 def _prepare_connections(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
@@ -1368,6 +1408,7 @@ _COMMAND_HANDLERS: dict[
     "record-validation": _record_validation,
     "record-validation-failure": _record_validation_failure,
     "preflight": _preflight,
+    "repair-dataverse-target": _repair_dataverse_target,
     "prepare-connections": _prepare_connections,
     "prepare-connections-approve": _prepare_connections_approve,
 }
@@ -1396,6 +1437,27 @@ _COMMAND_PHASES = {
 }
 
 
+def _auth_attribution(
+    store: WorkdayConnectStore,
+    command: str,
+) -> dict[str, str]:
+    state = store.load()
+    lifecycle = state.get("lifecycle") or {}
+    scope = state.get("scope") or {}
+    return {
+        "adk_capability": "connect",
+        "connector": "workday",
+        "correlation_id": str(lifecycle.get("correlationId") or ""),
+        "step_id": str(_COMMAND_PHASES.get(command) or ""),
+        "validation_realm": str(
+            state.get("activeTargetRealm")
+            or scope.get("validationRealm")
+            or ""
+        ),
+        "target_ring": str(scope.get("ring") or ""),
+    }
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -1404,20 +1466,29 @@ def main() -> None:
         event_sink=emit_lifecycle_event,
     )
     try:
-        if args.command == "status":
-            store.record_lifecycle_event(
-                "invoked",
-                once_per_lifecycle=True,
-            )
-        handler = _COMMAND_HANDLERS.get(args.command)
-        if handler is None:
-            parser.error(f"Unsupported command: {args.command}")
-        if args.command == "status":
-            result = handler(args, store)
-        else:
-            with store.operation_guard():
-                _ensure_migration_baseline(store)
+        with auth_context(
+            provider=lambda: _auth_attribution(store, args.command)
+        ):
+            if args.command == "status":
+                store.record_lifecycle_event(
+                    "invoked",
+                    once_per_lifecycle=True,
+                )
+            handler = _COMMAND_HANDLERS.get(args.command)
+            if handler is None:
+                parser.error(f"Unsupported command: {args.command}")
+            if args.command == "status":
                 result = handler(args, store)
+            else:
+                with store.operation_guard():
+                    if args.command not in {
+                        "preflight",
+                        "repair-dataverse-target",
+                    }:
+                        store.require_address_recovery_resolved()
+                    if args.command != "repair-dataverse-target":
+                        _ensure_migration_baseline(store)
+                    result = handler(args, store)
         _emit(args.command, result)
     except (
         OSError,
@@ -1447,6 +1518,11 @@ def main() -> None:
                 remediation = str(getattr(exc, "customer_remediation", "") or "").strip()
                 if remediation:
                     blocker["remediation"] = remediation
+                details = getattr(exc, "details", None)
+                if phase_id == "preflight" and isinstance(details, dict):
+                    recovery = details.get("targetRecovery")
+                    if isinstance(recovery, dict):
+                        blocker["targetRecovery"] = recovery
                 if phase_id == "maker-validation":
                     existing_phase = (
                         store.load().get("phases", {}).get(phase_id, {})
@@ -1464,11 +1540,15 @@ def main() -> None:
                     ):
                         if key in existing_blocker:
                             blocker[key] = existing_blocker[key]
-                store.set_phase_status(
-                    phase_id,
-                    "blocked",
-                    blocker=blocker,
+                preserved = phase_id == "preflight" and store.record_address_recovery(
+                    blocker, maker_username=getattr(args, "maker_username", None),
                 )
+                if not preserved:
+                    store.set_phase_status(
+                        phase_id,
+                        "blocked",
+                        blocker=blocker,
+                    )
             except (
                 OSError,
                 WorkdayConnectModelError,
