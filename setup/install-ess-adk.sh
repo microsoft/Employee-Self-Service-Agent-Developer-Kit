@@ -4,7 +4,7 @@
 #
 # Installs the full ESS Maker Kit toolchain on macOS:
 #   Homebrew, Python 3.12, Git, GitHub CLI, VS Code, the .NET 10 SDK,
-#   NuGet, Copilot extensions, pip and Object Model dependencies, clones
+#   NuGet, Power Platform CLI (PAC), Copilot extensions, pip and Object Model dependencies, clones
 #   the repo, and launches VS Code. /setup is user-driven — run it yourself
 #   in Copilot Chat when ready (requires VS Code 1.102+).
 #
@@ -184,6 +184,7 @@ ess_step_key() {
         *Checking*)             echo preflight ;;
         *toolchain*|*Homebrew*) echo toolchain ;;
         *pip*)                  echo pip_dependencies ;;
+        *Power\ Platform\ CLI*) echo pac_dependencies ;;
         *Object\ Model*)        echo object_model_dependencies ;;
         *Resolving\ Python*)    echo resolve_python ;;
         *Cloning*|*repository*) echo clone ;;
@@ -509,6 +510,33 @@ if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
         warn "ESS ADK setup will continue."
         warn "After resolving the reported NuGet issue, run:"
         warn "  $VENV_PATH/bin/python $OBJECT_MODEL_INSTALLER"
+    fi
+fi
+
+PAC_READY=false
+if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
+    step "Preparing Power Platform CLI"
+    PAC_INSTALLER="$REPO_PATH/solutions/ess-maker-skills/scripts/install_pac_cli.py"
+    PAC_ENVIRONMENT_FILE="$(mktemp)"
+    if "$VENV_PATH/bin/python" "$PAC_INSTALLER" --environment-file "$PAC_ENVIRONMENT_FILE"; then
+        PAC_READY=true
+        for variable in PATH DOTNET_ROOT DOTNET_ROOT_X64 DOTNET_ROOT_ARM64; do
+            if value=$("$VENV_PATH/bin/python" -c \
+                'import json,sys; print(json.load(open(sys.argv[1]))["environment"].get(sys.argv[2], ""))' \
+                "$PAC_ENVIRONMENT_FILE" "$variable"); then
+                if [[ -n "$value" ]]; then export "$variable=$value"; fi
+            else
+                PAC_READY=false
+            fi
+        done
+        hash -r
+    fi
+    rm -f "$PAC_ENVIRONMENT_FILE"
+    if [[ "$PAC_READY" != "true" ]]; then
+        warn "PAC setup is incomplete. Workday Preflight will determine which operations are blocked."
+        warn "Resolve the PAC error or ask IT to provision PAC and its .NET SDK/runtime."
+        warn "Then run: \"$VENV_PATH/bin/python\" \"$PAC_INSTALLER\""
+        warn "Restart all VS Code windows after repair; Workday Preflight will recheck the selected copy."
     fi
 fi
 
@@ -930,5 +958,9 @@ fi
 print_authentication_guidance
 
 echo ""
-echo -e "${GREEN}=== ESS Maker Kit ready! ===${NC}"
+if [[ "$PAC_READY" == "true" ]]; then
+    echo -e "${GREEN}=== ESS Maker Kit ready! ===${NC}"
+else
+    warn "ESS Maker Kit installed with warnings. PAC setup is incomplete."
+fi
 echo ""

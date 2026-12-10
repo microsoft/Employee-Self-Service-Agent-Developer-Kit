@@ -74,3 +74,25 @@ if command -v nuget >/dev/null 2>&1; then
         echo "  python $SCRIPTS_DIR/install_agentbuilder_object_model.py"
     fi
 fi
+
+PAC_ENVIRONMENT_FILE="$(mktemp)"
+PAC_READY=false
+if python "$SCRIPTS_DIR/install_pac_cli.py" --environment-file "$PAC_ENVIRONMENT_FILE"; then
+    PAC_READY=true
+    for variable in PATH DOTNET_ROOT DOTNET_ROOT_X64 DOTNET_ROOT_ARM64; do
+        if value=$(python -c \
+            'import json,sys; print(json.load(open(sys.argv[1]))["environment"].get(sys.argv[2], ""))' \
+            "$PAC_ENVIRONMENT_FILE" "$variable"); then
+            if [[ -n "$value" ]]; then export "$variable=$value"; fi
+        else
+            PAC_READY=false
+        fi
+    done
+fi
+rm -f "$PAC_ENVIRONMENT_FILE"
+if [[ "$PAC_READY" != "true" ]]; then
+    echo "WARNING: PAC setup is incomplete. Workday Preflight will determine which operations are blocked."
+    echo "Resolve the PAC error or ask IT to provision PAC and its .NET SDK/runtime, then run:"
+    echo "  python \"$SCRIPTS_DIR/install_pac_cli.py\""
+    echo "Reconnect to the Codespace after repair so VS Code reloads the persistent environment."
+fi

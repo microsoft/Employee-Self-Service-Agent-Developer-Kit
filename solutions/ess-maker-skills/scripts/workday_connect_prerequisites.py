@@ -21,6 +21,12 @@ from agentbuilder_object_model import (
     validate_object_model_runtime,
 )
 from install_workday_da_extension import PacCliError, resolve_pac_executable
+from pac_cli_compatibility import (
+    PAC_DISCOVERY_COMMANDS,
+    PAC_INSTALL_COMMANDS,
+    PacCapabilityError,
+    probe_pac_commands,
+)
 from workday_connect_agent import (
     WorkdayConnectAgentError,
     verify_local_runtime_workspace,
@@ -123,44 +129,32 @@ def check_prerequisites(
             "pac-install",
             "Workday package installation support",
             not package_installed,
-            [
-                (["application", "install"], ["--environment", "--application-name"]),
-                (["auth", "create"], ["--cloud", "--environment", "--deviceCode"]),
-                (["auth", "select"], ["--index"]),
-                (["auth", "list"], []),
-            ],
+            PAC_INSTALL_COMMANDS,
         ),
         (
             "pac-discovery",
             "PAC connection-discovery fallback",
             False,
-            [
-                (["connectivity", "list-connections"], ["--environment", "--json"]),
-                (["auth", "create"], ["--cloud", "--environment", "--deviceCode"]),
-                (["auth", "select"], ["--index"]),
-                (["auth", "list"], []),
-            ],
+            PAC_DISCOVERY_COMMANDS,
         ),
     ):
         try:
             if pac is None:
                 raise PrerequisiteProbeError(pac_detail)
-            for command, flags in commands:
-                output = _run([str(pac), *command, "help"], root, runner)
-                if any(flag not in output for flag in flags):
-                    raise PrerequisiteProbeError(
-                        f"PAC does not advertise required options for {' '.join(command)}."
-                    )
-        except PrerequisiteProbeError as exc:
+            probe_pac_commands(pac, commands, cwd=root, runner=runner)
+        except (PrerequisiteProbeError, PacCapabilityError) as exc:
             guidance = (
                 _pac_upgrade_guidance(
                     pac, f"Version: {pac_version}",
-                    command=" ".join(command), options=" ".join(flags),
+                    command=" ".join(exc.command), options=" ".join(exc.flags),
                 )
                 if pac is not None
                 else (
-                    "Install or update the exact PAC installation shown using "
-                    "https://learn.microsoft.com/power-platform/developer/cli/introduction. "
+                    "After approval, run python scripts/install_pac_cli.py to install "
+                    "missing PAC with its .NET SDK/runtime and persistent PATH. "
+                    "Restart all VS Code windows after repair. "
+                    "Installation guidance: "
+                    "https://learn.microsoft.com/power-platform/developer/howto/install-cli-net-tool. "
                     "The managed %LOCALAPPDATA%\\InternalTools\\pac\\pac.exe "
                     "takes precedence over other PAC copies on PATH."
                 )

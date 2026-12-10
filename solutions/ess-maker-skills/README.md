@@ -594,6 +594,7 @@ approving shared access; shared saves and assignments require the planner servic
 - [VS Code](https://code.visualstudio.com/) (latest version)
 - [GitHub Copilot](https://marketplace.visualstudio.com/items?itemName=GitHub.copilot-chat) extension (with an active subscription)
 - Python and the kit's [script dependencies](scripts/requirements.txt), installed by the one-shot installer
+- Compatible Power Platform CLI (PAC) for automated Workday package installation, provisioned and checked by the full one-shot installer or Codespace. Existing managed copies are preserved; review any installation warnings. See [PAC installation and recovery](../../setup/README.md#power-platform-cli-pac) for SDK/runtime needs, effective executable checks, and VS Code restart guidance.
 - Access to a Power Platform environment with an editable DA Dev agent
 - Permission to open that agent in Copilot Studio
 

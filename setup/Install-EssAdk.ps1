@@ -10,6 +10,8 @@
       1. Verifies prerequisites (Windows 10/11, winget present).
       2. Uses winget to install VS Code, Python 3.12, PowerShell 7, Git,
          GitHub CLI, the .NET 10 runtime, and NuGet.
+         Missing Power Platform CLI (PAC) is installed per user using the .NET
+         global-tool method, with its SDK/runtime prerequisites.
       3. Installs Python pip and Microsoft Object Model dependencies so that
          /setup scripts work immediately.
       4. Installs the VS Code extensions required by the maker kit
@@ -525,6 +527,7 @@ function Get-EssStepKey {
         'Preflight'                { 'preflight'; break }
         'winget|toolchain'         { 'toolchain'; break }
         'pip'                      { 'pip_dependencies'; break }
+        'Power Platform CLI'       { 'pac_dependencies'; break }
         'Object Model'             { 'object_model_dependencies'; break }
         'extension'                { 'vscode_extensions'; break }
         'Clon|clone|repo'          { 'clone'; break }
@@ -1102,6 +1105,53 @@ if (-not $FlightCheckOnly) {
     }
 }
 
+$pacReady = $false
+if (-not $FlightCheckOnly) {
+    $pacInstaller = Join-Path $repoPath 'solutions\ess-maker-skills\scripts\install_pac_cli.py'
+    $pythonExe = Resolve-Python
+    Write-Step 'Preparing Power Platform CLI'
+    if ($pythonExe -and (Test-Path -LiteralPath $pacInstaller)) {
+        $pacEnvironmentFile = [IO.Path]::GetTempFileName()
+        try {
+            if ($pythonExe -eq 'py -3.12' -or $pythonExe -eq 'py -3') {
+                $pyVersion = ($pythonExe -split ' ')[1]
+                $pacOutput = Invoke-Native {
+                    & py $pyVersion $pacInstaller --environment-file $pacEnvironmentFile
+                }
+            } else {
+                $pacOutput = Invoke-Native {
+                    & $pythonExe $pacInstaller --environment-file $pacEnvironmentFile
+                }
+            }
+            $pacExit = $LASTEXITCODE
+            foreach ($line in $pacOutput) { if ($line) { Write-Host "      $line" } }
+            if ($pacExit -eq 0) {
+                $pacResult = Get-Content -LiteralPath $pacEnvironmentFile -Raw | ConvertFrom-Json
+                foreach ($entry in $pacResult.environment.PSObject.Properties) {
+                    [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
+                }
+                $pacReady = $true
+                Write-Ok "PAC verified at $($pacResult.pac)"
+            }
+        } catch {
+            Write-Warn2 "PAC launch environment could not be applied: $($_.Exception.Message)"
+        } finally {
+            Remove-Item -LiteralPath $pacEnvironmentFile -ErrorAction SilentlyContinue
+        }
+    } elseif (-not $pythonExe) {
+        Write-Warn2 'Python was not found. Repair Python and rerun the one-shot installer to provision PAC.'
+    } else {
+        Write-Warn2 "PAC dependency installer not found: $pacInstaller"
+        Write-Warn2 'Repair the clone or rerun without -SkipClone, then rerun the one-shot installer.'
+    }
+    if (-not $pacReady) {
+        Write-Warn2 'PAC setup is incomplete. Workday Preflight will determine which operations are blocked.'
+        Write-Warn2 'Resolve the PAC error or ask IT to provision PAC and its .NET SDK/runtime.'
+        Write-Warn2 "Then run: python `"$pacInstaller`""
+        Write-Warn2 'Restart all VS Code windows after repair; Workday Preflight will recheck the selected copy.'
+    }
+}
+
 # ---------------------------------------------------------------------------
 # 5c. ESS Maker Profile (guided rail VS Code layout)
 # ---------------------------------------------------------------------------
@@ -1367,6 +1417,9 @@ if (-not $SkipLaunch) {
 
 Write-AuthenticationGuidance
 
+if (-not $pacReady) {
+    Write-Warn2 'PAC setup is incomplete. See the PAC repair instructions above.'
+}
 Write-Host "`nDone. Workspace: $workspace" -ForegroundColor Green
 
 # Record success here, at the end of the normal path (NOT in finally) so an
