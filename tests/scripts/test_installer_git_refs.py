@@ -189,8 +189,14 @@ def test_install_and_refresh_only_release_refs(tmp_path, platform):
 
 @pytest.mark.parametrize("bootstrap", sorted((REPO_ROOT / "setup").glob("bootstrap*.ps1")))
 def test_bootstraps_reject_custom_refs_before_downloading(bootstrap):
+    quoted_bootstrap = str(bootstrap).replace("'", "''")
+    # Bypass PowerShell's terminal-width-dependent error rendering.
+    script = (
+        f"try {{ & '{quoted_bootstrap}' -Branch test-feature }} "
+        "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+    )
     result = subprocess.run(
-        [_shell("windows"), "-NoProfile", "-NonInteractive", "-File", str(bootstrap), "-Branch", "test-feature"],
+        [_shell("windows"), "-NoProfile", "-NonInteractive", "-Command", script],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode != 0
