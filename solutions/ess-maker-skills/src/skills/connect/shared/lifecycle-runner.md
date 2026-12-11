@@ -689,7 +689,16 @@ from both invocation-local marker sets before stopping or returning to L.3.
 
 ### L.4b — Run the phase's checkpoints
 
-For each checkpoint target the current phase lists, run:
+Invoke `src/skills/flightcheck/SKILL.md` for the current phase's **complete**
+checkpoint batch, with the retained target/account/provider context and
+`resultContract: connect-checkpoint`. FlightCheck selects and pins one backend
+for the batch. Do not choose local/hosted or a service version here, replace
+the phase with the hosted `connect` scenario, or route its targets separately.
+Supply the following existing execution/output contract to FlightCheck.
+A blocked handoff without compatible evidence blocks this phase without
+changing earlier completed work or falling back to an older report.
+
+For each checkpoint target, the local execution recipe is:
 
 ```
 python scripts/flightcheck/cli.py --checkpoint {TARGET} \
@@ -697,7 +706,7 @@ python scripts/flightcheck/cli.py --checkpoint {TARGET} \
 ```
 
 If the contract sets `checkpointResultMode: "compact-stdout-v1"`, generate a
-new opaque `CHECKPOINT_INVOCATION_ID` for this command and instead run:
+new opaque `CHECKPOINT_INVOCATION_ID` and instead supply this local recipe:
 
 ```
 python scripts/flightcheck/cli.py --checkpoint {TARGET} \
