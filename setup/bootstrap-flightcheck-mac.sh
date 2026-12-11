@@ -11,16 +11,23 @@ export FLIGHTCHECK_ONLY="true"
 
 # Parse optional --branch / --source-base-url / --ring arguments
 BRANCH="main"
+ALLOW_CUSTOM_REF="${ESS_ADK_ALLOW_CUSTOM_REF:-false}"
 SOURCE_BASE_URL=""
 RING_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --branch)       BRANCH="$2"; shift 2 ;;
+        --allow-custom-ref) ALLOW_CUSTOM_REF=true; shift ;;
         --source-base-url) SOURCE_BASE_URL="$2"; shift 2 ;;
         --ring)         RING_ARG="$2"; shift 2 ;;
         *) shift ;;
     esac
 done
+if [[ "$BRANCH" != "main" && "$ALLOW_CUSTOM_REF" != "true" ]]; then
+    echo "ERROR: Testing another branch or tag requires --allow-custom-ref." >&2
+    exit 2
+fi
+export ESS_ADK_ALLOW_CUSTOM_REF="$ALLOW_CUSTOM_REF"
 SOURCE_BASE_URL="${SOURCE_BASE_URL:-${ESS_ADK_SOURCE_URL:-https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/$BRANCH/setup}}"
 # Forward the ring choice to install-ess-adk.sh via the RING env var. Explicit
 # --ring wins over an inherited RING env from the caller so a mistake in the

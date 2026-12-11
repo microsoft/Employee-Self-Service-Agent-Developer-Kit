@@ -2,7 +2,7 @@
   "name": "ess-maker-profile",
   "displayName": "ESS Maker",
   "description": "Guided, plain-English experience for customizing your Employee Self-Service agent. POC.",
-  "version": "0.4.39",
+  "version": "0.4.40",
   "publisher": "microsoft-ess",
   "private": true,
   "engines": {
@@ -169,7 +169,7 @@
     }
   },
   "scripts": {
-    "test": "node extension.test.js",
+    "test": "node extension.test.js && node --test release-update.test.js",
     "validate": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\""
   }
 }
