@@ -164,7 +164,7 @@ class ConnectionRegistry:
         self._lock = threading.Lock()
 
     def _public_app(self, tenant_id: str | None, cache: Any) -> Any:
-        return Authenticator(self.root, cache=cache).public_app(tenant_id)[0]
+        return Authenticator(self.root, cache=cache).public_app(tenant_id)
 
     @property
     def open_count(self) -> int:

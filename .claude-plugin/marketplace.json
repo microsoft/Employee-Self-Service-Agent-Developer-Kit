@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "ess-starter-package-upgrades",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "description": "Standalone account, environment and agent selection with reviewed starter package upgrades.",
       "source": "./solutions/ess-maker-plugins/starter-package-upgrades"
     }

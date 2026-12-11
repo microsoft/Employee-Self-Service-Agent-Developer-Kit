@@ -11,8 +11,11 @@ import json
 from pathlib import Path
 import sys
 import threading
+from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
+import msal
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _mcp_modules import load_starter_package_upgrades_modules  # noqa: E402
 
 server = load_starter_package_upgrades_modules()["server"]
-from starter_package_upgrades.authentication import STORAGE_CONNECTION, Identity  # noqa: E402
+from starter_package_upgrades.authentication import STORAGE_CONNECTION, Identity, scopes_for  # noqa: E402
+from starter_package_upgrades.client import CLIENT_ID  # noqa: E402
 from starter_package_upgrades.connection import ConnectionManager  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
 from starter_package_upgrades.remote import connections as remote_connections  # noqa: E402
@@ -178,8 +182,15 @@ def _token(tenant: str) -> str:
     return f"e30.{claims}.signature"
 
 
+def _b64(data: dict[str, Any]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
+
+
 class FakeBrowserApp:
-    """MSAL's auth-code flow: a link at once, then a token when the browser hands the code back."""
+    """MSAL's auth-code flow: a link at once, then a token when the browser hands the code back.
+
+    Like MSAL, the cached account's realm is the authority path, not the tenant.
+    """
 
     def __init__(self, *, account: str = MAKER, tenant: str = TENANT, error: str | None = None,
                  error_codes: list[int] | None = None) -> None:
@@ -203,9 +214,10 @@ class FakeBrowserApp:
             return dict(response)
         if self.error:
             return {"error": self.error, **({"error_codes": self.error_codes} if self.error_codes else {})}
-        self.accounts = [{"home_account_id": "home-1", "local_account_id": "oid-1", "realm": self.tenant,
-                          "username": self.account}]
-        return {"access_token": _token(self.tenant), "id_token_claims": {"oid": "oid-1"}}
+        self.accounts = [{"home_account_id": f"oid-1.{self.tenant}", "local_account_id": "oid-1",
+                          "realm": "organizations", "username": self.account}]
+        return {"access_token": _token(self.tenant), "client_info": _b64({"uid": "oid-1", "utid": self.tenant}),
+                "id_token_claims": {"oid": "oid-1"}}
 
     def get_accounts(self) -> list[dict[str, Any]]:
         return list(self.accounts)
@@ -334,6 +346,59 @@ def test_an_unfinished_or_unexpected_sign_in_is_discarded(tmp_path, app, argumen
     assert connection.sign_in is None
     assert registry.connect(connection, **arguments)["signInUrl"].endswith("state=state-0002")
     assert "signin   " in "\n".join(logs)
+
+
+class FakeEntra:
+    """Microsoft's sign-in endpoints, offline, for the real MSAL library. Sign-ins land in TENANT."""
+
+    def __init__(self) -> None:
+        self.nonce: str | None = None
+        self.token_requests: list[tuple[str, str]] = []
+
+    @staticmethod
+    def _reply(body: dict[str, Any]) -> Any:
+        return SimpleNamespace(status_code=200, text=json.dumps(body), headers={}, raise_for_status=lambda: None)
+
+    def get(self, url: str, **_kwargs: Any) -> Any:
+        base = "https://login.microsoftonline.com/" + urlsplit(url).path.split("/")[1]
+        return self._reply({"authorization_endpoint": f"{base}/oauth2/v2.0/authorize",
+                            "token_endpoint": f"{base}/oauth2/v2.0/token",
+                            "issuer": "https://login.microsoftonline.com/{tenantid}/v2.0"})
+
+    def post(self, url: str, data: dict[str, str] | None = None, **_kwargs: Any) -> Any:
+        authority = urlsplit(url).path.split("/")[1]
+        self.token_requests.append((authority, (data or {}).get("grant_type", "")))
+        claims = {"aud": CLIENT_ID, "iss": f"https://login.microsoftonline.com/{TENANT}/v2.0", "tid": TENANT,
+                  "oid": "oid-1", "sub": "sub-1", "preferred_username": MAKER, "nonce": self.nonce,
+                  "iat": 0, "exp": 4_102_444_800}
+        return self._reply({"token_type": "Bearer", "scope": " ".join(scopes_for("prod")), "expires_in": 3600,
+                            "access_token": _token(TENANT), "refresh_token": "private-refresh",
+                            "id_token": f"e30.{_b64(claims)}.signature",
+                            "client_info": _b64({"uid": "oid-1", "utid": TENANT})})
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_real_msal_sign_in_through_organizations_connects_and_then_refreshes_silently(tmp_path, monkeypatch):
+    entra = FakeEntra()
+    real = msal.application.PublicClientApplication
+    monkeypatch.setattr(msal, "PublicClientApplication", lambda *args, **kwargs: real(*args, http_client=entra, **kwargs))
+    registry = ConnectionRegistry(tmp_path, sign_in_wait=0.02, codespace_name="fuzzy-space")
+    connection = registry.get("session-a")
+
+    link = parse_qs(urlsplit(registry.connect(connection)["signInUrl"]).query)
+    entra.nonce = link["nonce"][0]
+    outcome = registry.complete({"state": link["state"][0], "code": "private-code"})
+    done = registry.connect(connection)
+
+    assert outcome == "finished"
+    assert [account["realm"] for account in connection.cache.find(msal.TokenCache.CredentialType.ACCOUNT)] == [
+        "organizations"]
+    assert done["status"] == "signed_in" and done["identity"] == {
+        "tenantId": TENANT, "accountId": f"oid-1.{TENANT}", "account": MAKER}
+    assert connection.manager().signed_in_as(ring="prod", tenant_id=TENANT, account=MAKER)
+    assert entra.token_requests == [("organizations", "authorization_code"), (TENANT, "refresh_token")]
 
 
 def test_an_error_the_browser_hands_back_names_microsofts_number_without_its_text(tmp_path):

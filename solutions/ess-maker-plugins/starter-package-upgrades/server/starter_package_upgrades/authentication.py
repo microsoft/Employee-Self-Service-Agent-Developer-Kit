@@ -13,7 +13,9 @@ signs in in the maker's browser (see ``remote/connections.py``); nothing is save
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
 import threading
@@ -100,8 +102,8 @@ class Authenticator:
         with _memory_lock:
             return _memory_caches.setdefault(key, msal.SerializableTokenCache()), STORAGE_MEMORY
 
-    def public_app(self, tenant_id: str | None) -> tuple[Any, str]:
-        """The MSAL app for the ADK public client and the authority tenant it uses."""
+    def public_app(self, tenant_id: str | None) -> Any:
+        """The MSAL app for the ADK public client, signing in to the tenant given or the account's own."""
         tenant = str(uuid.UUID(tenant_id)) if tenant_id else "organizations"
         try:
             cache, self.storage = self._token_cache()
@@ -110,22 +112,19 @@ class Authenticator:
                 "credential_store_unavailable",
                 "The sign-in cache couldn't be prepared in the plugin's private data folder. Nothing was saved.",
             ) from exc
-        app = msal.PublicClientApplication(
+        return msal.PublicClientApplication(
             CLIENT_ID, authority=f"https://login.microsoftonline.com/{tenant}", token_cache=cache,
         )
-        return app, tenant
 
     def acquire(
         self, ring: str, *, tenant_id: str | None = None, account_id: str | None = None,
         account_hint: str | None = None, interactive: bool = False, switch_account: bool = False,
     ) -> Identity:
-        app, tenant = self.public_app(tenant_id)
+        app = self.public_app(tenant_id)
         scopes = scopes_for(ring)
-        accounts = app.get_accounts()
-        matches = [
-            a for a in accounts if a.get("home_account_id") == account_id
-            and (not tenant_id or a.get("realm", "").casefold() == tenant.casefold())
-        ] if account_id else []
+        # The app's authority picks the tenant, and identity_from_result checks the token's. A cached
+        # account's realm can't: it's whatever authority last stored it, such as "organizations".
+        matches = [a for a in app.get_accounts() if a.get("home_account_id") == account_id] if account_id else []
         selected = matches[0] if len(matches) == 1 and not switch_account else None
         result = app.acquire_token_silent(scopes, account=selected) if selected else None
         if not result or not result.get("access_token"):
@@ -144,6 +143,19 @@ class Authenticator:
         )
 
 
+def _home_account_id(result: dict[str, Any]) -> str | None:
+    """MSAL's key for the signed-in account ("uid.utid"), from the client_info Microsoft returns with the token."""
+    raw = result.get("client_info")
+    if not isinstance(raw, str):
+        return None
+    try:
+        info = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    except ValueError:
+        return None
+    uid, utid = (info.get("uid"), info.get("utid")) if isinstance(info, dict) else (None, None)
+    return f"{uid}.{utid}" if isinstance(uid, str) and isinstance(utid, str) and uid and utid else None
+
+
 def identity_from_result(
     app: Any, result: dict[str, Any] | None, *, tenant_id: str | None = None, selected: dict[str, Any] | None = None,
     account_id: str | None = None, account_hint: str | None = None,
@@ -159,14 +171,14 @@ def identity_from_result(
     if tenant_id and actual_tenant.casefold() != str(uuid.UUID(tenant_id)).casefold():
         raise UpgradeError("identity_mismatch", "Sign-in returned a different tenant. Select the intended tenant.")
     if selected is None:
-        claims = result.get("id_token_claims") or {}
-        candidates = [
-            a for a in app.get_accounts()
-            if a.get("local_account_id") == claims.get("oid")
-            and a.get("realm", "").casefold() == actual_tenant.casefold()
-        ]
+        home_account_id = _home_account_id(result)
+        candidates = [a for a in app.get_accounts() if home_account_id and a.get("home_account_id") == home_account_id]
         if len(candidates) != 1:
-            raise UpgradeError("identity_mismatch", "The signed-in account could not be identified unambiguously.")
+            raise UpgradeError(
+                "identity_mismatch",
+                "Microsoft's sign-in response didn't match exactly one signed-in account, so the account couldn't "
+                "be confirmed. Nothing was applied. A new sign-in fails the same way: report it instead of retrying.",
+            )
         selected = candidates[0]
     actual_id = selected.get("home_account_id")
     name = selected.get("username")

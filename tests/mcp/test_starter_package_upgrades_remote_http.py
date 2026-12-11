@@ -63,8 +63,10 @@ class BrowserApp:
     def acquire_token_by_auth_code_flow(self, flow: dict[str, Any], response: dict[str, str]) -> dict[str, Any]:
         assert response["state"] == flow["state"]
         self.redeemed.append(dict(response))
-        self.accounts = [{"home_account_id": "home-1", "local_account_id": "oid-1", "realm": TENANT, "username": MAKER}]
-        return {"access_token": _token(), "id_token_claims": {"oid": "oid-1"}}
+        self.accounts = [{"home_account_id": f"oid-1.{TENANT}", "local_account_id": "oid-1", "realm": "organizations",
+                          "username": MAKER}]
+        client_info = base64.urlsafe_b64encode(json.dumps({"uid": "oid-1", "utid": TENANT}).encode()).decode()
+        return {"access_token": _token(), "client_info": client_info.rstrip("="), "id_token_claims": {"oid": "oid-1"}}
 
     def get_accounts(self) -> list[dict[str, Any]]:
         return list(self.accounts)

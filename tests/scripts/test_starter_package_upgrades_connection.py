@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -23,7 +24,8 @@ TENANT = "11111111-1111-4111-8111-111111111111"
 ENV = "22222222-2222-4222-8222-222222222222"
 AGENT = "33333333-3333-4333-8333-333333333333"
 OTHER = "44444444-4444-4444-8444-444444444444"
-IDENTITY = Identity("private-token", TENANT, "home-account", "maker@example.test")
+HOME_ACCOUNT = f"home-oid.{TENANT}"
+IDENTITY = Identity("private-token", TENANT, HOME_ACCOUNT, "maker@example.test")
 
 
 class FakeAuth:
@@ -165,10 +167,16 @@ def test_data_directory_override_is_scoped_and_installation_is_rejected(tmp_path
         data_root(install / "state")
 
 
-def fake_msal(monkeypatch, *, silent=True, claims=None, account_id="home-account"):
-    account = {"home_account_id": account_id, "local_account_id": "oid",
-               "realm": TENANT, "username": IDENTITY.account}
-    result = {"access_token": "private-token", "id_token_claims": claims or {"oid": "oid"}}
+def _client_info(home_account_id: str) -> str:
+    uid, utid = home_account_id.split(".", 1)
+    return base64.urlsafe_b64encode(json.dumps({"uid": uid, "utid": utid}).encode()).rstrip(b"=").decode()
+
+
+def fake_msal(monkeypatch, *, silent=True, signed_in=HOME_ACCOUNT, account_id=HOME_ACCOUNT):
+    # As MSAL caches an account signed in through "organizations": its realm is the authority path.
+    account = {"home_account_id": account_id, "local_account_id": "home-oid",
+               "realm": "organizations", "username": IDENTITY.account}
+    result = {"access_token": "private-token", "client_info": _client_info(signed_in)}
     interactive_calls = []
     app = SimpleNamespace(
         get_accounts=lambda: [account],
@@ -185,7 +193,7 @@ def fake_msal(monkeypatch, *, silent=True, claims=None, account_id="home-account
 def test_expired_silent_auth_never_opens_the_browser(tmp_path, monkeypatch):
     calls = fake_msal(monkeypatch, silent=False)
     with pytest.raises(UpgradeError) as raised:
-        Authenticator(tmp_path).acquire("prod", tenant_id=TENANT, account_id="home-account")
+        Authenticator(tmp_path).acquire("prod", tenant_id=TENANT, account_id=HOME_ACCOUNT)
     assert raised.value.code == "sign_in_required"
     assert calls == []
 
@@ -194,7 +202,7 @@ def test_expired_silent_auth_never_opens_the_browser(tmp_path, monkeypatch):
 def test_verified_identity_uses_the_encrypted_cache_and_explicit_browser_flow(tmp_path, monkeypatch, silent):
     calls = fake_msal(monkeypatch, silent=silent)
     identity = Authenticator(tmp_path).acquire(
-        "prod", tenant_id=TENANT, account_id="home-account", interactive=True,
+        "prod", tenant_id=TENANT, account_id=HOME_ACCOUNT, interactive=True,
     )
     assert identity == IDENTITY
     assert len(calls) == (0 if silent else 1)
@@ -204,8 +212,8 @@ def test_guest_identity_selects_the_saved_tenant_not_another_cached_realm(tmp_pa
     calls = fake_msal(monkeypatch)
     app = authentication.msal.PublicClientApplication()
     saved = app.get_accounts()
-    app.get_accounts = lambda: [dict(saved[0], realm=OTHER), *saved]
-    assert Authenticator(tmp_path).acquire("prod", tenant_id=TENANT, account_id="home-account") == IDENTITY
+    app.get_accounts = lambda: [dict(saved[0], realm=OTHER)]
+    assert Authenticator(tmp_path).acquire("prod", tenant_id=TENANT, account_id=HOME_ACCOUNT) == IDENTITY
     assert calls == []
 
 
@@ -217,13 +225,13 @@ def test_reconnecting_clears_the_old_environment_and_agent_choices(manager):
     assert manager.status()["environment"] is None
 
 
-@pytest.mark.parametrize("mismatch", ["account", "tenant", "claims"])
+@pytest.mark.parametrize("mismatch", ["account", "tenant", "response"])
 def test_interactive_auth_rejects_an_unverified_identity(tmp_path, monkeypatch, mismatch):
-    fake_msal(monkeypatch, silent=False, claims={"oid": "unknown"} if mismatch == "claims" else None)
+    fake_msal(monkeypatch, silent=False, signed_in=f"other-oid.{TENANT}" if mismatch == "response" else HOME_ACCOUNT)
     with pytest.raises(UpgradeError) as raised:
         Authenticator(tmp_path).acquire(
             "prod", tenant_id=OTHER if mismatch == "tenant" else TENANT,
-            account_id="other-account" if mismatch == "account" else "home-account", interactive=True,
+            account_id="other-account" if mismatch == "account" else HOME_ACCOUNT, interactive=True,
         )
     assert raised.value.code == "identity_mismatch"
 
@@ -241,7 +249,7 @@ def test_without_an_os_store_tokens_stay_in_process_memory_outside_codespaces(tm
     _os_store_unavailable(monkeypatch)
     monkeypatch.delenv("CODESPACES", raising=False)
     first, second = Authenticator(tmp_path), Authenticator(tmp_path)
-    assert first.acquire("prod", tenant_id=TENANT, account_id="home-account") == IDENTITY
+    assert first.acquire("prod", tenant_id=TENANT, account_id=HOME_ACCOUNT) == IDENTITY
     assert first.storage == authentication.STORAGE_MEMORY
     assert first._token_cache()[0] is second._token_cache()[0]
     assert list(tmp_path.iterdir()) == []
@@ -252,7 +260,7 @@ def test_codespaces_without_an_os_store_uses_an_owner_only_token_file(tmp_path, 
     _os_store_unavailable(monkeypatch)
     monkeypatch.setenv("CODESPACES", "true")
     authenticator = Authenticator(tmp_path / "data")
-    assert authenticator.acquire("prod", tenant_id=TENANT, account_id="home-account") == IDENTITY
+    assert authenticator.acquire("prod", tenant_id=TENANT, account_id=HOME_ACCOUNT) == IDENTITY
     assert authenticator.storage == authentication.STORAGE_CODESPACES_FILE
     persistence, _ = authenticator._token_cache()
     persistence.save("{}")
@@ -286,7 +294,7 @@ def test_a_connection_cache_never_prompts_and_never_writes(tmp_path, monkeypatch
     calls = fake_msal(monkeypatch, silent=False)
     authenticator = Authenticator(tmp_path / "data", cache=authentication.msal.SerializableTokenCache())
     with pytest.raises(UpgradeError) as raised:
-        authenticator.acquire("prod", tenant_id=TENANT, account_id="home-account", interactive=True)
+        authenticator.acquire("prod", tenant_id=TENANT, account_id=HOME_ACCOUNT, interactive=True)
     assert raised.value.code == "sign_in_required"
     assert authenticator.storage == authentication.STORAGE_CONNECTION
     assert calls == []

@@ -1,7 +1,7 @@
 {
   "pluginId": "e0d027d7-09c6-4934-8e8f-4c2ab17c3f93",
   "name": "ess-starter-package-upgrades",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "engines": ["claude", "copilot"],
   "category": "productivity",
   "tags": ["ess", "copilot-studio", "starter-package", "upgrade", "mcp-app"]
