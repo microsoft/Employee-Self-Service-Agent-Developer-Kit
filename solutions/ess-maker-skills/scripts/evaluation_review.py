@@ -580,6 +580,12 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
     target = {
         "environmentId": client.environment_id, "botId": client.bot_id, "ring": client.ring,
     }
+    for path, entry in component_map.items():
+        if (
+            path.startswith("evaluations/") and isinstance(entry, dict)
+            and entry.get("nativeTarget") and entry["nativeTarget"] != target
+        ):
+            raise ReviewMetadataError("Native evaluation tracking belongs to a different target.")
 
     def local_files(folder):
         return {
@@ -614,8 +620,6 @@ def refresh_native_review_sets(config_path: str | Path = ".local/config.json") -
             or entry["botcomponentid"] in components
         ):
             continue
-        if entry.get("nativeTarget") and entry["nativeTarget"] != target:
-            raise ReviewMetadataError("Native evaluation tracking belongs to a different target.")
         folder = tracked_folder(path)
         baseline = agent / ".baseline" / "evaluations" / folder.name
         working, previous = local_files(folder), local_files(baseline)

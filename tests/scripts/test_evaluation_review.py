@@ -290,6 +290,33 @@ def test_native_review_refresh_rejects_missing_parent_from_another_target(shared
     assert before == {path: path.read_bytes() for path in agent.rglob("*") if path.is_file()}
 
 
+@pytest.mark.parametrize("filename", ["set.mcs.yml", "case-shared-case.mcs.yml"])
+@pytest.mark.parametrize("target_field", ["environmentId", "botId", "ring"])
+def test_native_review_refresh_rejects_mapped_components_from_another_target(
+    shared_native_review, monkeypatch, filename, target_field,
+):
+    config, agent, remote = shared_native_review
+    evaluation_review.refresh_native_review_sets(config)
+    map_path = agent / ".component-map.json"
+    tracking = json.loads(map_path.read_text(encoding="utf-8"))
+    tracking[f"evaluations/native-shared-set/{filename}"]["nativeTarget"][target_field] = "other"
+    map_path.write_text(json.dumps(tracking), encoding="utf-8")
+    remote["botComponentChanges"][0]["component"]["definition"]["displayName"] = "Changed remotely"
+    remote["botComponentChanges"][0]["component"]["description"] = (
+        "Human text\n\n[ADK-REVIEW status=review_completed]"
+    )
+    before = {path: path.read_bytes() for path in agent.rglob("*") if path.is_file()}
+    monkeypatch.setattr(
+        checkpoint, "create_checkpoint",
+        lambda *args: pytest.fail("Mismatched tracking must be rejected before checkpointing"),
+    )
+
+    with pytest.raises(evaluation_review.ReviewMetadataError, match="different target"):
+        evaluation_review.refresh_native_review_sets(config)
+
+    assert before == {path: path.read_bytes() for path in agent.rglob("*") if path.is_file()}
+
+
 def test_native_list_all_stays_offline(shared_native_review, monkeypatch, capsys):
     config, agent, remote = shared_native_review
     monkeypatch.setattr(
