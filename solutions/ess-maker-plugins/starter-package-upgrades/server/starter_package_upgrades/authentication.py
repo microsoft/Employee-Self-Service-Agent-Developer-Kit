@@ -8,7 +8,7 @@ uses an owner-only file in the single-user container; every other host keeps
 tokens in process memory only.
 
 In remote (serve) mode each MCP connection gets its own in-memory cache and
-signs in with a device code (see ``remote/connections.py``); nothing is saved.
+signs in in the maker's browser (see ``remote/connections.py``); nothing is saved.
 """
 
 from __future__ import annotations

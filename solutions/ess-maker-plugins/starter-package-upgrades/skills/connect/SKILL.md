@@ -25,12 +25,13 @@ access token, client secret, or credentials pasted into chat.
    Service ring and agent Dev/Test/Prod realm are different concepts.
    If the result includes `credentialNotice`, show it to the user.
    In a remote connection (such as Copilot Cowork), the result is
-   `sign_in_pending` with a link and a code. Show both exactly as returned,
-   ask the user to sign in in their own browser, and call
-   `connect_upgrade_account` again with the same arguments when they say
-   they're done. Only the user enters the code. If it returns
-   `device_code_unavailable`, show its message and stop; another code
-   fails the same way.
+   `sign_in_pending` with a sign-in link. Show its message, with the link
+   exactly as returned, ask the user to open the link in their own browser,
+   and call `connect_upgrade_account` again with the same arguments when
+   they say they're done. Never open the link yourself. If the result is
+   still pending, show the message again: it explains how to forward the
+   sign-in port. If it returns `sign_in_unavailable`, show its message and
+   stop; another link fails the same way.
 3. Call `list_upgrade_environments`. Present the returned names, IDs and
    regions as a host-native choice. Ask the user to choose; do not silently
    pick the first or only environment. Call `select_upgrade_environment`

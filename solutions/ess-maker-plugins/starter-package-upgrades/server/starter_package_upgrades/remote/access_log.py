@@ -3,7 +3,7 @@
 
 """The outer HTTP guard: Host checks for every route and a one-line request log.
 
-The log never includes query strings, headers or bodies, so device codes,
+The log never includes query strings, headers or bodies, so sign-in links,
 tokens and session IDs can't reach the terminal. The guard also tells the
 connection registry when an MCP session is used, closed or forgotten.
 """

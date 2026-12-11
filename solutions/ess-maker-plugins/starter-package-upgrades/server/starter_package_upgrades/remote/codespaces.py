@@ -31,6 +31,11 @@ def visibility_command(port: int) -> str:
     return f"gh codespace ports visibility {port}:public -c $CODESPACE_NAME"
 
 
+def forward_command(port: int, codespace_name: str | None) -> str:
+    """Run on the maker's own computer, where $CODESPACE_NAME isn't set, so the name is spelled out."""
+    return f"gh codespace ports forward {port}:{port} -c {codespace_name or '<codespace-name>'}"
+
+
 async def self_check(
     settings: RemoteSettings,
     probe: SelfCheckProbe,

@@ -156,7 +156,7 @@ class ConnectionManager:
         return self._signed_in_status()
 
     def adopt_identity(self, identity: Identity, ring: str) -> dict[str, Any]:
-        """Remote mode: record a device sign-in that already passed its identity checks. Clears the target."""
+        """Remote mode: record a browser sign-in that already passed its identity checks. Clears the target."""
         old = self._load()
         self._save({"identity": identity.public(), "ring": ring, "connectionId": uuid.uuid4().hex}, old)
         return self._signed_in_status()

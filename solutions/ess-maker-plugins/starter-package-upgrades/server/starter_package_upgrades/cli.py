@@ -17,7 +17,7 @@ Usage (from any directory, using this plugin's server.py --cli):
     dismiss --yes
 
 Remote mode is started with server.py --serve instead; each app connection
-signs in there with its own device code.
+signs in there in the maker's browser.
 
 open writes each conflict's maker, template and editable merged text under
 .local/starter-package-upgrades/<sessionId>/. The decisions file is a JSON list:

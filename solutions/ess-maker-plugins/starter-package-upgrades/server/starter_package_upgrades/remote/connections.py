@@ -4,10 +4,17 @@
 """Per-connection Microsoft sign-in for serve mode.
 
 The server has no sign-in of its own: anyone with its URL can open an MCP
-connection. Each connection signs in to Microsoft separately with a device code
-and keeps its tokens and its selected account, environment and agent in
+connection. Each connection signs in to Microsoft separately in the maker's
+browser and keeps its tokens and its selected account, environment and agent in
 memory. A connection can therefore act only as the account that signed in on
 it, and nothing here is ever written to disk.
+
+Microsoft hands each sign-in back to ``http://localhost:<sign-in port>``, the
+ADK app's registered redirect for public clients. That address reaches this
+server only from a computer that forwards the port into the codespace, so only
+the codespace's owner can finish a sign-in. The PKCE verifier never leaves the
+server, and the link's ``state`` ties the returned code to the connection that
+asked for it.
 """
 
 from __future__ import annotations
@@ -15,9 +22,10 @@ from __future__ import annotations
 from collections import deque
 import hashlib
 from pathlib import Path
+import re
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import msal
 
@@ -27,16 +35,28 @@ from starter_package_upgrades.authentication import (
 from starter_package_upgrades.client import RING_CONFIG
 from starter_package_upgrades.connection import ConnectionManager, MemoryConnectionState, _guid
 from starter_package_upgrades.errors import UpgradeError
+from starter_package_upgrades.remote.codespaces import forward_command
+from starter_package_upgrades.remote.settings import DEFAULT_SIGN_IN_PORT
 
 IDLE_SECONDS = 30 * 60
 MAX_AGE_SECONDS = 8 * 60 * 60
 MAX_CONNECTIONS = 10
-MAX_DEVICE_SIGN_INS = 5
-DEVICE_STARTS_PER_MINUTE = 10
-VERIFICATION_URI = "https://microsoft.com/devicelogin"
-NEW_CODE = "Call connect_upgrade_account for a new code. Nothing was applied."
-# Microsoft refused the app, not the sign-in: another code fails the same way.
+MAX_WAITING_SIGN_INS = 5
+SIGN_IN_STARTS_PER_MINUTE = 10
+SIGN_IN_SECONDS = 10 * 60
+NEW_LINK = "Call connect_upgrade_account for a new sign-in link. Nothing was applied."
+# Microsoft refused the app, not the sign-in: another link fails the same way.
 APP_REFUSED = frozenset({"invalid_client", "unauthorized_client"})
+_AADSTS = re.compile(r"\bAADSTS(\d{4,7})\b")
+
+
+def _aadsts(result: Mapping[str, Any]) -> str:
+    """Microsoft's error number, from a token error or an error the browser handed back."""
+    codes = result.get("error_codes")
+    if isinstance(codes, list) and codes and isinstance(codes[0], int):
+        return f"AADSTS{codes[0]}"
+    match = _AADSTS.search(str(result.get("error_description") or ""))
+    return f"AADSTS{match.group(1)}" if match else ""
 
 
 def connection_key(session_id: str) -> str:
@@ -48,12 +68,12 @@ def label(key: str) -> str:
     return f"c:{key[:8]}"
 
 
-class DeviceSignIn:
-    """One device-code sign-in. A background thread polls Microsoft until the maker finishes or the code expires."""
+class BrowserSignIn:
+    """One browser sign-in, waiting for Microsoft to hand its code back through the sign-in port."""
 
     def __init__(
         self, app: Any, flow: dict[str, Any], *, ring: str, tenant_id: str | None, account: str | None,
-        cache: Any, now: float,
+        cache: Any, port: int, now: float,
     ) -> None:
         self.app = app
         self.flow = flow
@@ -61,35 +81,31 @@ class DeviceSignIn:
         self.tenant_id = tenant_id
         self.account = account
         self.cache = cache
-        self.code = str(flow["user_code"])
-        uri = str(flow.get("verification_uri") or "")
-        self.uri = uri if uri.startswith("https://") else VERIFICATION_URI
-        expires_at = flow.get("expires_at")
-        self.expires_at = float(expires_at) if isinstance(expires_at, (int, float)) else now + 900
+        self.port = port
+        self.state = str(flow["state"])
+        self.url = str(flow["auth_uri"])
+        self.expires_at = now + SIGN_IN_SECONDS
         self.result: dict[str, Any] | None = None
         self.done = threading.Event()
 
-    def start(self) -> None:
-        threading.Thread(target=self._poll, name="device-sign-in", daemon=True).start()
-
-    def _poll(self) -> None:
+    def finish(self, response: dict[str, str]) -> None:
+        """Redeem the code Microsoft handed back. MSAL checks the state and sends the PKCE verifier."""
         try:
-            self.result = self.app.acquire_token_by_device_flow(self.flow)
+            self.result = self.app.acquire_token_by_auth_code_flow(self.flow, response)
         except Exception:
             self.result = {"error": "sign_in_failed"}
         finally:
             self.done.set()
 
-    def cancel(self) -> None:
-        # MSAL stops polling once the flow's expires_at is in the past.
-        self.flow["expires_at"] = 0
+    def expired(self, now: float) -> bool:
+        return not self.done.is_set() and now >= self.expires_at
 
     def matches(self, ring: str, tenant_id: str | None) -> bool:
         return self.ring == ring and (tenant_id is None or tenant_id == self.tenant_id)
 
     def public(self) -> dict[str, Any]:
         return {
-            "verificationUri": self.uri, "userCode": self.code,
+            "signInUrl": self.url, "signInPort": self.port,
             "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.expires_at)),
         }
 
@@ -102,7 +118,7 @@ class RemoteConnection:
         self.last_used = now
         self.state = MemoryConnectionState()
         self.cache: Any = msal.SerializableTokenCache()
-        self.sign_in: DeviceSignIn | None = None
+        self.sign_in: BrowserSignIn | None = None
         self.lock = threading.Lock()
         self._manager_factory = manager_factory
 
@@ -123,6 +139,8 @@ class ConnectionRegistry:
         allowed_accounts: tuple[str, ...] = (),
         allowed_tenants: tuple[str, ...] = (),
         sign_in_wait: float = 20.0,
+        sign_in_port: int = DEFAULT_SIGN_IN_PORT,
+        codespace_name: str | None = None,
         clock: Callable[[], float] = time.time,
         app_factory: Callable[[str | None, Any], Any] | None = None,
         manager_factory: Callable[..., Any] = _default_manager,
@@ -132,12 +150,16 @@ class ConnectionRegistry:
         self.allowed_accounts = frozenset(account.casefold() for account in allowed_accounts)
         self.allowed_tenants = frozenset(tenant.casefold() for tenant in allowed_tenants)
         self.sign_in_wait = sign_in_wait
+        self.sign_in_port = sign_in_port
+        self.codespace_name = codespace_name
         self._log = log
         self._clock = clock
         self._app_factory = app_factory or self._public_app
         self._manager_factory = manager_factory
         self._on_end = on_end
         self._connections: dict[str, RemoteConnection] = {}
+        # Waiting sign-ins by their link's state, so the sign-in port can find the connection that asked.
+        self._sign_ins: dict[str, tuple[str, BrowserSignIn]] = {}
         self._starts: deque[float] = deque()
         self._lock = threading.Lock()
 
@@ -190,6 +212,8 @@ class ConnectionRegistry:
                 if now - connection.last_used > IDLE_SECONDS or now - connection.created > MAX_AGE_SECONDS
             ]
             ended = [(self._connections.pop(key), reason) for key, reason in stale]
+            for state in [state for state, (_key, pending) in self._sign_ins.items() if pending.expired(now)]:
+                del self._sign_ins[state]
         for connection, reason in ended:
             self._close(connection, reason)
 
@@ -203,7 +227,7 @@ class ConnectionRegistry:
     def _close(self, connection: RemoteConnection, reason: str) -> None:
         with connection.lock:
             if connection.sign_in is not None:
-                connection.sign_in.cancel()
+                self._discard(connection.sign_in)
                 connection.sign_in = None
             connection.cache = msal.SerializableTokenCache()
             connection.state = MemoryConnectionState()
@@ -229,14 +253,14 @@ class ConnectionRegistry:
         self, connection: RemoteConnection, *, ring: str = "prod", tenant_id: str | None = None,
         account: str | None = None, switch_account: bool = False,
     ) -> dict[str, Any]:
-        """Start, continue or finish this connection's device sign-in. Never blocks past sign_in_wait."""
+        """Start, continue or finish this connection's browser sign-in. Never blocks past sign_in_wait."""
         if ring not in RING_CONFIG:
             raise UpgradeError("invalid_selection", "Choose prod, preprod or test.")
         tenant = _guid(tenant_id, "Tenant") if tenant_id else None
         with connection.lock:
             pending = connection.sign_in
             if pending is not None and not pending.matches(ring, tenant):
-                pending.cancel()
+                self._discard(pending)
                 connection.sign_in = pending = None
             if pending is None:
                 if not switch_account and connection.manager().signed_in_as(
@@ -244,8 +268,12 @@ class ConnectionRegistry:
                 ):
                     return self.status(connection)
                 return self._pending(self._start(connection, ring=ring, tenant_id=tenant, account=account))
+            self._expire(connection, pending)
         if not pending.done.wait(self.sign_in_wait):
-            return self._pending(pending)
+            with connection.lock:
+                if connection.sign_in is pending:
+                    self._expire(connection, pending)
+            return self._pending(pending, waited=True)
         with connection.lock:
             if connection.sign_in is not pending:
                 # Another call already finished or replaced this sign-in.
@@ -253,18 +281,45 @@ class ConnectionRegistry:
             connection.sign_in = None
             return self._finish(connection, pending)
 
+    def complete(self, response: Mapping[str, str]) -> str:
+        """Hand a sign-in Microsoft returned through the sign-in port to the connection that started it.
+
+        Returns finished, failed, expired or unknown. A link's state works once.
+        """
+        state = response.get("state")
+        with self._lock:
+            entry = self._sign_ins.pop(state, None) if isinstance(state, str) and state else None
+        if entry is None:
+            self._log("signin   refused a response no sign-in is waiting for")
+            return "unknown"
+        key, pending = entry
+        if pending.expired(self._clock()):
+            self._log(f"signin   link expired  {label(key)}")
+            return "expired"
+        pending.finish(dict(response))
+        self._log(f"signin   returned from the browser  {label(key)}")
+        return "finished" if isinstance((pending.result or {}).get("access_token"), str) else "failed"
+
+    def _discard(self, pending: BrowserSignIn) -> None:
+        with self._lock:
+            self._sign_ins.pop(pending.state, None)
+
+    def _expire(self, connection: RemoteConnection, pending: BrowserSignIn) -> None:
+        if pending.expired(self._clock()):
+            self._discard(pending)
+            connection.sign_in = None
+            self._log(f"signin   link expired  {label(connection.key)}")
+            raise UpgradeError("sign_in_required", f"The sign-in link expired before sign-in finished. {NEW_LINK}")
+
     def _start(
         self, connection: RemoteConnection, *, ring: str, tenant_id: str | None, account: str | None,
-    ) -> DeviceSignIn:
+    ) -> BrowserSignIn:
         now = self._clock()
         with self._lock:
             while self._starts and now - self._starts[0] > 60:
                 self._starts.popleft()
-            active = sum(
-                1 for other in self._connections.values()
-                if other.sign_in is not None and not other.sign_in.done.is_set()
-            )
-            if len(self._starts) >= DEVICE_STARTS_PER_MINUTE or active >= MAX_DEVICE_SIGN_INS:
+            waiting = sum(1 for _key, other in self._sign_ins.values() if not other.expired(now))
+            if len(self._starts) >= SIGN_IN_STARTS_PER_MINUTE or waiting >= MAX_WAITING_SIGN_INS:
                 raise UpgradeError(
                     "rate_limited", "Too many sign-ins were started on this server. Try again in a minute. "
                     "Nothing was applied.", retryable=True,
@@ -272,43 +327,44 @@ class ConnectionRegistry:
             self._starts.append(now)
         cache = msal.SerializableTokenCache()
         app = self._app_factory(tenant_id, cache)
-        flow = app.initiate_device_flow(scopes=scopes_for(ring))
-        if not isinstance(flow, dict) or "user_code" not in flow:
-            error = str((flow or {}).get("error") or "unknown")[:64] if isinstance(flow, dict) else "unknown"
-            self._log(f"signin   device code refused ({error})  {label(connection.key)}")
-            raise UpgradeError(
-                "device_code_unavailable",
-                "Microsoft didn't offer a device code for this sign-in. Your organization may block device-code "
-                "sign-in; ask your administrator. Nothing was applied.",
-                details={"error": error},
-            )
-        pending = DeviceSignIn(app, flow, ring=ring, tenant_id=tenant_id, account=account, cache=cache, now=now)
+        options: dict[str, Any] = {"prompt": "select_account"}
+        if account:
+            options["login_hint"] = account
+        flow = app.initiate_auth_code_flow(
+            scopes_for(ring), redirect_uri=f"http://localhost:{self.sign_in_port}", response_mode="form_post",
+            **options,
+        )
+        pending = BrowserSignIn(
+            app, flow, ring=ring, tenant_id=tenant_id, account=account, cache=cache, port=self.sign_in_port, now=now,
+        )
+        with self._lock:
+            self._sign_ins[pending.state] = (connection.key, pending)
         connection.sign_in = pending
-        pending.start()
         self._log(f"signin   pending  {label(connection.key)}")
         return pending
 
-    def _finish(self, connection: RemoteConnection, pending: DeviceSignIn) -> dict[str, Any]:
+    def _finish(self, connection: RemoteConnection, pending: BrowserSignIn) -> dict[str, Any]:
         result = pending.result or {}
         tag = label(connection.key)
         if not isinstance(result.get("access_token"), str):
-            error = str(result.get("error") or "")
-            codes = result.get("error_codes")
-            aadsts = f"AADSTS{codes[0]}" if isinstance(codes, list) and codes and isinstance(codes[0], int) else ""
-            self._log(f"signin   not completed ({' '.join(filter(None, (error[:64] or 'unknown', aadsts)))})  {tag}")
+            error = str(result.get("error") or "")[:64] or "unknown"
+            aadsts = _aadsts(result)
+            details = {"error": error, **({"aadsts": aadsts} if aadsts else {})}
+            self._log(f"signin   not completed ({' '.join(filter(None, (error, aadsts)))})  {tag}")
             if error in APP_REFUSED:
                 raise UpgradeError(
-                    "device_code_unavailable",
-                    f"Microsoft accepted the sign-in but won't issue this app a token through a device code "
-                    f"({aadsts or error}). A new code fails the same way: the app's registration must allow public "
-                    "client flows. Nothing was applied.",
-                    details={"error": error, **({"aadsts": aadsts} if aadsts else {})},
+                    "sign_in_unavailable",
+                    f"Microsoft accepted the sign-in but won't issue this app a token ({aadsts or error}). A new "
+                    "link fails the same way: the sign-in app's registration has to change. Nothing was applied.",
+                    details=details,
                 )
-            if error == "authorization_declined":
-                raise UpgradeError("sign_in_required", f"The sign-in was declined. {NEW_CODE}")
-            if error == "expired_token" or self._clock() >= pending.expires_at:
-                raise UpgradeError("sign_in_required", f"The sign-in code expired before sign-in finished. {NEW_CODE}")
-            raise UpgradeError("sign_in_required", f"Sign-in wasn't completed. {NEW_CODE}")
+            if error == "access_denied":
+                raise UpgradeError(
+                    "sign_in_required", f"The sign-in was cancelled or consent was declined. {NEW_LINK}", details=details,
+                )
+            raise UpgradeError(
+                "sign_in_required", f"Sign-in wasn't completed ({aadsts or error}). {NEW_LINK}", details=details,
+            )
         try:
             identity = identity_from_result(
                 pending.app, result, tenant_id=pending.tenant_id, account_hint=pending.account,
@@ -333,16 +389,23 @@ class ConnectionRegistry:
             not self.allowed_tenants or identity.tenant_id.casefold() in self.allowed_tenants
         )
 
-    @staticmethod
-    def _pending(pending: DeviceSignIn) -> dict[str, Any]:
+    def _pending(self, pending: BrowserSignIn, *, waited: bool = False) -> dict[str, Any]:
         until = time.strftime("%H:%M UTC", time.gmtime(pending.expires_at))
+        port = pending.port
+        still = (
+            "Microsoft hasn't handed the sign-in back yet. If your browser couldn't reach localhost after you "
+            "signed in, the sign-in port isn't forwarded: forward it as described below, then open the link again. "
+        ) if waited else ""
         return {
             "status": "sign_in_pending",
             "pending": True,
             **pending.public(),
             "message": (
-                f"To sign in, open {pending.uri} in your browser, enter the code {pending.code} and sign in with "
-                f"your work account. Then tell me you're done. The code works until {until}. "
-                "Only enter a code you asked for yourself."
+                f"{still}To sign in, open this link in your browser and sign in with your work account:\n"
+                f"{pending.url}\n"
+                f"Then tell me you're done. Microsoft hands the sign-in back to http://localhost:{port} on your "
+                f"computer, so that port must reach your codespace: keep VS Code desktop connected to the "
+                f"codespace, or first run `{forward_command(port, self.codespace_name)}` on your computer. "
+                f"The link works until {until}. Only open a sign-in link you asked for yourself."
             ),
         }

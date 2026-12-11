@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Serve-mode settings: port, public URL, allowed hosts and who may sign in."""
+"""Serve-mode settings: ports, public URL, allowed hosts and who may sign in."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import uuid
 from starter_package_upgrades.errors import UpgradeError
 
 DEFAULT_PORT = 8765
+DEFAULT_SIGN_IN_PORT = 8766
 DEFAULT_TOOL_BUDGET = 25.0
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
@@ -28,6 +29,7 @@ class RemoteSettings:
     tool_budget: float
     allowed_accounts: tuple[str, ...] = ()
     allowed_tenants: tuple[str, ...] = ()
+    sign_in_port: int = DEFAULT_SIGN_IN_PORT
 
     @property
     def resource_url(self) -> str:
@@ -85,6 +87,16 @@ def codespaces_public_url(env: Mapping[str, str], port: int) -> str | None:
     return f"https://{name}-{port}.{domain}"
 
 
+def _port(value: int | str, name: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as exc:
+        raise UpgradeError("invalid_port", f"The {name} must be a number between 1024 and 65535.") from exc
+    if not 1024 <= port <= 65535:
+        raise UpgradeError("invalid_port", f"The {name} must be a number between 1024 and 65535.")
+    return port
+
+
 def resolve(
     *,
     port: int | None = None,
@@ -92,15 +104,17 @@ def resolve(
     public_url: str | None = None,
     accounts: Iterable[str] = (),
     tenants: Iterable[str] = (),
+    sign_in_port: int | None = None,
     env: Mapping[str, str] | None = None,
 ) -> RemoteSettings:
     env = os.environ if env is None else env
-    try:
-        port = int(port if port is not None else env.get("ESS_UPGRADE_PORT") or DEFAULT_PORT)
-    except ValueError as exc:
-        raise UpgradeError("invalid_port", "The port must be a number between 1024 and 65535.") from exc
-    if not 1024 <= port <= 65535:
-        raise UpgradeError("invalid_port", "The port must be a number between 1024 and 65535.")
+    port = _port(port if port is not None else env.get("ESS_UPGRADE_PORT") or DEFAULT_PORT, "port")
+    sign_in_port = _port(
+        sign_in_port if sign_in_port is not None else env.get("ESS_UPGRADE_SIGN_IN_PORT") or DEFAULT_SIGN_IN_PORT,
+        "sign-in port",
+    )
+    if sign_in_port == port:
+        raise UpgradeError("invalid_port", "The sign-in port must differ from the server port.")
     host = host or "127.0.0.1"
     if host not in ("127.0.0.1", "localhost", "0.0.0.0", "::1", "::"):
         raise UpgradeError("invalid_setting", "Bind to 127.0.0.1 (default) or 0.0.0.0.")
@@ -128,4 +142,5 @@ def resolve(
         public_url=public, port=port, host=host, allowed_hosts=hosts, allowed_origins=origins, tool_budget=budget,
         allowed_accounts=_accounts([*accounts, *_split(env.get("ESS_UPGRADE_ALLOWED_ACCOUNTS"))]),
         allowed_tenants=_tenants([*tenants, *_split(env.get("ESS_UPGRADE_ALLOWED_TENANTS"))]),
+        sign_in_port=sign_in_port,
     )

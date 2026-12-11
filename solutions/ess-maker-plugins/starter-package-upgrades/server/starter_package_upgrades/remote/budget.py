@@ -10,7 +10,7 @@ started again; check and dismiss report ``apply_in_progress`` until it ends.
 
 Every job belongs to one MCP connection (``owner``), so one connection never
 receives another's pending result. Sign-in jobs don't take the shared lock:
-they only wait for the maker's own device sign-in.
+they only wait for the maker's own browser sign-in.
 """
 
 from __future__ import annotations

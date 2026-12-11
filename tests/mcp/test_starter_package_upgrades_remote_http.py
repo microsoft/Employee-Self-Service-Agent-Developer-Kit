@@ -1,17 +1,17 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Serve mode over HTTP, in process: MCP sessions, per-connection device sign-in, and the HTTP guard."""
+"""Serve mode over HTTP, in process: MCP sessions, per-connection browser sign-in, the sign-in port and the
+HTTP guard."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import http.client
 import json
 from pathlib import Path
 import sys
-import threading
-import time
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
@@ -33,6 +33,7 @@ from starter_package_upgrades.remote.budget import BudgetedRunner  # noqa: E402
 from starter_package_upgrades.remote.codespaces import self_check  # noqa: E402
 from starter_package_upgrades.remote.connections import MAX_CONNECTIONS, ConnectionRegistry  # noqa: E402
 from starter_package_upgrades.remote.settings import resolve  # noqa: E402
+from starter_package_upgrades.remote.sign_in_port import MAX_BODY, SignInListener  # noqa: E402
 from starter_package_upgrades.service import UpgradeService  # noqa: E402
 
 PUBLIC = "https://spu.test"
@@ -46,22 +47,22 @@ def _token() -> str:
     return f"e30.{claims}.private-signature"
 
 
-class DeviceApp:
+class BrowserApp:
     def __init__(self) -> None:
-        self.release = threading.Event()
         self.flows: list[dict[str, Any]] = []
+        self.redeemed: list[dict[str, str]] = []
         self.accounts: list[dict[str, Any]] = []
 
-    def initiate_device_flow(self, scopes: list[str]) -> dict[str, Any]:
-        flow = {"user_code": f"CODE-{len(self.flows) + 1:04d}", "verification_uri": "https://microsoft.com/devicelogin",
-                "expires_at": time.time() + 900}
+    def initiate_auth_code_flow(self, scopes: list[str], redirect_uri: str | None = None, **_options: Any):
+        state = f"link-state-{len(self.flows) + 1:04d}"
+        flow = {"state": state, "auth_uri": f"https://login.microsoftonline.com/organizations/authorize?state={state}",
+                "redirect_uri": redirect_uri}
         self.flows.append(flow)
         return flow
 
-    def acquire_token_by_device_flow(self, flow: dict[str, Any]) -> dict[str, Any]:
-        while not self.release.wait(0.01):
-            if flow["expires_at"] < time.time():
-                return {"error": "expired_token"}
+    def acquire_token_by_auth_code_flow(self, flow: dict[str, Any], response: dict[str, str]) -> dict[str, Any]:
+        assert response["state"] == flow["state"]
+        self.redeemed.append(dict(response))
         self.accounts = [{"home_account_id": "home-1", "local_account_id": "oid-1", "realm": TENANT, "username": MAKER}]
         return {"access_token": _token(), "id_token_claims": {"oid": "oid-1"}}
 
@@ -82,9 +83,9 @@ class Harness:
         self.logs: list[str] = []
         self.ended: list[str] = []
         self.probe = SelfCheckProbe()
-        self.device = DeviceApp()
+        self.browser = BrowserApp()
         self.connections = ConnectionRegistry(
-            root, log=self.logs.append, sign_in_wait=0.05, app_factory=lambda _tenant, _cache: self.device,
+            root, log=self.logs.append, sign_in_wait=0.05, app_factory=lambda _tenant, _cache: self.browser,
             manager_factory=lambda folder, _auth, state: ConnectionManager(folder, auth=SilentAuth(), state=state),
             on_end=self.ended.append,
         )
@@ -138,25 +139,57 @@ def harness(tmp_path: Path, monkeypatch) -> Harness:
     return result
 
 
+def to_sign_in_port(port: int, method: str = "POST", path: str = "/", body: str | None = None,
+                    **headers: str) -> SimpleNamespace:
+    """A request to the listener this test started on 127.0.0.1 (the MCP tests block httpx network I/O)."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        return SimpleNamespace(status_code=response.status, text=response.read().decode("utf-8"),
+                               headers={name.casefold(): value for name, value in response.getheaders()})
+    finally:
+        connection.close()
+
+
+def post_sign_in(port: int, body: str, **headers: str) -> SimpleNamespace:
+    """What the maker's browser sends after Microsoft's sign-in page, through the forwarded port."""
+    return to_sign_in_port(port, body=body, **{
+        "Content-Type": "application/x-www-form-urlencoded", "Origin": "https://login.microsoftonline.com", **headers,
+    })
+
+
 def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: Harness):
+    listener = SignInListener(harness.connections.complete, port=0, log=harness.logs.append)
+    listener.start()
+
     async def scenario(client: httpx.AsyncClient):
         first = await open_session(client)
         listed = await rpc(client, first, "tools/list")
         pending = await call(client, first, "connect_upgrade_account")
-        harness.device.release.set()
-        connection = harness.connections.get(first)
-        await asyncio.to_thread(connection.sign_in.done.wait, 5)
+        state = harness.browser.flows[0]["state"]
+        page = await asyncio.to_thread(
+            post_sign_in, listener.port, f"code=private-code&state={state}&session_state=private-session",
+            Host=f"localhost:{listener.port}",
+        )
         signed_in = await call(client, first, "connect_upgrade_account")
         second = await open_session(client)
         theirs = await call(client, second, "get_upgrade_connection")
         mine = await call(client, first, "get_upgrade_connection")
-        return SimpleNamespace(first=first, second=second, listed=listed, pending=pending, signed_in=signed_in,
-                               theirs=theirs, mine=mine)
+        return SimpleNamespace(first=first, second=second, listed=listed, pending=pending, page=page,
+                               signed_in=signed_in, theirs=theirs, mine=mine)
 
-    result = harness.run(scenario)
+    try:
+        result = harness.run(scenario)
+    finally:
+        listener.stop()
     local = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
     assert {tool["name"] for tool in result.listed.json()["result"]["tools"]} == local
-    assert result.pending["status"] == "sign_in_pending" and result.pending["userCode"] == "CODE-0001"
+    assert result.pending["status"] == "sign_in_pending" and result.pending["signInUrl"].endswith("link-state-0001")
+    assert result.page.status_code == 200 and "You're signed in" in result.page.text
+    assert "private-code" not in result.page.text and "link-state" not in result.page.text
+    assert harness.browser.redeemed == [{"code": "private-code", "state": "link-state-0001",
+                                         "session_state": "private-session"}]
     assert result.signed_in["status"] == "signed_in" and result.signed_in["identity"]["account"] == MAKER
     assert (result.theirs["status"], result.theirs["mode"]) == ("not_connected", "remote")
     assert result.mine["identity"]["account"] == MAKER and "signIn" not in result.mine
@@ -164,12 +197,12 @@ def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: H
     assert "session  opened  c:" in log and f"signin   {MAKER}" in log
     assert "tool     connect_upgrade_account  pending" in log and "tool     connect_upgrade_account  ok" in log
     assert "http     POST /mcp 200" in log
-    leaked = [value for value in (result.first, result.second, "CODE-0001", _token(), "private-signature")
-              if value in log]
+    leaked = [value for value in (result.first, result.second, "link-state-0001", "private-code", "private-session",
+                                  _token(), "private-signature") if value in log]
     assert leaked == []
 
 
-def test_closing_a_connection_forgets_it_and_its_waiting_code(harness: Harness):
+def test_closing_a_connection_forgets_it_and_its_waiting_link(harness: Harness):
     async def scenario(client: httpx.AsyncClient):
         session = await open_session(client)
         await call(client, session, "connect_upgrade_account")
@@ -182,7 +215,8 @@ def test_closing_a_connection_forgets_it_and_its_waiting_code(harness: Harness):
     closed, after, unknown = harness.run(scenario)
     assert closed.status_code == 200
     assert (after.status_code, unknown.status_code) == (404, 404)
-    assert len(harness.ended) == 1 and harness.device.flows[0]["expires_at"] == 0
+    assert len(harness.ended) == 1
+    assert harness.connections.complete({"code": "c", "state": harness.browser.flows[0]["state"]}) == "unknown"
     assert "session  ended (closed by the app)" in "\n".join(harness.logs)
 
 
@@ -235,7 +269,49 @@ def test_self_check_tells_a_reachable_server_from_a_private_port(harness: Harnes
 @pytest.mark.parametrize(("argv", "code"), [
     (["--public-url", "http://example.test"], "invalid_public_url"),
     (["--public-url", "https://example.test", "--allow-account", "maker"], "invalid_setting"),
+    (["--public-url", "https://example.test", "--sign-in-port", "8765"], "invalid_port"),
 ])
 def test_serve_stops_before_listening_on_bad_settings(capsys, argv, code):
     assert serve.main(argv, server) == 2
     assert code in capsys.readouterr().err
+
+def test_the_sign_in_port_takes_only_a_sign_in_response_at_localhost():
+    received: list[dict[str, str]] = []
+    logs: list[str] = []
+
+    def complete(form):
+        received.append(form)
+        return "finished" if form["state"] == "waiting" else "unknown"
+
+    listener = SignInListener(complete, port=0, log=logs.append)
+    listener.start()
+    port = listener.port
+    try:
+        signed_in = post_sign_in(port, "code=private-code&state=waiting", Host=f"localhost:{port}")
+        unknown = post_sign_in(port, "code=c&state=elsewhere")
+        public = post_sign_in(port, "code=c&state=waiting", Host=f"fuzzy-space-{port}.app.github.dev")
+        duplicate = post_sign_in(port, "code=c&state=waiting&state=other")
+        no_state = post_sign_in(port, "code=c")
+        not_a_form = post_sign_in(port, '{"code":"c","state":"waiting"}', **{"Content-Type": "application/json"})
+        oversized = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        oversized.putrequest("POST", "/")
+        oversized.putheader("Content-Type", "application/x-www-form-urlencoded")
+        oversized.putheader("Content-Length", str(MAX_BODY + 1))
+        oversized.endheaders()
+        too_large = oversized.getresponse()
+        oversized.close()
+        other_path = to_sign_in_port(port, path="/callback", body="code=c&state=waiting",
+                                     **{"Content-Type": "application/x-www-form-urlencoded"})
+        info = to_sign_in_port(port, "GET")
+    finally:
+        listener.stop()
+
+    statuses = [response.status_code for response in (
+        signed_in, unknown, public, duplicate, no_state, not_a_form, other_path, info,
+    )]
+    assert statuses == [200, 400, 421, 400, 400, 415, 404, 200] and too_large.status == 413
+    assert received == [{"code": "private-code", "state": "waiting"}, {"code": "c", "state": "elsewhere"}]
+    assert "You're signed in" in signed_in.text and "private-code" not in signed_in.text
+    assert signed_in.headers["cache-control"] == "no-store"
+    assert signed_in.headers["content-security-policy"].startswith("default-src 'none'")
+    assert logs == ["signin   refused a request for another address"]

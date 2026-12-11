@@ -27,7 +27,7 @@ COWORK = {
     "fullDescription": (
         "Sign in, choose a Copilot Studio environment and Dev agent, then review clean changes and conflicts "
         "before applying a starter package upgrade to the agent's draft. Connects to the upgrade server you run "
-        "in your own GitHub Codespace; each connection signs in to Microsoft with its own device code."
+        "in your own GitHub Codespace; each connection signs in to Microsoft in your browser."
     ),
     "accentColor": "#0F6CBD",
     "privacyUrl": "https://go.microsoft.com/fwlink/?LinkId=521839",
@@ -37,7 +37,7 @@ COWORK = {
         "displayName": "ESS starter package upgrades (your Codespace)",
         "description": (
             "Starter package upgrade tools served from the maker's own GitHub Codespace. The server has no sign-in "
-            "of its own; each connection signs in to Microsoft with a device code."
+            "of its own; each connection signs in to Microsoft in the maker's browser."
         ),
     },
 }

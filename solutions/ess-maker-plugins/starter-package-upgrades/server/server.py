@@ -215,14 +215,14 @@ async def connect_upgrade_account(
     """Sign in to Microsoft. Never ask for passwords or tokens.
 
     Locally this opens Microsoft's browser sign-in. On a remote server it returns a
-    link and a device code: show them to the maker, then call this again with the
-    same arguments after they sign in. Defaults to the public production service.
+    sign-in link: show it to the maker, then call this again with the same
+    arguments after they sign in. Defaults to the public production service.
     A successful connection clears the selected target; list and explicitly select
     the environment and agent next.
     """
     arguments = {"ring": ring, "tenantId": tenantId, "account": account, "switchAccount": switchAccount}
     if _remote is not None:
-        # Each remote connection signs in with its own device code; the polling runs in the background.
+        # Each remote connection signs in in the maker's browser; the sign-in port receives the result.
         return await _call(
             lambda service: _connections.connect(
                 service.connection, ring=ring, tenant_id=tenantId, account=account, switch_account=switchAccount,

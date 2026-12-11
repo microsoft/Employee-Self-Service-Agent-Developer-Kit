@@ -194,11 +194,13 @@ Remote mode serves the same tools to apps that need a remote MCP server, such
 as claude.ai, Claude desktop, ChatGPT and Microsoft 365 Copilot Cowork. It's a
 preview: it hasn't been validated with those apps yet. The server runs in your
 own GitHub Codespace and stops when you stop it or the codespace stops. It has
-no sign-in of its own: each app connection signs in to Microsoft separately.
+no sign-in of its own: each app connection signs in to Microsoft separately, in
+your browser.
 
 Each time you want to work:
 
-1. Start the codespace and run this in its terminal:
+1. Open the codespace in VS Code desktop (**Open in VS Code Desktop**) and run
+   this in its terminal:
 
    ```text
    uv run --python 3.12 --script <plugin-folder>/server/server.py --serve --allow-account you@contoso.com
@@ -209,68 +211,83 @@ Each time you want to work:
 2. Make the port public so the app can reach it:
    `gh codespace ports visibility 8765:public -c $CODESPACE_NAME`. The server
    checks the URL after it starts and tells you if the port is still private.
-3. In your app, add a custom connector with the connector URL and no
+3. Check that the sign-in port, 8766, reaches your computer: the **Ports**
+   panel lists it with the local address `localhost:8766`. VS Code desktop
+   forwards it while it's connected. Without VS Code desktop, run
+   `gh codespace ports forward 8766:8766 -c <codespace-name>` on your computer
+   and keep it running. Keep port 8766 private.
+4. In your app, add a custom connector with the connector URL and no
    authentication. For Copilot Cowork, build and upload a Cowork package
    instead; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork).
-4. Ask the app to connect your account. It shows a code. Open
-   <https://microsoft.com/devicelogin>, enter the code, sign in with your work
-   account, and tell the app you're done. Only enter a code you asked for yourself.
-5. Keep the terminal open while you work. Ctrl+C stops the server; a running
+5. Ask the app to connect your account. It shows a sign-in link. Open it in a
+   browser on the same computer, sign in with your work account, and tell the
+   app you're done. Only open a sign-in link you asked for yourself.
+6. Keep the terminal open while you work. Ctrl+C stops the server; a running
    apply finishes first.
+
+After you sign in, Microsoft sends your browser to `http://localhost:8766`,
+the ADK sign-in app's registered address. Your computer forwards that request
+to the server, which finishes the sign-in. If the browser says it can't reach
+localhost, the port isn't forwarded: forward it, then open the same link again
+within 10 minutes. VS Code for the Web can't forward it to `localhost`.
 
 A sign-in lasts for that app connection only. It ends when the app closes the
 connection, after 30 minutes without a call, after 8 hours, or when the server
 stops; the app then asks you to sign in again. An app that doesn't keep MCP
-sessions gets `session_required` and can't use remote mode. If your organization
-blocks device-code sign-in, connecting reports `device_code_unavailable`. It
-reports the same code, with the AADSTS number, when Microsoft accepts your
-sign-in but won't issue the app a token through a device code; a new code
-fails the same way.
+sessions gets `session_required` and can't use remote mode. If Microsoft
+accepts your sign-in but won't issue the app a token, connecting reports
+`sign_in_unavailable` with the AADSTS number; a new link fails the same way.
 
 What protects you:
 
 - Anyone with the URL can reach the server, but tools act only as the account
   signed in on that connection. A connection never sees another connection's
   sign-in, reviews or merge text.
+- A sign-in finishes only in a browser whose `localhost:8766` reaches your
+  codespace, so other people can't sign in on your server even if they have its
+  URL. The sign-in port accepts only `localhost` requests; it refuses its
+  Codespaces URL even if the port is made public. Someone with your server's URL
+  could still send you a sign-in link of their own, so open only links your own
+  chat just showed you.
 - `--allow-account` and `--allow-tenant` (each repeatable) refuse every other
-  account with `account_not_allowed`. Without them, any Microsoft account can
-  sign in, and the server says so when it starts.
+  account with `account_not_allowed`. Without them, any Microsoft account that
+  signs in through your browser is accepted, and the server says so when it
+  starts.
 - Microsoft tokens stay in the server's memory for their connection. They're
-  never written to disk, shown to the app, or logged. Restarting the server signs
-  every connection out.
-- The terminal lists each connection, sign-in (by account) and tool call. It never
-  shows sign-in codes, tokens or connection IDs.
+  never written to disk, shown to the app, or logged. Each sign-in link carries
+  a one-time check that ties it to its connection, and the secret that redeems
+  the code never leaves the server. Restarting the server signs every
+  connection out.
+- The terminal lists each connection, sign-in (by account) and tool call. It
+  never shows sign-in links, tokens or connection IDs.
 - Applying an upgrade still needs your explicit confirmation in chat. Reviews are
   deleted when their connection ends. An uncertain apply blocks every connection
   from applying to that agent until it's reconciled.
 - Limits: 10 connections at a time; 5 sign-ins waiting at once and 10 started per
-  minute.
+  minute. A sign-in link works once, for 10 minutes.
 
 Some apps stop waiting for a tool after about 30 seconds. A slower step answers
 "still working", and calling it again returns the result without starting the
 work twice. An apply is never started twice: when it's still running, check the
 result instead.
 
-Options: `--port` or `ESS_UPGRADE_PORT` (default 8765); `--public-url` or
-`ESS_UPGRADE_PUBLIC_URL` outside Codespaces; `--allow-account` or
-`ESS_UPGRADE_ALLOWED_ACCOUNTS` and `--allow-tenant` or
+Options: `--port` or `ESS_UPGRADE_PORT` (default 8765); `--sign-in-port` or
+`ESS_UPGRADE_SIGN_IN_PORT` (default 8766; forward the same port number);
+`--public-url` or `ESS_UPGRADE_PUBLIC_URL` outside Codespaces;
+`--allow-account` or `ESS_UPGRADE_ALLOWED_ACCOUNTS` and `--allow-tenant` or
 `ESS_UPGRADE_ALLOWED_TENANTS` (comma separated); `--data-dir` or
 `ESS_UPGRADE_DATA_DIR`; `ESS_UPGRADE_TOOL_BUDGET`, the seconds a tool call waits
 before answering "still working" (default 25, between 5 and 120);
 `ESS_UPGRADE_ALLOWED_HOSTS` and `ESS_UPGRADE_ALLOWED_ORIGINS` for a different
 proxy.
 
-Known blocker: in a first Copilot Cowork test, Cowork kept one MCP session for
-the chat, but Microsoft refused the device-code token for the ADK's sign-in app
-(`invalid_client`) after the maker finished signing in. Remote sign-in needs an
-app registration that allows public client flows.
-
-Not verified yet: whether your tenant's Conditional Access permits device-code
-sign-in, whether every app keeps one MCP session for a whole chat (if not, it
-asks you to sign in more often), and whether your organization allows public
-codespace ports. Cowork, claude.ai and ChatGPT document support for the same MCP
-Apps standard the review app uses, with no app-specific settings. None has been
-tested with this app yet; where the review app doesn't show, the review
+Not verified yet: the browser sign-in through a forwarded port end to end with
+the ADK sign-in app, whether every app keeps one MCP session for a whole chat
+(if not, it asks you to sign in more often), and whether your organization
+allows public codespace ports. In a first Copilot Cowork test, Cowork kept one
+MCP session for the chat. Cowork, claude.ai and ChatGPT document support for the
+same MCP Apps standard the review app uses, with no app-specific settings. None
+has been tested with this app yet; where the review app doesn't show, the review
 continues in chat.
 
 ## Optional ADK integration
@@ -316,7 +333,8 @@ skills (`agentSkills`) and MCP connectors (`agentConnectors`), plus two icons.
 A connector's URL is fixed in the package, so each maker builds a package that
 points to the [remote mode](#remote-mode-preview) server in their own codespace.
 
-1. Start remote mode and make the port public as described above.
+1. Start remote mode, make port 8765 public and check that port 8766 is
+   forwarded, as described above.
 2. In the codespace, build your package with the connector URL the server
    printed:
 
@@ -327,15 +345,17 @@ points to the [remote mode](#remote-mode-preview) server in their own codespace.
 3. In Cowork, select **Plugins** > **Add** > **Upload**, choose
    `solutions/ess-maker-plugins/dist/ess-starter-package-upgrades-cowork-<version>.zip`,
    then share it with **Only you**.
-4. Ask Cowork to connect your account and sign in with the device code it shows.
+4. Ask Cowork to connect your account, open the sign-in link it shows, and
+   sign in.
 
 The package holds manifest version 1.29, this plugin's skills, and one connector
 with `authorization` type `None`. Its app ID comes from the URL, so rebuilding
 for the same codespace updates the same plugin, and every maker gets a
-different one. It's personal: anyone you share it with reaches your server and
-can sign in there as themselves. `dist/` is ignored by git; don't commit or
-publish a Cowork package. The URL must be your server's public HTTPS address;
-Cowork can't reach a local one.
+different one. It's personal: anyone you share it with reaches your server, but
+can't finish a sign-in there, because sign-ins come back only through your own
+forwarded port. `dist/` is ignored by git; don't commit or publish a Cowork
+package. The URL must be your server's public HTTPS address; Cowork can't reach
+a local one.
 
 How the review app works in Cowork, which shows it inline on the web but not
 on mobile:
@@ -351,8 +371,10 @@ on mobile:
   strips domains a package doesn't list, and those APIs don't allow
   cross-origin calls from the app's sandbox.
 - **Sign-in.** The connector has no authorization, so Cowork shows no sign-in
-  window. Sign in with the device code in chat. The review app opens after
-  you've signed in and selected an agent.
+  window. Cowork shows a sign-in link in chat; it opens Microsoft's sign-in
+  page in your browser, which hands the sign-in back to the server through
+  your forwarded port 8766. The review app opens after you've signed in and
+  selected an agent.
 - **Large previews and slow steps.** Cowork passes at most 64 KiB of a tool
   result to the app. A preview with conflicts is usually larger, so the app
   loads the review itself. A step that outlasts the server's tool budget

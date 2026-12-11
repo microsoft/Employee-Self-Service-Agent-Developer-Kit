@@ -4,6 +4,15 @@
 
   "postCreateCommand": "pip install --quiet --disable-pip-version-check -r \"${containerWorkspaceFolder}/solutions/ess-maker-skills/scripts/requirements.txt\" && pip install --quiet --disable-pip-version-check uv==0.12.9 && bash \"${containerWorkspaceFolder}/.devcontainer/post-create.sh\" && echo '' && echo '=== ESS Maker Kit ready! ===' && echo 'Open File > Open Folder and select solutions/ess-maker-skills, then run /setup in Copilot Chat.' && echo ''",
 
+  "forwardPorts": [8766],
+  "portsAttributes": {
+    "8766": {
+      "label": "ESS upgrade sign-in (keep private)",
+      "requireLocalPort": true,
+      "onAutoForward": "silent"
+    }
+  },
+
   "customizations": {
     "vscode": {
       "extensions": [
