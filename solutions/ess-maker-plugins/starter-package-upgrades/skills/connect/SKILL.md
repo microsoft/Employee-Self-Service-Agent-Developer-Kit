@@ -28,7 +28,9 @@ access token, client secret, or credentials pasted into chat.
    `sign_in_pending` with a link and a code. Show both exactly as returned,
    ask the user to sign in in their own browser, and call
    `connect_upgrade_account` again with the same arguments when they say
-   they're done. Only the user enters the code.
+   they're done. Only the user enters the code. If it returns
+   `device_code_unavailable`, show its message and stop; another code
+   fails the same way.
 3. Call `list_upgrade_environments`. Present the returned names, IDs and
    regions as a host-native choice. Ask the user to choose; do not silently
    pick the first or only environment. Call `select_upgrade_environment`

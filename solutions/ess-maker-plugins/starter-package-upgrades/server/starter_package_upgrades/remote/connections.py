@@ -35,6 +35,8 @@ MAX_DEVICE_SIGN_INS = 5
 DEVICE_STARTS_PER_MINUTE = 10
 VERIFICATION_URI = "https://microsoft.com/devicelogin"
 NEW_CODE = "Call connect_upgrade_account for a new code. Nothing was applied."
+# Microsoft refused the app, not the sign-in: another code fails the same way.
+APP_REFUSED = frozenset({"invalid_client", "unauthorized_client"})
 
 
 def connection_key(session_id: str) -> str:
@@ -291,7 +293,17 @@ class ConnectionRegistry:
         tag = label(connection.key)
         if not isinstance(result.get("access_token"), str):
             error = str(result.get("error") or "")
-            self._log(f"signin   not completed ({error[:64] or 'unknown'})  {tag}")
+            codes = result.get("error_codes")
+            aadsts = f"AADSTS{codes[0]}" if isinstance(codes, list) and codes and isinstance(codes[0], int) else ""
+            self._log(f"signin   not completed ({' '.join(filter(None, (error[:64] or 'unknown', aadsts)))})  {tag}")
+            if error in APP_REFUSED:
+                raise UpgradeError(
+                    "device_code_unavailable",
+                    f"Microsoft accepted the sign-in but won't issue this app a token through a device code "
+                    f"({aadsts or error}). A new code fails the same way: the app's registration must allow public "
+                    "client flows. Nothing was applied.",
+                    details={"error": error, **({"aadsts": aadsts} if aadsts else {})},
+                )
             if error == "authorization_declined":
                 raise UpgradeError("sign_in_required", f"The sign-in was declined. {NEW_CODE}")
             if error == "expired_token" or self._clock() >= pending.expires_at:

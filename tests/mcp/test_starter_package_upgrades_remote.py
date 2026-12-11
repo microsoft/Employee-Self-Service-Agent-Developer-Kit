@@ -181,8 +181,9 @@ class FakeDeviceApp:
     """MSAL's device flow: a code at once, then a token when the maker finishes (release)."""
 
     def __init__(self, *, account: str = MAKER, tenant: str = TENANT, error: str | None = None,
-                 refuse: bool = False) -> None:
+                 refuse: bool = False, error_codes: list[int] | None = None) -> None:
         self.account, self.tenant, self.error, self.refuse = account, tenant, error, refuse
+        self.error_codes = error_codes
         self.release = threading.Event()
         self.flows: list[dict[str, Any]] = []
         self.accounts: list[dict[str, Any]] = []
@@ -200,7 +201,7 @@ class FakeDeviceApp:
             if flow["expires_at"] < time.time():
                 return {"error": "expired_token"}
         if self.error:
-            return {"error": self.error}
+            return {"error": self.error, **({"error_codes": self.error_codes} if self.error_codes else {})}
         self.accounts = [{"home_account_id": "home-1", "local_account_id": "oid-1", "realm": self.tenant,
                           "username": self.account}]
         return {"access_token": _token(self.tenant), "id_token_claims": {"oid": "oid-1"}}
@@ -342,6 +343,24 @@ def test_device_code_refusal_names_the_reason_without_details(tmp_path):
     assert raised.value.code == "device_code_unavailable"
     assert raised.value.details == {"error": "unauthorized_client"}
     assert "secret detail" not in raised.value.message + "\n".join(logs)
+
+
+@pytest.mark.parametrize("error", ["invalid_client", "unauthorized_client"])
+def test_an_app_refused_after_sign_in_ends_the_new_code_loop(tmp_path, error):
+    # Entra issues the code and the maker finishes in the browser, but the token request is refused for the app
+    # (AADSTS7000218: public client flows aren't allowed). A new code can't succeed, so none is offered.
+    app = FakeDeviceApp(error=error, error_codes=[7000218, 9999])
+    registry, logs, _ended = make_registry(tmp_path, app)
+    connection = registry.get("session-a")
+
+    with pytest.raises(UpgradeError) as raised:
+        sign_in(registry, connection, app)
+
+    assert raised.value.code == "device_code_unavailable"
+    assert raised.value.details == {"error": error, "aadsts": "AADSTS7000218"}
+    assert "AADSTS7000218" in raised.value.message and "connect_upgrade_account" not in raised.value.message
+    assert f"signin   not completed ({error} AADSTS7000218)" in "\n".join(logs)
+    assert connection.sign_in is None
 
 
 def test_sign_ins_are_capped_across_the_server(tmp_path, monkeypatch):

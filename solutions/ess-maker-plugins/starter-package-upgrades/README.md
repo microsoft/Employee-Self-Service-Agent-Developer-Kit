@@ -222,7 +222,10 @@ A sign-in lasts for that app connection only. It ends when the app closes the
 connection, after 30 minutes without a call, after 8 hours, or when the server
 stops; the app then asks you to sign in again. An app that doesn't keep MCP
 sessions gets `session_required` and can't use remote mode. If your organization
-blocks device-code sign-in, connecting reports `device_code_unavailable`.
+blocks device-code sign-in, connecting reports `device_code_unavailable`. It
+reports the same code, with the AADSTS number, when Microsoft accepts your
+sign-in but won't issue the app a token through a device code; a new code
+fails the same way.
 
 What protects you:
 
@@ -257,13 +260,18 @@ before answering "still working" (default 25, between 5 and 120);
 `ESS_UPGRADE_ALLOWED_HOSTS` and `ESS_UPGRADE_ALLOWED_ORIGINS` for a different
 proxy.
 
-Not verified yet: whether the ADK's Microsoft sign-in app allows device-code
-sign-in and whether your tenant's Conditional Access permits it, whether each app
-keeps one MCP session for a whole chat (if not, it asks you to sign in more
-often), and whether your organization allows public codespace ports. Cowork,
-claude.ai and ChatGPT document support for the same MCP Apps standard the review
-app uses, with no app-specific settings. None has been tested with this app yet;
-where the review app doesn't show, the review continues in chat.
+Known blocker: in a first Copilot Cowork test, Cowork kept one MCP session for
+the chat, but Microsoft refused the device-code token for the ADK's sign-in app
+(`invalid_client`) after the maker finished signing in. Remote sign-in needs an
+app registration that allows public client flows.
+
+Not verified yet: whether your tenant's Conditional Access permits device-code
+sign-in, whether every app keeps one MCP session for a whole chat (if not, it
+asks you to sign in more often), and whether your organization allows public
+codespace ports. Cowork, claude.ai and ChatGPT document support for the same MCP
+Apps standard the review app uses, with no app-specific settings. None has been
+tested with this app yet; where the review app doesn't show, the review
+continues in chat.
 
 ## Optional ADK integration
 
