@@ -49,3 +49,6 @@ cryptography>=46.0.0; sys_platform == "win32" and platform_machine == "ARM64"
 
 # Shared AgentConfiguration authentication and cache persistence
 -r ../src/mcp/agentconfig_core/requirements.txt
+
+# Optional workspace adapter consumes the standalone plugin's runtime.
+-r ../../ess-maker-plugins/starter-package-upgrades/server/requirements.txt

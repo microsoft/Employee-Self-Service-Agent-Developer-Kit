@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 from typing import Any
 
 from mcp.server.fastmcp.exceptions import ToolError
@@ -29,6 +28,13 @@ from starter_package_upgrades import service as service_module  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
 
 TOOLS = {
+    "get_upgrade_connection": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+    "connect_upgrade_account": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "list_upgrade_environments": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+    "select_upgrade_environment": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "list_upgrade_agents": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+    "select_upgrade_agent": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "prepare_upgrade_merge_tools": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "open_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "get_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "review_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
@@ -84,9 +90,9 @@ class FakeService:
 
 
 @pytest.fixture(autouse=True)
-def unbound(monkeypatch: pytest.MonkeyPatch) -> None:
+def unbound(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(server, "_service_instance", None)
-    monkeypatch.delenv(server.kit.KIT_ROOT_ENV, raising=False)
+    monkeypatch.setenv("ESS_UPGRADE_DATA_DIR", str(tmp_path / "state"))
 
 
 @pytest.fixture
@@ -100,13 +106,6 @@ def call(tool: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
     result = asyncio.run(server.mcp.call_tool(tool, arguments or {}))
     assert isinstance(result, CallToolResult)
     return result
-
-
-def make_kit(path: Path) -> Path:
-    (path / "scripts").mkdir(parents=True)
-    (path / "scripts" / "setup_existing_da.py").write_text("", encoding="utf-8")
-    (path / "src" / "skills").mkdir(parents=True)
-    return path.resolve()
 
 
 # ----- tool and resource surface ---------------------------------------------
@@ -141,9 +140,14 @@ def test_review_app_resource_is_an_offline_mcp_app() -> None:
     contents = list(asyncio.run(server.mcp.read_resource(server.APP_RESOURCE_URI)))
     html = contents[0].content
     assert contents[0].mime_type == "text/html;profile=mcp-app"
+    # Hosts such as Cowork build the iframe policy from the resources/read content.
+    assert contents[0].meta["ui"]["csp"] == {"resourceDomains": [], "connectDomains": []}
     assert html.startswith("<!doctype html>")
     assert "<script src=" not in html
     assert '<link rel="stylesheet"' not in html
+    # Agent API calls go through tools/call to the server, never from the iframe, so no CSP or CORS applies.
+    for network_api in ("fetch(", "XMLHttpRequest", "new WebSocket", "EventSource", "sendBeacon", "window.open"):
+        assert network_api not in html, network_api
 
 
 def test_missing_app_falls_back_to_chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -239,14 +243,13 @@ def test_unexpected_failures_hide_details(monkeypatch: pytest.MonkeyPatch) -> No
     assert "secret-value" not in result.content[0].text
 
 
-# ----- workspace binding -------------------------------------------------------
+# ----- standalone binding ------------------------------------------------------
 
 
-def test_configured_kit_binds_once_without_asking_for_roots(
+def test_private_data_directory_binds_once_without_workspace_roots(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    root = make_kit(tmp_path / "kit")
-    monkeypatch.setenv(server.kit.KIT_ROOT_ENV, str(root))
+    root = tmp_path / "state"
     bound: list[Path] = []
 
     class BoundService(FakeService):
@@ -254,12 +257,6 @@ def test_configured_kit_binds_once_without_asking_for_roots(
             super().__init__()
             bound.append(kit_root)
 
-    async def no_roots() -> list[Path]:
-        pytest.fail("roots must not be requested when the kit is configured")
-
-    monkeypatch.setattr(server, "_client_roots", no_roots)
-    monkeypatch.setattr(server.kit, "use_kit_helpers", lambda kit_root: None)
-    monkeypatch.setattr(server.kit, "check_kit_helpers", lambda: None)
     monkeypatch.setattr(service_module, "UpgradeService", BoundService)
 
     call("get_starter_package_upgrade", {"sessionId": "session-1"})
@@ -268,52 +265,24 @@ def test_configured_kit_binds_once_without_asking_for_roots(
     assert bound == [root]
 
 
-@pytest.mark.parametrize("kit_roots", [0, 2], ids=["no-kit", "two-kits"])
-def test_bundled_server_needs_exactly_one_kit_among_client_roots(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kit_roots: int
-) -> None:
-    roots = [make_kit(tmp_path / f"kit{index}") for index in range(kit_roots)] or [tmp_path]
-
-    async def client_roots() -> list[Path]:
-        return roots
-
-    monkeypatch.setattr(server, "BUNDLED", True)
-    monkeypatch.setattr(server, "_client_roots", client_roots)
+def test_unconnected_server_starts_outside_a_repository(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
-
+    connection = call("get_upgrade_connection")
     result = call("open_starter_package_upgrade")
 
+    assert connection.structuredContent["status"] == "not_connected"
     assert result.isError
-    assert result.structuredContent["error"]["code"] == "workspace_required"
-    assert server._service_instance is None
+    assert result.structuredContent["error"]["code"] == "connection_required"
 
 
-def test_client_roots_are_read_only_when_the_client_supports_them(monkeypatch: pytest.MonkeyPatch) -> None:
-    listed: list[bool] = []
+def test_connection_transport_errors_are_structured(monkeypatch: pytest.MonkeyPatch) -> None:
+    from requests import ConnectionError
 
-    async def list_roots() -> Any:
-        listed.append(True)
-        return SimpleNamespace(
-            roots=[SimpleNamespace(uri="file:///C:/kit"), SimpleNamespace(uri="https://example.com/kit")]
-        )
+    def fail():
+        raise ConnectionError("authorization=private")
 
-    def context(supported: bool) -> Any:
-        session = SimpleNamespace(check_client_capability=lambda capability: supported, list_roots=list_roots)
-        return lambda: SimpleNamespace(session=session)
-
-    monkeypatch.setattr(server.mcp, "get_context", context(False))
-    assert asyncio.run(server._client_roots()) == []
-    assert listed == []
-
-    monkeypatch.setattr(server.mcp, "get_context", context(True))
-    assert asyncio.run(server._client_roots()) == [server.kit.path_from_file_uri("file:///C:/kit")]
-
-
-def test_client_roots_failures_fall_back_to_other_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def list_roots() -> Any:
-        raise RuntimeError("client went away")
-
-    session = SimpleNamespace(check_client_capability=lambda capability: True, list_roots=list_roots)
-    monkeypatch.setattr(server.mcp, "get_context", lambda: SimpleNamespace(session=session))
-
-    assert asyncio.run(server._client_roots()) == []
+    monkeypatch.setattr(server.ConnectionManager, "status", lambda self: fail())
+    result = call("get_upgrade_connection")
+    assert result.isError
+    assert result.structuredContent["error"]["code"] == "connection_failed"
+    assert "private" not in result.content[0].text

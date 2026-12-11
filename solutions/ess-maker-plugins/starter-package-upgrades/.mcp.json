@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ess-starter-package-upgrades": {
+      "command": "uv",
+      "args": ["run", "--python", "3.12", "--script", "${CLAUDE_PLUGIN_ROOT}/server/server.py"]
+    }
+  }
+}

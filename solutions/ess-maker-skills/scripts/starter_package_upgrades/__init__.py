@@ -1,10 +1,12 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Starter package upgrade review for the selected Dev agent.
+"""Compatibility import path; the standalone plugin owns the upgrade implementation."""
 
-The package is host-neutral: it previews an upgrade, turns each conflict into
-maker and template documents, builds a single-use reviewed apply request and
-applies it once. Hosts (the CLI, the local MCP server and any future remote
-server) only supply the authenticated client and storage location.
-"""
+from pathlib import Path
+
+_plugin_package = (
+    Path(__file__).resolve().parents[3] / "ess-maker-plugins" / "starter-package-upgrades"
+    / "server" / "starter_package_upgrades"
+)
+__path__.insert(0, str(_plugin_package))

@@ -30,8 +30,8 @@ working directory before running anything.
    at the kit root and follow it. It opens the upgrade review, hands conflicts
    to the review panel or walks through them in chat, and applies only after
    the maker confirms. When the `ess-starter-package-upgrades` MCP tools aren't
-   available, use its command-line fallback
-   (`python scripts/starter_package_upgrades/cli.py ...`) from the kit root.
+   available, use its command-line fallback from the kit root
+   (`uv run --python 3.12 --script ../ess-maker-plugins/starter-package-upgrades/server/server.py --cli ...`).
 
 ## What a starter package upgrade does
 

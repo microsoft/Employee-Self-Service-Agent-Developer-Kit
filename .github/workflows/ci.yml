@@ -168,10 +168,11 @@ jobs:
     name: Starter Package Upgrades server and review app
     runs-on: ubuntu-latest
 
-    # The core, CLI and plugin builder tests live under tests/scripts and run in
+    # The core, CLI and archive tests live under tests/scripts and run in
     # script-tests. This job covers the MCP server and the committed review app,
     # which makers run without Node: it rebuilds the app and fails if the output
-    # differs from what is committed.
+    # differs from what is committed. It then builds every ESS maker plugin
+    # archive and uploads them as the ess-maker-plugins artifact.
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -184,22 +185,34 @@ jobs:
       run: >-
         pip install
         -r requirements-dev.txt
-        -r solutions/ess-maker-skills/scripts/requirements.txt
-        -r solutions/ess-maker-skills/src/mcp/starter_package_upgrades/requirements.txt
+        -r solutions/ess-maker-plugins/starter-package-upgrades/server/requirements.txt
 
     - name: Run server and review app tests
       run: >-
         python -m pytest
         tests/mcp/test_starter_package_upgrades_server.py
+        tests/mcp/test_starter_package_upgrades_adapter.py
         tests/mcp/test_starter_package_upgrades_ui.py
+        tests/scripts/test_starter_package_upgrades_plugin_build.py
+        tests/scripts/test_starter_package_upgrades_connection.py
         -q
 
     - name: Rebuild the review app and check for drift
-      working-directory: solutions/ess-maker-skills/src/mcp/starter_package_upgrades/app
+      working-directory: solutions/ess-maker-plugins/starter-package-upgrades/app
       run: |
         npm ci --no-audit --no-fund
         npm run build
-        git diff --exit-code -- ../ui
+        git diff --exit-code -- ../server/ui
+
+    - name: Build plugin archives
+      run: python solutions/ess-maker-plugins/build.py
+
+    - name: Upload plugin archives
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ess-maker-plugins
+        path: solutions/ess-maker-plugins/dist/
+        if-no-files-found: error
 
   flightcheck-tests:
     name: FlightCheck offline test suite

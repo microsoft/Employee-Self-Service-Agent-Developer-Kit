@@ -1,272 +1,106 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Starter Package Upgrades MCP server.
-
-A thin stdio adapter over the host-neutral UpgradeService in
-scripts/starter_package_upgrades. It adds no business rules: every tool maps to
-one service operation, and the review app calls the same tools as the model.
-
-The server binds to one ESS Maker Kit workspace on its first tool call, chosen
-in this order:
-1. the ESS_MAKER_KIT_ROOT environment variable;
-2. the kit that contains this file, when run from the repository;
-3. the client's workspace roots (a plugin's server starts in the plugin folder);
-4. the current working directory.
-"""
+"""Optional ADK workspace adapter for the independently installable upgrade plugin."""
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
+import importlib.util
 import json
-import logging
-import os
 from pathlib import Path
+import sqlite3
 import sys
-import threading
-from typing import TYPE_CHECKING, Any, Callable, Literal
 
-try:
-    from mcp.server.fastmcp import FastMCP
-    from mcp.types import CallToolResult, ClientCapabilities, RootsCapability, TextContent, ToolAnnotations
-    from pydantic import BaseModel, ConfigDict, Field
-except ModuleNotFoundError as missing:
-    sys.exit(
-        f"The starter package upgrade server needs the Python package '{missing.name}'. Install the ESS Maker Kit "
-        f"requirements (scripts/requirements.txt) for this Python: {sys.executable}"
-    )
+KIT_ROOT = Path(__file__).resolve().parents[3]
+PLUGIN_SERVER = KIT_ROOT.parent / "ess-maker-plugins" / "starter-package-upgrades" / "server"
+sys.path.insert(0, str(PLUGIN_SERVER))
+sys.path.append(str(KIT_ROOT / "scripts"))
 
-_HERE = Path(__file__).resolve().parent
-_SOURCE_KIT = _HERE.parent.parent.parent
-# A plugin bundle ships the package next to this file; the repository keeps it in scripts/.
-BUNDLED = (_HERE / "starter_package_upgrades").is_dir()
-if not BUNDLED:
-    sys.path.insert(0, str(_SOURCE_KIT / "scripts"))
-
-from starter_package_upgrades import kit  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
-
-if TYPE_CHECKING:
-    from starter_package_upgrades.service import UpgradeService
-
-LOGGER = logging.getLogger("starter-package-upgrades")
-APP_MIME_TYPE = "text/html;profile=mcp-app"
-APP_RESOURCE_URI = "ui://starter-package-upgrades/merge-review.html"
-APP_PATH = _HERE / "ui" / "merge-review.html"
-MAX_MERGED_TEXT = 2_000_000
-ROOTS_TIMEOUT_SECONDS = 10
-
-_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
-_STAGE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
-_APPLY = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
-_SETTLE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
-_MODEL_AND_APP = {"ui": {"visibility": ["model", "app"]}}
-
-mcp = FastMCP(
-    "starter-package-upgrades",
-    instructions=(
-        "Review and apply starter package upgrades for the ESS agent selected in this Maker Kit. "
-        "Open a review first. Clean changes apply automatically; every conflict needs the maker's choice: "
-        "KeepMaker, TakeTemplate, or UseCustom with merged text. Stage the choices with "
-        "review_starter_package_upgrade, show the summary, and call apply_starter_package_upgrade with "
-        "confirmed=true only after the maker explicitly confirms. Never retry an apply. If a result is "
-        "unconfirmed, use check_starter_package_upgrade instead."
-    ),
-)
-
-_service_instance: UpgradeService | None = None
-_operation_lock = threading.Lock()
+from starter_package_upgrades.paths import data_root  # noqa: E402
+from starter_package_upgrades.review_store import UpgradeStateError, UpgradeStateStore  # noqa: E402
+from starter_package_upgrades.service import UpgradeService  # noqa: E402
 
 
-class UpgradeDecision(BaseModel):
-    """The maker's choice for one conflict."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    selectionId: str = Field(min_length=1, description="The conflict's selectionId from the review.")
-    resolution: Literal["KeepMaker", "TakeTemplate", "UseCustom"]
-    mergedText: str | None = Field(
-        default=None,
-        max_length=MAX_MERGED_TEXT,
-        description="The merged component text. Required for UseCustom, and only allowed for it.",
-    )
-
-
-def _bind_service(roots: list[Path]) -> UpgradeService:
-    global _service_instance
-    with _operation_lock:
-        if _service_instance is None:
-            root = kit.resolve_kit_root(
-                os.environ.get(kit.KIT_ROOT_ENV),
-                preferred=None if BUNDLED else _SOURCE_KIT,
-                roots=roots,
-                cwd=Path.cwd(),
-            )
-            # Shared Maker Kit helpers (setup, sign-in, workspace state) come from the bound kit.
-            kit.use_kit_helpers(root)
-            kit.check_kit_helpers()
-            from starter_package_upgrades.service import UpgradeService
-
-            _service_instance = UpgradeService(root)
-            LOGGER.info("Bound to the ESS Maker Kit at %s", root)
-        return _service_instance
-
-
-async def _client_roots() -> list[Path]:
-    """The client's workspace folders, when it shares them."""
+def migrate_pending_attempts(kit_root: Path, store: UpgradeStateStore) -> None:
+    """Move only unsettled writes; previews/confirmations must be created anew."""
+    legacy = kit_root / ".local" / "starter-package-upgrades" / "state.sqlite3"
+    if not legacy.is_file() or legacy.resolve() == store.path:
+        return
     try:
-        session = mcp.get_context().session
-    except ValueError:
-        return []
-    if not session.check_client_capability(ClientCapabilities(roots=RootsCapability())):
-        return []
-    try:
-        result = await asyncio.wait_for(session.list_roots(), ROOTS_TIMEOUT_SECONDS)
-    except Exception:
-        LOGGER.warning("Couldn't list the client's workspace roots", exc_info=True)
-        return []
-    return [path for root in result.roots if (path := kit.path_from_file_uri(str(root.uri))) is not None]
+        with store._connection() as db:
+            db.execute("ATTACH DATABASE ? AS legacy", (str(legacy),))
+            if not db.execute("SELECT 1 FROM legacy.sqlite_master WHERE name='attempts'").fetchone():
+                return
+            rows = db.execute("SELECT target, payload FROM legacy.attempts").fetchall()
+            for target, payload in rows:
+                record = json.loads(payload)
+                if not isinstance(record, dict) or not record.get("attemptId"):
+                    raise UpgradeError("attempt_migration_required", "A legacy pending attempt is invalid. Reconcile it before continuing.")
+                existing = db.execute("SELECT payload FROM attempts WHERE target=?", (target,)).fetchone()
+                if existing and json.loads(existing[0]) != record:
+                    raise UpgradeError(
+                        "attempt_migration_required",
+                        "Both the ADK and plugin have pending attempts for this agent. Reconcile them before continuing.",
+                    )
+                db.execute("INSERT OR IGNORE INTO attempts VALUES (?, ?)", (target, payload))
+            db.execute("DELETE FROM legacy.attempts")
+    except (sqlite3.Error, UpgradeStateError, ValueError) as exc:
+        raise UpgradeError("attempt_migration_required", "Legacy attempt state could not be transferred. Do not retry apply.") from exc
 
 
-async def _service() -> UpgradeService:
-    if _service_instance is not None:
-        return _service_instance
-    roots = [] if os.environ.get(kit.KIT_ROOT_ENV, "").strip() else await _client_roots()
-    return await asyncio.to_thread(_bind_service, roots)
+class WorkspaceUpgradeService(UpgradeService):
+    def __init__(self, kit_root: Path, root: Path) -> None:
+        super().__init__(root)
+        self.kit_root = kit_root
+        self.selected_target: dict = {}
+
+    def _connect(self):
+        migrate_pending_attempts(self.kit_root, self.store)
+        result = super()._connect()
+        self.selected_target = result[1]
+        return result
+
+    def _require_clean_workspace(self) -> None:
+        config_file = self.kit_root / ".local" / "config.json"
+        if not config_file.exists():
+            self._refresh_step = None
+            return
+        try:
+            config = json.loads(config_file.read_text(encoding="utf-8"))
+            if not isinstance(config, dict) or not isinstance(config.get("agent"), dict):
+                raise ValueError("The workspace configuration is invalid.")
+            target = self.selected_target
+            if (config.get("agent", {}).get("botId") != target["agent"]["id"]
+                    or config.get("environmentId") != target["environment"]["id"]
+                    or config["agent"].get("schemaName") != target["agent"]["schemaName"]):
+                raise UpgradeError(
+                    "workspace_target_mismatch",
+                    "The plugin selection differs from the active ADK workspace. Select that target or use the standalone plugin.",
+                )
+            from agent_instructions import _active_agent_folder
+            from workspace_state import inspect_pending_changes
+
+            self._agent_folder = lambda _root: _active_agent_folder(self.kit_root)
+            self._pending_changes = inspect_pending_changes
+            self._refresh_step = "Refresh the ADK workspace with /setup (Checkpoint and refresh) before making local edits."
+            super()._require_clean_workspace()
+        except (OSError, ValueError, TypeError) as exc:
+            raise UpgradeError("workspace_unavailable", "The local workspace could not be verified. Repair its setup first.") from exc
 
 
-def _run(service: UpgradeService, operation: Callable[[UpgradeService], dict[str, Any]]) -> dict[str, Any]:
-    # One operation at a time, even if a cancelled call's thread is still running.
-    # The stdio transport keeps its own handle, so stray prints can't corrupt it.
-    with _operation_lock, contextlib.redirect_stdout(sys.stderr):
-        return operation(service)
-
-
-def _error_result(error: UpgradeError) -> CallToolResult:
-    payload = error.as_dict()
-    return CallToolResult(
-        content=[TextContent(type="text", text=f"{error.code}: {error.message}\n\n{json.dumps(payload, indent=2)}")],
-        structuredContent={"error": payload},
-        isError=True,
-    )
-
-
-async def _call(
-    operation: Callable[[UpgradeService], dict[str, Any]],
-    message: Callable[[dict[str, Any]], str],
-) -> CallToolResult:
-    try:
-        service = await _service()
-        payload = await asyncio.to_thread(_run, service, operation)
-    except UpgradeError as error:
-        return _error_result(error)
-    except Exception:
-        LOGGER.exception("Starter package upgrade operation failed")
-        return _error_result(
-            UpgradeError("internal_error", "Something went wrong in the upgrade tool. Check the server log.")
-        )
-    return CallToolResult(
-        content=[TextContent(type="text", text=f"{message(payload)}\n\n{json.dumps(payload, indent=2)}")],
-        structuredContent=payload,
-    )
-
-
-def _open_message(view: dict[str, Any]) -> str:
-    upgrade = view.get("upgrade", {})
-    if not upgrade.get("updateAvailable"):
-        return view.get("message") or "No starter package upgrade is available."
-    clean = len(upgrade.get("cleanItems", []))
-    conflicts = len(upgrade.get("conflicts", []))
-    return (
-        f"Opened the upgrade review from {upgrade.get('currentVersion')} to {upgrade.get('targetVersion')}: "
-        f"{clean} automatic change(s) and {conflicts} conflict(s) to review. Nothing has been applied."
-    )
-
-
-def _review_message(review: dict[str, Any]) -> str:
-    return (
-        "The choices are valid and staged. Show the maker the summary and ask them to confirm before applying. "
-        f"The confirmation expires in {review.get('expiresInSeconds')} seconds."
-    )
-
-
-@mcp.resource(
-    APP_RESOURCE_URI,
-    name="Starter package upgrade review",
-    title="Starter package upgrade review",
-    description="Side-by-side review of starter package upgrade conflicts.",
-    mime_type=APP_MIME_TYPE,
-    meta={"ui": {"csp": {"resourceDomains": [], "connectDomains": []}, "prefersBorder": True}},
-)
-def merge_review_app() -> str:
-    try:
-        return APP_PATH.read_text(encoding="utf-8")
-    except OSError:
-        return (
-            "<!doctype html><html lang=\"en\"><body><p>The upgrade review app isn't available in this install. "
-            "Continue the review in chat.</p></body></html>"
-        )
-
-
-@mcp.tool(
-    meta={"ui": {"resourceUri": APP_RESOURCE_URI, "visibility": ["model", "app"]}},
-    annotations=_READ_ONLY,
-)
-async def open_starter_package_upgrade() -> CallToolResult:
-    """Preview the starter package upgrade for the selected agent and open the review.
-
-    Reads only: nothing is applied. Returns automatic changes, conflicts with the
-    maker and template text, and action-required items.
-    """
-    return await _call(lambda service: service.open(), _open_message)
-
-
-@mcp.tool(meta=_MODEL_AND_APP, annotations=_READ_ONLY)
-async def get_starter_package_upgrade(sessionId: str) -> CallToolResult:
-    """Return an open upgrade review."""
-    return await _call(lambda service: service.get_session(sessionId), lambda _view: "Loaded the upgrade review.")
-
-
-@mcp.tool(meta=_MODEL_AND_APP, annotations=_STAGE)
-async def review_starter_package_upgrade(sessionId: str, decisions: list[UpgradeDecision]) -> CallToolResult:
-    """Validate one decision per conflict and stage a single-use apply confirmation.
-
-    Doesn't change the agent. Returns a reviewId and a summary to show the maker.
-    """
-    entries = [decision.model_dump(exclude_none=True) for decision in decisions]
-    return await _call(lambda service: service.review(sessionId, entries), _review_message)
-
-
-@mcp.tool(meta=_MODEL_AND_APP, annotations=_APPLY)
-async def apply_starter_package_upgrade(reviewId: str, confirmed: bool = False) -> CallToolResult:
-    """Apply a staged upgrade once, then read back the result.
-
-    Set confirmed=true only after the maker explicitly confirms the summary.
-    Never call this again for the same upgrade if the result is unconfirmed or unknown.
-    """
-    return await _call(
-        lambda service: service.apply(reviewId, confirmed=confirmed),
-        lambda result: result.get("message") or f"Upgrade status: {result.get('status')}.",
-    )
-
-
-@mcp.tool(meta=_MODEL_AND_APP, annotations=_SETTLE)
-async def check_starter_package_upgrade() -> CallToolResult:
-    """Read back the agent after an unconfirmed upgrade and settle it when the result is clear."""
-    return await _call(lambda service: service.reconcile(), lambda result: result.get("message", ""))
-
-
-@mcp.tool(meta=_MODEL_AND_APP, annotations=_SETTLE)
-async def dismiss_starter_package_upgrade(confirmed: bool = False) -> CallToolResult:
-    """Dismiss an unconfirmed upgrade after the maker checked the agent in Copilot Studio.
-
-    Set confirmed=true only after the maker explicitly asks to dismiss it.
-    """
-    return await _call(
-        lambda service: service.dismiss_attempt(confirmed=confirmed), lambda result: result.get("message", "")
-    )
+def main() -> None:
+    spec = importlib.util.spec_from_file_location("ess_upgrade_plugin_server", PLUGIN_SERVER / "server.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("The starter package upgrade plugin is missing from this checkout.")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    service = WorkspaceUpgradeService(KIT_ROOT, data_root())
+    migrate_pending_attempts(KIT_ROOT, service.store)
+    module._service_instance = service
+    module.mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":
-    mcp.run()
+    main()

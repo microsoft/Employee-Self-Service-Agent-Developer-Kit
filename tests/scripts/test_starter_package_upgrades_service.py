@@ -14,7 +14,7 @@ import yaml
 
 from starter_package_upgrades.api import ApplyOutcome
 from starter_package_upgrades.errors import UpgradeError
-from starter_package_upgrades.service import REFRESH_STEP, UpgradeService
+from starter_package_upgrades.service import UpgradeService
 from tests.scripts.starter_package_upgrade_samples import (
     CONNECTION_ID,
     CONNECTION_TEMPLATE,
@@ -28,6 +28,7 @@ from tests.scripts.starter_package_upgrade_samples import (
 )
 
 AGENT_ID = "8d2c7a41-3f0e-4b8a-9c55-0f6f3e2b9a10"
+REFRESH_STEP = "Refresh the explicitly linked test workspace."
 TARGET = {
     "environment": {"id": "env-1", "tenantId": "tenant-1", "ring": "prod", "powerPlatformApiEndpoint": "api.example"},
     "agent": {"id": AGENT_ID, "schemaName": "ess_agent", "realm": "dev"},
@@ -122,6 +123,7 @@ def service(tmp_path: Path, backend: FakeBackend, workspace: Workspace) -> Upgra
         api=backend,
         agent_folder=workspace.agent_folder,
         pending_changes=workspace.pending_changes,
+        refresh_step=REFRESH_STEP,
     )
 
 
@@ -153,7 +155,8 @@ def upgrade_error(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Upgrad
 def test_open_shows_documents_without_host_only_fields(service: UpgradeService, backend: FakeBackend) -> None:
     view = service.open()
 
-    assert view["target"] == {"environmentId": "env-1", "agentId": AGENT_ID, "agentSchemaName": "ess_agent"}
+    assert view["target"] == {"environmentId": "env-1", "agentId": AGENT_ID, "agentSchemaName": "ess_agent",
+                             "tenantId": "tenant-1", "environmentDisplayName": None, "account": None}
     assert view["resolutions"] == ["KeepMaker", "TakeTemplate", "UseCustom"]
     assert [document["selectionId"] for document in view["documents"]] == [
         TOPIC_ID, INSTRUCTIONS_ID, CONNECTION_ID, VARIABLE_ID
@@ -300,9 +303,23 @@ def test_item_checks_are_advisory_when_saved_content_differs(service: UpgradeSer
     assert {check["selectionId"]: check["check"] for check in result["itemChecks"]}[VARIABLE_ID] == "differs"
 
 
+def test_setup_steps_belong_to_the_reviewed_update_not_the_next_one(service: UpgradeService, backend: FakeBackend) -> None:
+    action = {"selectionId": CONNECTION_ID, "schemaName": "ess_connection", "message": "Connect the service."}
+    backend.preview_payload["actionRequired"]["items"] = [action]
+    _, review_id = reviewed(service)
+    backend.preview_payload = preview_payload(current="rev-2", target="rev-3")
+    backend.preview_payload["actionRequired"]["items"] = [{**action, "message": "Set up the next version."}]
+
+    result = service.apply(review_id, confirmed=True)
+
+    assert result["actionRequired"] == [action]
+    assert result["nextSteps"][-1] == action["message"]
+
+
 @pytest.mark.parametrize(
     ("http_status", "code"),
-    [(409, "stale_preview"), (405, "upgrade_unavailable"), (404, "agent_unavailable"), (403, "permission_denied"),
+    [(409, "plan_conflict"), (412, "stale_preview"), (413, "package_limit_exceeded"),
+     (405, "upgrade_unavailable"), (404, "agent_unavailable"), (403, "permission_denied"),
      (400, "apply_invalid")],
 )
 def test_definitive_rejections_report_nothing_applied_and_unlock(
@@ -314,9 +331,14 @@ def test_definitive_rejections_report_nothing_applied_and_unlock(
     error = upgrade_error(service.apply, review_id, confirmed=True)
 
     assert error.code == code
+    assert error.http_status == http_status
     assert "nothing was applied" in error.message.casefold()
+    if http_status == 403:
+        assert "tenant administrator" in error.message and "maker" in error.message
+    assert upgrade_error(service.apply, review_id, confirmed=True).code == "review_unavailable"
+    assert len(backend.applied) == 1
     assert service.reconcile()["status"] == "nothing_pending"
-    if http_status == 409:
+    if http_status in (409, 412):
         assert upgrade_error(service.get_session, session_id).code == "session_unavailable"
     else:
         assert service.get_session(session_id)["sessionId"] == session_id
@@ -374,6 +396,27 @@ def test_uncertain_submission_is_not_settled_by_the_immediate_readback(
     assert service.open()["sessionId"]
 
 
+@pytest.mark.parametrize(("elapsed", "expected"), [(0, ("in_progress", False)), (241, ("not_applied", True))])
+def test_a_check_from_another_process_doesnt_settle_an_apply_still_in_flight(
+    tmp_path: Path, service: UpgradeService, backend: FakeBackend, workspace: Workspace,
+    elapsed: int, expected: tuple[str, bool],
+) -> None:
+    _session_id, review_id = reviewed(service)
+    other = UpgradeService(
+        tmp_path, connect=backend.connect, converters_factory=fake_converters, api=backend,
+        agent_folder=workspace.agent_folder, pending_changes=workspace.pending_changes, refresh_step=REFRESH_STEP,
+    )
+    started = other.store.clock()
+    other.store.clock = lambda: started + elapsed
+    checks: list[dict[str, Any]] = []
+    backend.after_apply = lambda: checks.append(other.reconcile())
+
+    service.apply(review_id, confirmed=True)
+
+    assert (checks[0]["status"], checks[0]["attemptSettled"]) == expected
+    assert len(backend.applied) == 1
+
+
 def test_uncertain_submission_that_landed_later_reconciles_as_applied(
     service: UpgradeService, backend: FakeBackend
 ) -> None:
@@ -386,9 +429,33 @@ def test_uncertain_submission_that_landed_later_reconciles_as_applied(
     assert len(backend.applied) == 1
 
 
-def test_apply_refuses_when_the_selected_agent_changed(service: UpgradeService, backend: FakeBackend) -> None:
+@pytest.mark.parametrize("readback_failed", [False, True])
+def test_server_error_requires_readback_not_another_apply(
+    service: UpgradeService, backend: FakeBackend, readback_failed: bool
+) -> None:
     _session_id, review_id = reviewed(service)
-    backend.target["agent"]["schemaName"] = "ess_other"
+    backend.outcome = ApplyOutcome("uncertain", http_status=500)
+    if readback_failed:
+        backend.readback_error = HttpFailure(403)
+
+    result = service.apply(review_id, confirmed=True)
+
+    assert result["status"] == ("unconfirmed" if readback_failed else "unknown")
+    assert "malformed package" in result["message"] and "Don't apply it again" in result["message"]
+    assert upgrade_error(service.open).code == "attempt_pending"
+    assert len(backend.applied) == 1
+
+
+@pytest.mark.parametrize("change", ["schema", "account", "selection_nonce"])
+def test_apply_refuses_when_the_selection_changed(service: UpgradeService, backend: FakeBackend, change: str) -> None:
+    backend.target.update(account="maker@example.test", connectionId="first")
+    _session_id, review_id = reviewed(service)
+    if change == "schema":
+        backend.target["agent"]["schemaName"] = "ess_other"
+    elif change == "account":
+        backend.target["account"] = "other@example.test"
+    else:
+        backend.target["connectionId"] = "switched-away-and-back"
 
     assert upgrade_error(service.apply, review_id, confirmed=True).code == "target_changed"
     assert backend.applied == []
@@ -404,10 +471,6 @@ def test_apply_refuses_local_changes_made_after_review(
     assert backend.applied == []
 
 
-class ExistingDASetupError(Exception):
-    pass
-
-
 class HttpFailure(Exception):
     def __init__(self, status_code: int | None) -> None:
         super().__init__(f"HTTP {status_code}")
@@ -418,9 +481,10 @@ class HttpFailure(Exception):
 @pytest.mark.parametrize(
     ("error", "code", "retryable"),
     [
-        (ExistingDASetupError("Run /setup first."), "setup_required", False),
+        (UpgradeError("setup_required", "Prepare the linked workspace first."), "setup_required", False),
         (HttpFailure(403), "permission_denied", False),
         (HttpFailure(503), "connection_failed", True),
+        (HttpFailure(405), "connection_failed", False),
         (HttpFailure(400), "connection_failed", False),
         (OSError("offline"), "connection_failed", True),
     ],
@@ -438,12 +502,21 @@ def test_connection_failures_map_to_maker_errors(
         assert raised.details == {"requestId": "req-1"}
 
 
-def test_preview_failures_map_to_maker_errors(service: UpgradeService, backend: FakeBackend) -> None:
-    backend.preview_error = HttpFailure(429)
+@pytest.mark.parametrize(
+    ("status", "code", "retryable", "guidance"),
+    [(429, "preview_failed", True, "Try again"), (500, "preview_failed", True, "malformed package"),
+     (403, "permission_denied", False, "tenant administrator"), (405, "upgrade_unavailable", False, "disabled")],
+)
+def test_preview_failures_map_to_maker_errors(
+    service: UpgradeService, backend: FakeBackend, status: int, code: str, retryable: bool, guidance: str
+) -> None:
+    backend.preview_error = HttpFailure(status)
 
     raised = upgrade_error(service.open)
 
-    assert (raised.code, raised.retryable, raised.http_status) == ("preview_failed", True, 429)
+    assert (raised.code, raised.retryable, raised.http_status) == (code, retryable, status)
+    assert guidance in raised.message
+    assert backend.applied == []
 
 
 def test_unreadable_local_state_is_a_maker_error(tmp_path: Path, backend: FakeBackend, workspace: Workspace) -> None:
@@ -454,3 +527,35 @@ def test_unreadable_local_state_is_a_maker_error(tmp_path: Path, backend: FakeBa
     )
 
     assert upgrade_error(service.open).code == "storage_unavailable"
+
+class RemoteConnection:
+    """A remote MCP connection as the service sees it: its own key and connection manager."""
+
+    def __init__(self, key: str, backend: FakeBackend) -> None:
+        self.key = key
+        self._backend = backend
+
+    def manager(self) -> "RemoteConnection":
+        return self
+
+    def connect(self, *, account: str | None = None) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+        return self._backend.connect(Path("."), account)
+
+
+def test_remote_connections_keep_their_reviews_but_share_the_apply_lock(
+    service: UpgradeService, backend: FakeBackend,
+) -> None:
+    first = service.for_connection(RemoteConnection("conn-a", backend))
+    second = service.for_connection(RemoteConnection("conn-b", backend))
+    session_id, review_id = reviewed(first)
+
+    assert upgrade_error(second.get_session, session_id).code == "session_unavailable"
+    assert upgrade_error(service.get_session, session_id).code == "session_unavailable"
+    assert upgrade_error(second.apply, review_id, confirmed=True).code == "review_unavailable"
+
+    backend.outcome = ApplyOutcome("uncertain", detail="The request didn't complete: ReadTimeout.")
+    assert first.apply(review_id, confirmed=True)["status"] == "unknown"
+    assert upgrade_error(second.open).code == "attempt_pending"
+    assert len(backend.applied) == 1
+    assert first._converters_or_unavailable() is second._converters_or_unavailable()
+    assert service._converters is first._converters_or_unavailable()

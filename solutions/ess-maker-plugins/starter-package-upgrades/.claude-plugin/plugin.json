@@ -1,0 +1,7 @@
+{
+  "name": "ess-starter-package-upgrades",
+  "version": "0.3.0",
+  "description": "Standalone sign-in, environment and agent selection, and reviewed starter package upgrades.",
+  "author": { "name": "Microsoft" },
+  "license": "MIT"
+}

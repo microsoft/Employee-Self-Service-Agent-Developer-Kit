@@ -14,6 +14,17 @@ def _instructions() -> str:
     return _INSTRUCTIONS.read_text(encoding="utf-8")
 
 
+def test_standalone_upgrades_and_repository_development_do_not_redirect() -> None:
+    instructions = _instructions()
+    normalized = " ".join(instructions.split())
+    assert instructions.index("## Standalone starter-package upgrade plugin") < instructions.index("## Determine")
+    assert "Repository development requests are not maker operations" in normalized
+    assert "must not trigger folder-selection recovery" in normalized
+    assert "do not require an ADK workspace or `/setup`" in normalized
+    path = _REPO_ROOT / "solutions/ess-maker-plugins/starter-package-upgrades/skills/starter-package-upgrades/SKILL.md"
+    assert path.is_file()
+
+
 def test_active_maker_workspace_takes_precedence_over_nested_discovery() -> None:
     instructions = _instructions()
     normalized = " ".join(instructions.split())

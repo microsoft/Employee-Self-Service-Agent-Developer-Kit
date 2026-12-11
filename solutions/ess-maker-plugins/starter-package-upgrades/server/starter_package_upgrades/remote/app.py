@@ -1,0 +1,96 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+"""Build the serve-mode ASGI app from the same tools the stdio server exposes.
+
+The server needs no sign-in of its own; each MCP session signs in to Microsoft
+separately (see ``connections.py``), so sessions must be kept between calls.
+"""
+
+from __future__ import annotations
+
+from types import ModuleType
+from typing import Any, Callable
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from starter_package_upgrades.remote.access_log import HttpGuard, SelfCheckProbe
+from starter_package_upgrades.remote.connections import IDLE_SECONDS, MAX_CONNECTIONS
+from starter_package_upgrades.remote.settings import RemoteSettings
+
+SERVER_NAME = "ess-starter-package-upgrades"
+REMOTE_INSTRUCTIONS = (
+    "\n\nThis server runs in the maker's own Codespace and is reached over the internet. It has no sign-in of its "
+    "own: each connection signs in to Microsoft separately. If connect_upgrade_account returns sign_in_pending, show "
+    "the maker the link and the code exactly as returned, ask them to sign in in their own browser, and call "
+    "connect_upgrade_account again with the same arguments when they say they're done. Only the maker should "
+    "enter the code. Never ask for passwords or tokens. If a tool returns sign_in_required, start a new sign-in "
+    "the same way. "
+    "If a tool answers still_working, call the same tool again with the same arguments after a few seconds. "
+    "If apply answers apply_pending, never call apply again; call check_starter_package_upgrade after a minute. "
+    "If the review app doesn't appear, list each conflict in chat, ask the maker to choose KeepMaker, "
+    "TakeTemplate or UseCustom, and show any UseCustom merged text for explicit approval before staging it."
+)
+
+
+def _json_error(status: int, error: str, description: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        {"error": error, "error_description": description}, status_code=status,
+        headers={"Cache-Control": "no-store", **(headers or {})},
+    )
+
+
+async def _not_found(_request: Request, _exc: Exception) -> JSONResponse:
+    return _json_error(404, "not_found", "There's nothing at this address.")
+
+
+async def _not_allowed(_request: Request, exc: Exception) -> JSONResponse:
+    headers = getattr(exc, "headers", None) or {}
+    return _json_error(405, "method_not_allowed", "That method isn't supported here.", dict(headers))
+
+
+async def _health(_request: Request) -> JSONResponse:
+    return JSONResponse({"server": SERVER_NAME, "ok": True}, headers={"Cache-Control": "no-store"})
+
+
+def create_remote_server(server_module: ModuleType, settings: RemoteSettings) -> FastMCP:
+    return server_module.create_server(
+        instructions_addendum=REMOTE_INSTRUCTIONS,
+        host=settings.host,
+        port=settings.port,
+        streamable_http_path="/mcp",
+        # Sessions carry each connection's sign-in; replies stay plain JSON for the Codespaces forwarder.
+        stateless_http=False,
+        json_response=True,
+        session_idle_timeout=IDLE_SECONDS,
+        max_sessions=MAX_CONNECTIONS,
+        log_level="WARNING",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=list(settings.allowed_hosts),
+            allowed_origins=list(settings.allowed_origins),
+        ),
+    )
+
+
+def build_app(
+    server_module: ModuleType,
+    settings: RemoteSettings,
+    *,
+    log: Callable[[str], None],
+    connections: Any = None,
+    probe: SelfCheckProbe | None = None,
+) -> tuple[Any, Starlette]:
+    """Returns (the guarded ASGI app to serve, the inner Starlette app for lifespan in tests)."""
+    server = create_remote_server(server_module, settings)
+    server.custom_route("/healthz", methods=["GET"], include_in_schema=False)(_health)
+    app = server.streamable_http_app()
+    app.router.redirect_slashes = False
+    app.add_exception_handler(404, _not_found)
+    app.add_exception_handler(405, _not_allowed)
+    guarded = HttpGuard(app, allowed_hosts=settings.allowed_hosts, log=log, sessions=connections, probe=probe)
+    return guarded, app

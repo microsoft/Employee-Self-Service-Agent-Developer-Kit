@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ess-starter-package-upgrades",
+  "version": "0.3.0",
+  "description": "Connect an account, choose an environment and Dev agent, and review starter package upgrades. Standalone MCP App with chat and CLI fallback.",
+  "author": {
+    "name": "Microsoft",
+    "url": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit"
+  },
+  "homepage": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/tree/main/solutions/ess-maker-plugins/starter-package-upgrades",
+  "repository": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit",
+  "license": "MIT",
+  "keywords": ["ess", "employee-self-service", "copilot-studio", "starter-package", "upgrade", "mcp-app"],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/connect/SKILL.md",
+      "interface": {
+        "displayName": "ESS Starter Package Upgrades",
+        "shortDescription": "Review and apply starter package upgrades to an ESS agent.",
+        "longDescription": "Sign in, choose a Copilot Studio environment and Dev agent, then review clean changes and conflicts before applying a starter package upgrade to the agent draft. Runs locally on your computer.",
+        "developerName": "Microsoft",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/tree/main/solutions/ess-maker-plugins/starter-package-upgrades",
+        "defaultPrompt": [
+          "Connect my account and check my ESS agent for starter package upgrades.",
+          "Review the pending starter package upgrade for my ESS agent."
+        ]
+      }
+    }
+  }
+}

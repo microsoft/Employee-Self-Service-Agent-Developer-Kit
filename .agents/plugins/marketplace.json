@@ -1,0 +1,20 @@
+{
+  "name": "ess-maker-plugins",
+  "interface": {
+    "displayName": "ESS Maker Plugins"
+  },
+  "plugins": [
+    {
+      "name": "ess-starter-package-upgrades",
+      "source": {
+        "source": "local",
+        "path": "./solutions/ess-maker-plugins/starter-package-upgrades"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

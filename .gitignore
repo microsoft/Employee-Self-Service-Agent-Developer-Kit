@@ -11,6 +11,14 @@
 !.devcontainer/devcontainer.json
 !.devcontainer/post-create.sh
 !.github/
+!.claude-plugin/
+.claude-plugin/*
+!.claude-plugin/marketplace.json
+!.agents/
+.agents/*
+!.agents/plugins/
+.agents/plugins/*
+!.agents/plugins/marketplace.json
 !.gitignore
 !.vscode/
 !solutions/

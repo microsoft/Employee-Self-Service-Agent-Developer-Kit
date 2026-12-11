@@ -13,7 +13,7 @@ import pytest
 import requests
 import responses
 
-from agentbuilder import DEFAULT_API_VERSION, AgentBuilderHTTPError
+from starter_package_upgrades.client import DEFAULT_API_VERSION, AgentBuilderHTTPError
 from starter_package_upgrades import api
 
 AGENT_ID = "8D2C7A41-3F0E-4B8A-9C55-0F6F3E2B9A10"
@@ -86,16 +86,21 @@ def test_apply_acknowledgement_keeps_the_service_response() -> None:
     ("response", "status", "http_status"),
     [
         ({"status": 200, "body": "accepted"}, "uncertain", 200),
-        ({"status": 409, "json": {"error": {"code": "StaleDraft"}},
-          "headers": {"x-ms-service-request-id": "req-1", "x-ms-correlation-request-id": "corr-1"}}, "rejected", 409),
+        ({"status": 202, "json": {}}, "uncertain", 202),
+        ({"status": 412, "json": {"error": {"code": "StaleDraft"}},
+          "headers": {"x-ms-service-request-id": "req-1", "x-ms-correlation-request-id": "corr-1"}}, "rejected", 412),
+        ({"status": 409, "json": {}}, "rejected", 409),
+        ({"status": 413, "json": {}}, "rejected", 413),
         ({"status": 405, "json": {}}, "rejected", 405),
+        ({"status": 404, "json": {}}, "rejected", 404),
+        ({"status": 403, "json": {}}, "rejected", 403),
         ({"status": 400, "json": {}}, "rejected", 400),
         ({"status": 500, "json": {}}, "uncertain", 500),
         ({"status": 504, "body": ""}, "uncertain", 504),
         ({"status": 429, "json": {}}, "uncertain", 429),
         ({"status": 307, "headers": {"Location": f"{BASE}/apply"}}, "uncertain", 307),
     ],
-    ids=["2xx-not-json", "409", "405", "400", "500", "504", "429", "redirect"],
+    ids=["200-not-json", "202", "412", "409", "413", "405", "404", "403", "400", "500", "504", "429", "redirect"],
 )
 def test_apply_classifies_responses_without_retrying(response: dict[str, Any], status: str, http_status: int) -> None:
     with responses.RequestsMock() as http:
@@ -105,7 +110,7 @@ def test_apply_classifies_responses_without_retrying(response: dict[str, Any], s
         assert len(http.calls) == 1
 
     assert (outcome.status, outcome.http_status) == (status, http_status)
-    if http_status == 409:
+    if http_status == 412:
         assert outcome.as_dict()["errorCode"] == "StaleDraft"
         assert (outcome.request_id, outcome.correlation_id) == ("req-1", "corr-1")
 

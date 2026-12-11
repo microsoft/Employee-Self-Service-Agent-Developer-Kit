@@ -19,6 +19,11 @@ immediately follow its entry point; do not first probe setup metadata, show the
 setup-required Message block, or finish the request because metadata is absent.
 The selected entry point owns any metadata checks and missing-state handling.
 
+- Starter-package upgrades use `src/skills/starter-package-upgrades/SKILL.md`
+  without the ordinary setup gate. The standalone plugin owns Microsoft sign-in,
+  environment discovery, and explicit Dev-agent selection. Its connect skill is
+  not the ADK Workday/ServiceNow `/connect` flow. A configured ADK workspace is
+  checked by the optional adapter; the plugin itself never requires `/setup`.
 - If the user typed `/connect` or `/connect-workday`, or explicitly asked to
   **connect Workday**, proceed with `src/skills/connect/SKILL.md` even when
   setup is missing. For `/connect workday`, retain `workday` as the selected

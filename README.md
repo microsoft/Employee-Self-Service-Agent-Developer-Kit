@@ -49,7 +49,7 @@ See [ESS rollout planning](solutions/ess-maker-skills/README.md#ess-rollout-plan
 | Folder | What it does | How to use |
 |---|---|---|
 | [`solutions/ess-maker-skills/`](solutions/ess-maker-skills/) | Plan ESS rollouts, coordinate owners, and customize your agent using GitHub Copilot in VS Code. | Open the folder in VS Code, then type `/setup` or `/planner` in Copilot Chat. |
-| [`solutions/ess-maker-plugins/starter-package-upgrades/`](solutions/ess-maker-plugins/starter-package-upgrades/) | Upgrade a Dev agent to the latest starter package from GitHub Copilot CLI, resolving conflicts in a side-by-side review. | Set up the maker kit, then build and install the plugin as its README describes. |
+| [`solutions/ess-maker-plugins/starter-package-upgrades/`](solutions/ess-maker-plugins/starter-package-upgrades/) | Upgrade a Dev agent to the latest starter package, resolving conflicts in a side-by-side review. A standalone plugin for GitHub Copilot, Claude Code, OpenAI Codex, and Agency. | Install it from this repository's plugin marketplace; no maker kit setup is needed. See its README. |
 | `solutions/ess-flightcheck/` *(planned — see [#69](https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/issues/69))* | Validate your ESS deployment readiness. Runs licensing, identity, integration, and configuration checks against your live environment. | Open the folder in VS Code and type `/flightcheck` in Copilot Chat — or run `python cli.py --scope full` standalone (no LLM needed). |
 
 Additional solutions will be added under `solutions/` over time.

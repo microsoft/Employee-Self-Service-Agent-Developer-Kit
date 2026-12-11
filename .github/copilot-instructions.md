@@ -1,5 +1,15 @@
 # Repo-root Copilot instructions
 
+## Standalone starter-package upgrade plugin
+
+Repository development requests are not maker operations and must not trigger
+folder-selection recovery. For `/starter-package-upgrades` or an explicit request
+to review or apply a starter-package upgrade, use
+`solutions/ess-maker-plugins/starter-package-upgrades/skills/starter-package-upgrades/SKILL.md`.
+That plugin owns sign-in and environment/agent selection; do not require an ADK
+workspace or `/setup`. Its connect flow is not Workday/ServiceNow `/connect`.
+Apply the Maker Kit routing below to other maker operations.
+
 ## Determine the active workspace
 
 At the beginning of each conversation, first check whether both of these direct

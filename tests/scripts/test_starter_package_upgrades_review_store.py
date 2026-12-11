@@ -157,3 +157,51 @@ def test_unwritable_state_folder_is_reported(tmp_path: Path) -> None:
     (tmp_path / ".local").write_text("not a folder", encoding="utf-8")
 
     assert error_code(UpgradeStateStore(tmp_path).save_session, {}) == "storage_unavailable"
+
+def test_remote_rows_belong_to_the_connection_that_created_them(store: UpgradeStateStore) -> None:
+    session_id = store.save_session({"target": TARGET}, owner="conn-a")
+    review_id = store.create_review(
+        session_id=session_id, target=TARGET, body=BODY, expected={"items": {}}, summary={"conflicts": 0},
+        owner="conn-a",
+    )["reviewId"]
+
+    for other in ("conn-b", None):
+        assert error_code(lambda: store.load_session(session_id, owner=other)) == "session_unavailable"
+        assert error_code(lambda: store.consume_review(review_id, owner=other)) == "review_unavailable"
+    # Another connection's attempts neither read nor used up the confirmation.
+    assert store.load_session(session_id, owner="conn-a")["target"] == TARGET
+    assert store.consume_review(review_id, owner="conn-a")["body"] == BODY
+
+
+def test_purging_a_connection_keeps_attempts_and_everyone_elses_rows(store: UpgradeStateStore) -> None:
+    mine = store.save_session({"target": TARGET}, owner="conn-a")
+    my_review = store.create_review(
+        session_id=mine, target=TARGET, body=BODY, expected={"items": {}}, summary={"conflicts": 0}, owner="conn-a",
+    )["reviewId"]
+    theirs = store.save_session({"target": TARGET}, owner="conn-b")
+    local = store.save_session({"target": TARGET})
+    attempt = store.begin_attempt(TARGET, {"reviewId": "r"})
+
+    store.purge_owner("conn-a")
+
+    assert error_code(lambda: store.load_session(mine, owner="conn-a")) == "session_unavailable"
+    assert error_code(lambda: store.consume_review(my_review, owner="conn-a")) == "review_unavailable"
+    assert store.load_session(theirs, owner="conn-b")["target"] == TARGET
+    assert store.load_session(local)["target"] == TARGET
+    assert store.pending_attempt(TARGET)["attemptId"] == attempt["attemptId"]
+
+
+def test_a_state_file_from_before_owners_keeps_working(tmp_path: Path, clock: Clock) -> None:
+    store = UpgradeStateStore(tmp_path, clock=lambda: clock.wall, monotonic=lambda: clock.mono)
+    store.path.parent.mkdir(parents=True)
+    with sqlite3.connect(store.path) as connection:
+        for table in ("sessions", "reviews"):
+            connection.execute(
+                f"CREATE TABLE {table} (id TEXT PRIMARY KEY, payload TEXT NOT NULL, checksum TEXT NOT NULL, "
+                "expires REAL NOT NULL)"
+            )
+    connection.close()
+
+    session_id = store.save_session({"target": TARGET})
+    assert store.load_session(session_id)["target"] == TARGET
+    assert store.consume_review(review(store, session_id))["body"] == BODY

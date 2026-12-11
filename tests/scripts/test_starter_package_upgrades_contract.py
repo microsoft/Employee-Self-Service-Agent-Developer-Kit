@@ -73,6 +73,12 @@ def test_apply_body_without_conflicts_takes_all_clean_changes() -> None:
     }
 
 
+@pytest.mark.parametrize("section", [None, {}, {"items": None}, {"items": {}}, []])
+def test_update_cannot_take_clean_path_without_an_explicit_list(section: Any) -> None:
+    with pytest.raises(UpgradeContractError, match="must list its conflicts"):
+        parse_preview({**preview_payload(), "conflicts": section})
+
+
 @pytest.mark.parametrize(
     ("decisions", "code"),
     [

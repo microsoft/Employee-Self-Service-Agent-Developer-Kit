@@ -1,227 +1,218 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Tests for the Starter Package Upgrades plugin builder."""
+"""Archive the canonical plugin with the shared builder and exercise it outside the repository."""
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
-from types import ModuleType
-from typing import Any
 import zipfile
 
-import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
-BUILD_SCRIPT = (
-    Path(__file__).resolve().parents[2] / "solutions" / "ess-maker-plugins" / "starter-package-upgrades" / "build.py"
-)
+from tests.scripts.starter_package_upgrade_samples import live_components, preview_payload
 
-
-def _load_builder() -> ModuleType:
-    name = "ess_starter_package_upgrades_plugin_build"
-    spec = importlib.util.spec_from_file_location(name, BUILD_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+ROOT = Path(__file__).resolve().parents[2]
+PLUGINS = ROOT / "solutions" / "ess-maker-plugins"
+PLUGIN = PLUGINS / "starter-package-upgrades"
+spec = importlib.util.spec_from_file_location("ess_plugin_builder", PLUGINS / "build.py")
+assert spec and spec.loader
+builder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(builder)
+COWORK_URL = "https://maker-codespace-8765.app.github.dev/mcp"
 
 
-builder = _load_builder()
+def this_plugin():
+    return next(plugin for plugin in builder.discover() if plugin.root == PLUGIN)
 
 
-@pytest.fixture(autouse=True)
-def _restore_bytecode_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    # resolve_kit() turns off bytecode writing so a bound build leaves no __pycache__ behind.
-    monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+def plugin_archive(out: Path) -> Path:
+    plugin = this_plugin()
+    return out / f"{plugin.name}-{plugin.version}.zip"
 
 
-def make_kit(path: Path) -> Path:
-    (path / "scripts").mkdir(parents=True)
-    (path / "scripts" / "setup_existing_da.py").write_text("", encoding="utf-8")
-    (path / "src" / "skills").mkdir(parents=True)
-    return path.resolve()
+def extract(tmp_path):
+    builder.build(tmp_path / "out")
+    archive = plugin_archive(tmp_path / "out")
+    installed = tmp_path / "unrelated folder" / "plugin"
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(installed)
+    return archive, installed
 
 
-def bundle_tree(bundle: Path) -> dict[str, bytes]:
-    return {path.relative_to(bundle).as_posix(): path.read_bytes() for path in bundle.rglob("*") if path.is_file()}
+def test_archive_matches_canonical_files_and_is_deterministic(tmp_path):
+    archive, _ = extract(tmp_path)
+    with zipfile.ZipFile(archive) as bundle:
+        packed = {item.filename: bundle.read(item) for item in bundle.infolist()}
+        assert {item.date_time for item in bundle.infolist()} == {builder.ZIP_TIME}
+    assert packed == builder.plugin_files(this_plugin())
+    builder.build(tmp_path / "second")
+    assert archive.read_bytes() == plugin_archive(tmp_path / "second").read_bytes()
+    assert "plugin.json" in packed
+    assert "server/starter_package_upgrades/connection.py" in packed
+    assert "server/starter_package_upgrades/remote/connections.py" in packed
+    assert not any(name.startswith(("app/", "dist/")) or name == "package.py" for name in packed)
+    assert not any("ess-maker-skills" in name or "node_modules" in name or ".local/" in name for name in packed)
+    assert not any(name.endswith((".sqlite3", ".bin", ".pyc")) for name in packed)
 
 
-def server_config(bundle: Path) -> dict[str, Any]:
-    return json.loads((bundle / "mcp.json").read_text(encoding="utf-8"))["mcpServers"][builder.SERVER_NAME]
+def test_host_manifests_and_catalogs_reference_the_same_actual_plugin():
+    manifest = json.loads((PLUGIN / "plugin.json").read_text())
+    for overlay in (PLUGIN / ".claude-plugin" / "plugin.json", PLUGIN / "agency.json"):
+        data = json.loads(overlay.read_text())
+        assert (data["name"], data["version"]) == (manifest["name"], manifest["version"])
+    assert (PLUGIN / manifest["extensions"]["com.openai"]["onboardingSkill"]).is_file()
+    for catalog in (ROOT / ".github" / "plugin" / "marketplace.json", ROOT / ".claude-plugin" / "marketplace.json"):
+        entry = next(item for item in json.loads(catalog.read_text())["plugins"] if item["name"] == manifest["name"])
+        assert (ROOT / entry["source"]).resolve() == PLUGIN
+        assert entry["version"] == manifest["version"]
+    codex = json.loads((ROOT / ".agents" / "plugins" / "marketplace.json").read_text())
+    entry = next(item for item in codex["plugins"] if item["name"] == manifest["name"])
+    assert (ROOT / entry["source"]["path"]).resolve() == PLUGIN
+    assert {entry["policy"]["installation"], entry["policy"]["authentication"]} == {"AVAILABLE", "ON_INSTALL"}
+    for name, variable in (("mcp.json", "${PLUGIN_ROOT}"), (".mcp.json", "${CLAUDE_PLUGIN_ROOT}")):
+        server = json.loads((PLUGIN / name).read_text())["mcpServers"]["ess-starter-package-upgrades"]
+        assert server["command"] == "uv"
+        assert server["args"][-1] == f"{variable}/server/server.py"
+        assert "env" not in server and "cwd" not in server
 
 
-def test_portable_build_writes_a_complete_bundle_and_matching_archive(tmp_path: Path) -> None:
-    result = builder.build(tmp_path, "python3")
+def test_marketplace_zip_carries_every_plugin_with_the_repository_catalogs(tmp_path):
+    builder.build(tmp_path / "out")
+    archive = tmp_path / "out" / builder.MARKETPLACE_ARCHIVE
+    root = tmp_path / "marketplace"
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(root)
+    plugin = this_plugin()
+    installed = root / "plugins" / plugin.name
+    assert {path.relative_to(installed).as_posix(): path.read_bytes() for path in installed.rglob("*") if path.is_file()} \
+        == builder.plugin_files(plugin)
+    for catalog in builder.CATALOGS:
+        expected = json.loads((ROOT / catalog).read_text())
+        packed = json.loads((root / catalog).read_text())
+        assert packed["name"] == builder.MARKETPLACE
+        for listed, original in zip(packed["plugins"], expected["plugins"]):
+            source = listed["source"]["path"] if isinstance(listed["source"], dict) else listed["source"]
+            assert source == f"./plugins/{original['name']}"
+            assert (root / source / "plugin.json").is_file()
+            listed["source"] = original["source"]
+        assert packed == expected
 
-    files = bundle_tree(result.bundle)
-    assert result.bundle == tmp_path / builder.PLUGIN_NAME
-    assert set(files) == {
-        "plugin.json",
-        "mcp.json",
-        f"skills/{builder.SKILL_NAME}/SKILL.md",
-        *builder.STATIC_FILES,
-        *(f"server/starter_package_upgrades/{name}" for name in builder.PACKAGE_MODULES),
+
+def test_cowork_package_serves_this_plugin_from_the_makers_server(tmp_path):
+    builder.build(tmp_path / "out", cowork_urls=[COWORK_URL])
+    plugin = this_plugin()
+    with zipfile.ZipFile(tmp_path / "out" / f"{plugin.name}-cowork-{plugin.version}.zip") as bundle:
+        files = {item.filename: bundle.read(item) for item in bundle.infolist()}
+    manifest = json.loads(files["manifest.json"])
+    [connector] = manifest["agentConnectors"]
+    assert connector["id"] == next(iter(json.loads((PLUGIN / "mcp.json").read_text())["mcpServers"]))
+    assert connector["toolSource"] == {
+        "remoteMcpServer": {"mcpServerUrl": COWORK_URL, "authorization": {"type": "None"}},
     }
-    assert all(b"\r\n" not in content for content in files.values())
-    assert server_config(result.bundle) == {
-        "type": "stdio",
-        "command": "python3",
-        "args": ["${PLUGIN_ROOT}/server/server.py"],
+    skills = sorted(path.parent.name for path in (PLUGIN / "skills").glob("*/SKILL.md"))
+    assert manifest["agentSkills"] == [{"folder": f"./skills/{name}"} for name in skills]
+    assert {name: content for name, content in files.items() if name.startswith("skills/")} == {
+        name: content for name, content in builder.plugin_files(plugin).items() if name.startswith("skills/")
     }
-    assert json.loads(files["plugin.json"])["version"] == result.version
+    assert set(files) - {name for name in files if name.startswith("skills/")} == {
+        "manifest.json", "color.png", "outline.png",
+    }
+    assert (manifest["manifestVersion"], manifest["version"]) == ("1.29", plugin.version)
+    assert len(manifest["name"]["short"]) <= 30 and len(manifest["description"]["short"]) <= 80
 
-    assert result.archive == tmp_path / f"{builder.PLUGIN_NAME}-{result.version}.zip"
-    with zipfile.ZipFile(result.archive) as archive:
-        packed = {info.filename: archive.read(info) for info in archive.infolist()}
-        assert {info.date_time for info in archive.infolist()} == {builder.ZIP_TIME}
-    assert packed == {f"{builder.PLUGIN_NAME}/{rel}": content for rel, content in files.items()}
-    assert not list(tmp_path.glob("*.partial"))
-
-
-def test_archive_is_byte_identical_across_builds(tmp_path: Path) -> None:
-    first = builder.build(tmp_path / "one", "python")
-    second = builder.build(tmp_path / "two", "python")
-
-    assert first.archive is not None and second.archive is not None
-    assert first.archive.read_bytes() == second.archive.read_bytes()
-
-
-def test_plugin_skill_replaces_the_kit_sections_and_keeps_the_rest(tmp_path: Path) -> None:
-    canonical = builder.SKILL.read_text(encoding="utf-8").replace("\r\n", "\n")
-
-    skill = (builder.build(tmp_path, "python").bundle / "skills" / builder.SKILL_NAME / "SKILL.md").read_text(
-        encoding="utf-8"
+def test_extracted_zip_cli_runs_without_pythonpath_or_a_repository(tmp_path):
+    _, installed = extract(tmp_path)
+    env = {**os.environ, "ESS_UPGRADE_DATA_DIR": str(tmp_path / "private"), "PYTHONPATH": "nonexistent"}
+    completed = subprocess.run(
+        [sys.executable, "-E", "-P", str(installed / "server" / "server.py"), "--cli", "connection"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30, check=True,
     )
-
-    frontmatter_end = canonical.index("\n---\n", 4) + len("\n---\n")
-    assert skill.startswith(canonical[:frontmatter_end] + "\n" + builder.GENERATED_NOTE + "\n\n")
-    for heading, template in builder.SKILL_SECTIONS.items():
-        replacement = (builder.TEMPLATES / "skill" / template).read_text(encoding="utf-8").replace("\r\n", "\n")
-        assert skill.count(f"\n## {heading}\n") == 1
-        assert replacement.strip("\n") + "\n\n## " in skill
-    assert "## Choices for each conflict" in skill
-    assert skill.rstrip("\n").endswith(canonical.rstrip("\n").split("\n## Rules\n", 1)[1].rstrip("\n"))
+    assert json.loads(completed.stdout)["status"] == "not_connected"
+    assert not (installed / ".local").exists()
 
 
-def test_kit_root_binds_the_bundle_without_an_archive(tmp_path: Path) -> None:
-    kit = make_kit(tmp_path / "repo" / "solutions" / "ess-maker-skills")
+def test_extracted_zip_real_stdio_protocol_without_sign_in(tmp_path):
+    _, installed = extract(tmp_path)
 
-    result = builder.build(tmp_path / "out", "python", kit_root=tmp_path / "repo")
+    async def probe():
+        params = StdioServerParameters(
+            command=sys.executable, args=["-E", "-P", str(installed / "server" / "server.py")],
+            cwd=str(tmp_path), env={"ESS_UPGRADE_DATA_DIR": str(tmp_path / "state")},
+        )
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+            await client.initialize()
+            tools = await client.list_tools()
+            assert len(tools.tools) == 13
+            resource = (await client.list_resources()).resources[0]
+            assert resource.mimeType == "text/html;profile=mcp-app"
+            assert "<!doctype html>" in (await client.read_resource(resource.uri)).contents[0].text
+            status = await client.call_tool("get_upgrade_connection")
+            assert status.structuredContent["status"] == "not_connected"
+            opened = await client.call_tool("open_starter_package_upgrade")
+            assert opened.isError
+            assert opened.structuredContent["error"]["code"] == "connection_required"
 
-    assert result.archive is None
-    assert not list((tmp_path / "out").glob("*.zip"))
-    assert server_config(result.bundle)["env"] == {builder.KIT_ROOT_ENV: str(kit)}
-
-
-def test_kit_root_must_be_a_maker_kit(tmp_path: Path) -> None:
-    with pytest.raises(builder.BuildError, match="isn't an ESS Maker Kit folder"):
-        builder.build(tmp_path / "out", "python", kit_root=tmp_path)
-
-    assert not (tmp_path / "out").exists()
-
-
-@pytest.mark.parametrize("python", ["/usr/bin/python3", r"C:\Python312\python.exe", "py -3", "./python", ""])
-def test_python_must_be_a_bare_executable_name(tmp_path: Path, python: str) -> None:
-    with pytest.raises(builder.BuildError, match="--python must be a bare executable name"):
-        builder.build(tmp_path, python)
-
-
-def test_rebuild_replaces_its_own_bundle_but_not_a_foreign_folder(tmp_path: Path) -> None:
-    stale = builder.build(tmp_path, "python").bundle / "stale.txt"
-    stale.write_text("old", encoding="utf-8")
-
-    builder.build(tmp_path, "python")
-    assert not stale.exists()
-
-    foreign = tmp_path / "foreign"
-    keep = foreign / builder.PLUGIN_NAME / "notes.txt"
-    keep.parent.mkdir(parents=True)
-    keep.write_text("keep", encoding="utf-8")
-    with pytest.raises(builder.BuildError, match="isn't a ess-starter-package-upgrades bundle"):
-        builder.build(foreign, "python")
-    assert keep.read_text(encoding="utf-8") == "keep"
+    asyncio.run(asyncio.wait_for(probe(), timeout=30))
 
 
-def test_main_reports_errors_without_a_traceback(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert builder.main(["--out", str(tmp_path), "--python", "/bin/python"]) == 1
-    assert capsys.readouterr().err.startswith("error: --python must be a bare executable name")
-
-    assert builder.main(["--out", str(tmp_path)]) == 0
-    assert "copilot plugin install" in capsys.readouterr().out
-
-
-def _mcp(**changes: Any) -> dict[str, Any]:
-    server = {"type": "stdio", "command": "python", "args": ["${PLUGIN_ROOT}/server/server.py"], **changes}
-    return {"$schema": builder.MCP_SCHEMA, "mcpServers": {builder.SERVER_NAME: server}}
-
-
-@pytest.mark.parametrize(
-    ("manifest", "message"),
-    [
-        (_mcp(cwd="."), "must not set cwd"),
-        (_mcp(env={"PLUGIN_ROOT": "x"}), "can't set PLUGIN_ROOT"),
-        (_mcp(command="/usr/bin/python"), "bare executable name or a ./ path"),
-        (_mcp(type="http"), "type must be stdio"),
-        (_mcp(url="https://example.test/mcp"), "unsupported keys: url"),
-        (_mcp(args="server.py"), "args must be a list of strings"),
-        ({"$schema": builder.MCP_SCHEMA, "mcpServers": {}}, "exactly the ess-starter-package-upgrades server"),
-    ],
-)
-def test_mcp_template_validation(manifest: dict[str, Any], message: str) -> None:
-    with pytest.raises(builder.BuildError, match=message):
-        builder.validate_mcp(manifest)
-
-
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"name": "other-plugin"}, "name must be"),
-        ({"version": "1.0"}, "semantic version"),
-        ({"mcpServers": {}}, "unsupported keys: mcpServers"),
-    ],
-)
-def test_plugin_template_validation(changes: dict[str, Any], message: str) -> None:
-    manifest = json.loads((builder.TEMPLATES / "plugin.json").read_text(encoding="utf-8"))
-    builder.validate_plugin(manifest)
-
-    with pytest.raises(builder.BuildError, match=message):
-        builder.validate_plugin({**manifest, **changes})
-
-
-def test_new_package_modules_must_be_listed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    package = tmp_path / "starter_package_upgrades"
-    package.mkdir()
-    for name in (*builder.PACKAGE_MODULES, "extra.py"):
-        (package / name).write_text("", encoding="utf-8")
-    monkeypatch.setattr(builder, "PACKAGE", package)
-
-    with pytest.raises(builder.BuildError, match="New modules: extra.py. Missing modules: none."):
-        builder.package_files()
-
-    (package / "extra.py").unlink()
-    (package / "nested").mkdir()
-    with pytest.raises(builder.BuildError, match="subfolders the bundle doesn't include: nested"):
-        builder.package_files()
-
-
-def test_skill_sections_must_exist_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    skill = tmp_path / "SKILL.md"
-    canonical = builder.SKILL.read_text(encoding="utf-8").replace("\r\n", "\n")
-    skill.write_text(canonical.replace("## Tool availability\n", "## Tools\n"), encoding="utf-8")
-    monkeypatch.setattr(builder, "SKILL", skill)
-
-    with pytest.raises(builder.BuildError, match="exactly one '## Tool availability' section; found 0"):
-        builder.build_skill()
-
-
-def test_unbuilt_review_app_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    page = tmp_path / "merge-review.html"
-    page.write_text("<!doctype html>\n<p>placeholder</p>\n", encoding="utf-8")
-    monkeypatch.setitem(builder.STATIC_FILES, "server/ui/merge-review.html", page)
-
-    with pytest.raises(builder.BuildError, match="review app isn't built"):
-        builder.build(tmp_path / "out", "python")
+def test_extracted_zip_clean_review_apply_reconcile_with_fake_transport(tmp_path):
+    _, installed = extract(tmp_path)
+    inputs = {
+        "components": live_components(), "before": preview_payload(conflicts=[], clean=[]),
+        "after": preview_payload(conflicts=[], clean=[], update=False, current="rev-2"),
+    }
+    input_file = tmp_path / "synthetic.json"
+    input_file.write_text(json.dumps(inputs))
+    script = """
+import importlib.abc, json, pathlib, sys
+class NoADK(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args):
+        if fullname in {"agentbuilder", "setup_existing_da", "workspace_state", "agent_instructions",
+                        "topic_authoring", "minimalbot_evaluation", "object_model_converter"}:
+            raise AssertionError("ADK import: " + fullname)
+sys.meta_path.insert(0, NoADK())
+sys.path.insert(0, sys.argv[1])
+from starter_package_upgrades.api import ApplyOutcome
+from starter_package_upgrades.service import UpgradeService
+from starter_package_upgrades.errors import UpgradeError
+data = json.loads(pathlib.Path(sys.argv[2]).read_text())
+target = {"environment": {"id": "env", "tenantId": "tenant", "ring": "prod"},
+          "agent": {"id": "33333333-3333-4333-8333-333333333333", "schemaName": "ess", "realm": "dev"}}
+class Backend:
+    calls = 0
+    def fetch_components(self, agent_id): return data["components"]
+    def connect(self, *args): return self, target, data["components"]
+    def preview(self, *args): return data["after"] if self.calls else data["before"]
+    def apply_once(self, *args):
+        self.calls += 1
+        return ApplyOutcome("acknowledged", 200, body={})
+b = Backend()
+s = UpgradeService(pathlib.Path(sys.argv[3]), connect=b.connect, api=b)
+v = s.open()
+r = s.review(v["sessionId"], [])
+try: s.apply(r["reviewId"], confirmed=False)
+except UpgradeError as e: assert e.code == "confirmation_required"
+assert b.calls == 0
+assert s.apply(r["reviewId"], confirmed=True)["status"] == "applied"
+assert b.calls == 1
+try: s.apply(r["reviewId"], confirmed=True)
+except UpgradeError: pass
+else: raise AssertionError("review was reusable")
+assert b.calls == 1
+assert all("/setup" not in step for step in s.reconcile().get("nextSteps", []))
+print("standalone flow passed")
+"""
+    result = subprocess.run(
+        [sys.executable, "-E", "-P", "-c", script, str(installed / "server"), str(input_file), str(tmp_path / "data")],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "standalone flow passed"

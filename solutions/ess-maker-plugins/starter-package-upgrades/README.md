@@ -1,166 +1,361 @@
-# Starter Package Upgrades plugin
+# ESS starter package upgrades
 
-A GitHub Copilot plugin that moves a Dev ESS agent to the latest starter
-package version. Changes only the template made merge automatically. For each
-conflict, a component that both the maker and the template changed, the maker
-keeps their version, takes the template's, or merges by hand in a side-by-side
-review panel. Nothing is applied until the maker confirms the summary.
-
-The upgrade changes the agent's draft in Copilot Studio only. It doesn't
-publish, and it doesn't change Test or Production.
-
-The plugin packages the same skill, MCP server and review app that ship in the
-ESS Maker Kit (`solutions/ess-maker-skills`). Inside the Maker Kit in VS Code
-you don't need the plugin: type `/starter-package-upgrades`.
-
-## What's in the plugin
-
-| Path                                    | What it is                                                                                                       |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `plugin.json`                           | Plugin manifest ([Agent Plugins 1.0](https://agent-plugins.org)).                                                |
-| `mcp.json`                              | Starts the `ess-starter-package-upgrades` MCP server over stdio.                                                 |
-| `skills/starter-package-upgrades/`      | The `starter-package-upgrades` skill. Generated from the Maker Kit skill.                                        |
-| `server/server.py`                      | The MCP server: six tools and the review app.                                                                    |
-| `server/starter_package_upgrades/`      | The upgrade workflow and its command-line tool, `cli.py`.                                                        |
-| `server/ui/merge-review.html`           | The review app ([MCP App](https://modelcontextprotocol.io/extensions/apps/overview)). One file, no network loads. |
-| `server/ui/THIRD_PARTY_NOTICES.txt`     | Licenses of the packages bundled into the review app.                                                            |
-
-## Before you start
-
-- A clone of this repository with the ESS Maker Kit set up: open
-  `solutions/ess-maker-skills` in VS Code and run `/setup` to select a Dev
-  agent. The plugin uses the kit's sign-in, agent selection and workspace
-  checks, so it works only with a Maker Kit folder.
-- [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli).
-- Python 3.11 or later with the Maker Kit requirements and the server's
-  requirements, for the same Python the plugin starts. From the repository
-  root:
-
-  ```text
-  python -m pip install -r solutions/ess-maker-skills/scripts/requirements.txt -r solutions/ess-maker-skills/src/mcp/starter_package_upgrades/requirements.txt
-  ```
-
-  The plugin starts `python` (Windows) or `python3` from `PATH`. Copilot CLI
-  passes its own `PATH` to the server, so to use a virtual environment,
-  activate it before you start `copilot`, or build with `--python` set to
-  another name on `PATH`.
-
-## Build
-
-From this folder:
-
-```text
-python build.py --kit-root ../../ess-maker-skills
-```
-
-This writes `dist/ess-starter-package-upgrades/`, bound to your Maker Kit
-folder: the folder's absolute path is saved in the bundle's `mcp.json` as
-`ESS_MAKER_KIT_ROOT`. A bound bundle is for this machine only, so no ZIP is
-written.
-
-Without `--kit-root`, the build is portable and also writes
-`dist/ess-starter-package-upgrades-<version>.zip`. A portable server looks for
-the Maker Kit in the workspace folders the host shares with it, then in the
-folder it was started in. Plugin servers start in the plugin's own folder by
-default, and Copilot CLI doesn't pass your shell's environment variables to
-them, so for Copilot CLI build with `--kit-root`.
-
-| Option             | Default                                      | Use                                                    |
-| ------------------ | -------------------------------------------- | ------------------------------------------------------ |
-| `--kit-root PATH`  | None (portable)                              | Bind the bundle to a Maker Kit folder on this machine. |
-| `--python NAME`    | `python` on Windows, `python3` elsewhere     | The Python executable on `PATH` that starts the server. |
-| `--out DIR`        | `dist`                                       | Output folder.                                         |
-
-Rebuild after you pull changes to the Maker Kit, then install again.
+A directly installable, standalone agent plugin. **No ESS ADK checkout, setup,
+workspace, shared scripts, or other skills are required.** This directory is the
+actual plugin, not a template. Its Python runtime, connection skill, upgrade
+skill, and offline MCP App travel together.
 
 ## Install
 
-```text
-copilot plugin install ./dist/ess-starter-package-upgrades
-```
+Prerequisites: [uv](https://docs.astral.sh/uv/getting-started/installation/) on the
+host's PATH, a browser for Microsoft sign-in, and access to Python's public package
+registries. The manifest provisions Python 3.12 and the plugin's own dependencies
+from `server/server.py` script metadata. Direct dependencies are version-pinned;
+transitive Python dependencies are resolved by uv on the installing machine.
+No global Python environment or ADK virtual environment is used. If your network
+requires a package mirror, set uv's `UV_DEFAULT_INDEX` (and `UV_NATIVE_TLS=1` for
+an organization certificate) before starting the host.
 
-Copilot CLI copies the plugin when it installs it, so install again after
-each rebuild. To try a build without installing it:
+One plugin serves every supported host. Each host reads its own manifest
+(`plugin.json` + `mcp.json`, `.claude-plugin/plugin.json` + `.mcp.json`, or
+`agency.json`) from the same files. `python build.py` in `solutions/ess-maker-plugins`
+writes these archives to its `dist/` folder, with a `SHA256SUMS` file:
 
-```text
-copilot --plugin-dir ./dist/ess-starter-package-upgrades
-```
+| Archive | Contents | Use it for |
+|---|---|---|
+| `ess-starter-package-upgrades-<version>.zip` | The plugin | Claude **Upload plugin**, or any host's local plugin folder |
+| `ess-maker-plugins-marketplace.zip` | Every ESS maker plugin under `plugins/` plus the Copilot, Claude, and Codex catalogs | A self-contained local marketplace for any CLI below |
+| `ess-starter-package-upgrades-cowork-<version>.zip` | A Microsoft 365 app package that connects to your own server; built only with `--cowork-url` | Copilot Cowork; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork) |
 
-## Check it works
+CI builds the first two on every run and uploads them as the `ess-maker-plugins` artifact.
 
-```text
-copilot --plugin-dir ./dist/ess-starter-package-upgrades mcp get ess-starter-package-upgrades
-```
+Hosts install from a **folder**, not a ZIP. Extract the archive first. A
+local-folder marketplace is read from that folder, so keep it in place.
 
-In a Copilot session, `/mcp` shows whether `ess-starter-package-upgrades` is
-running. If it failed to start, the server's error output names any missing
-package and the Python that ran it. Install the requirements for that Python.
+The repository commands below work after this plugin is merged to the default
+branch. To use an archive instead, replace the repository with the extracted
+marketplace folder.
 
-Then ask Copilot to "upgrade my agent to the latest starter package".
-
-## Use it
-
-1. Copilot opens a read-only review: the version change, how many changes
-   merge automatically, and each conflict.
-2. If the host shows MCP Apps, the review panel opens. Choose **Keep yours**,
-   **Take template** (or **Remove it**), or **Merge manually** for each
-   conflict, check the summary and apply. Otherwise Copilot walks you through
-   each conflict in chat.
-3. After the upgrade is applied, refresh the workspace with `/setup`
-   (Checkpoint and refresh) in the Maker Kit, test the draft in Copilot Studio,
-   and publish when ready.
-
-If the result of an apply is uncertain, the upgrade is never retried. Copilot
-reads the agent back to settle it, and new reviews for that agent stay locked
-until it's settled or you dismiss it after checking the agent yourself.
-
-Reviews, merge files and the attempt lock are kept in the Maker Kit's
-`.local/starter-package-upgrades/` folder, so the plugin, the Maker Kit's own
-server in VS Code and the command-line tool share them.
-
-## Without the MCP server
-
-The command-line tool runs the same workflow and prints JSON:
+**GitHub Copilot (CLI, Copilot app, and VS Code)**
 
 ```text
-python server/starter_package_upgrades/cli.py --kit-root <Maker Kit folder> open
+copilot plugin marketplace add microsoft/Employee-Self-Service-Agent-Developer-Kit
+copilot plugin install ess-starter-package-upgrades@ess-maker-plugins
 ```
 
-Its `review`, `apply`, `reconcile` and `dismiss` commands follow. The skill's
-**Command-line fallback** section has the steps.
+In the Copilot app, add the same repository as a marketplace under **Customize**.
+VS Code's Copilot agent uses plugins installed by the Copilot CLI. If an older
+direct install exists, run `copilot plugin uninstall ess-starter-package-upgrades`
+first; an installed plugin with the same name takes precedence over a newer copy.
 
-## With the Maker Kit in VS Code
+**Claude Code and claude.ai**
 
-The Maker Kit already registers an `ess-starter-package-upgrades` server and a
-`starter-package-upgrades` skill. If a host loads both the plugin and the
-Maker Kit, they share the same names; keep one of them enabled.
+```text
+claude plugin marketplace add microsoft/Employee-Self-Service-Agent-Developer-Kit
+claude plugin install ess-starter-package-upgrades@ess-maker-plugins
+```
 
-## Not yet verified
+Inside a Claude Code session, use
+`/plugin install ess-starter-package-upgrades --marketplace microsoft/Employee-Self-Service-Agent-Developer-Kit`.
+For a single session, run `claude --plugin-dir <extracted-plugin-folder>`.
+In claude.ai, **Upload plugin** accepts the plugin archive. Uploaded plugins
+sync to Claude Code, which runs the local server. claude.ai chat does not.
 
-These host behaviors aren't verified for this plugin yet. The plugin works
-without them, but the experience depends on them:
+**OpenAI Codex and the ChatGPT desktop app**
 
-- Whether Copilot CLI shows MCP Apps. Without them, the review runs in chat.
-- The content security policy a host applies to the review app. The app loads
-  nothing from the network.
-- Whether Copilot CLI shares workspace folders (MCP roots) with plugin servers.
-  Build with `--kit-root` so the server doesn't depend on them.
+```text
+codex plugin marketplace add microsoft/Employee-Self-Service-Agent-Developer-Kit --sparse .agents/plugins --sparse solutions/ess-maker-plugins
+codex plugin add ess-starter-package-upgrades@ess-maker-plugins
+```
+
+Restart the ChatGPT desktop app after installing. Local MCP plugins are
+desktop-only. Workspace administrators can also import the repository as a
+GitHub marketplace in ChatGPT's admin plugin settings.
+
+**Agency**
+
+```text
+agency plugin install github:microsoft/Employee-Self-Service-Agent-Developer-Kit:solutions/ess-maker-plugins/starter-package-upgrades
+```
+
+Add `--engine copilot` or `--engine claude` to limit the plugin to one engine.
+
+**GitHub Codespaces**
+
+The ESS ADK dev container installs uv and the .NET 10 SDK. In the codespace
+terminal, run the GitHub Copilot or Claude Code commands above. Sign-in opens
+a browser through VS Code's forwarded localhost port. Codespaces has no OS
+credential store, so tokens use the owner-only file described below.
+
+**Not supported yet:** claude.ai chat, ChatGPT on the web, Microsoft 365 Copilot
+Cowork, and Microsoft 365 Copilot Chat. They need a remote MCP server. The
+[remote mode preview](#remote-mode-preview) serves this plugin from your own
+codespace for them, but it hasn't been validated with those apps yet.
+
+Inline display of the merge workspace depends on the host's MCP Apps support.
+Every host can use the chat and CLI fallback described below.
+
+Install only one registration of the `ess-starter-package-upgrades` server.
+There is no second root-level MCP registration.
+
+## Connect and upgrade
+
+Ask the assistant to connect for a starter package upgrade. The plugin:
+
+1. Signs in through Microsoft's browser/consent flow.
+2. Lists accessible environments and asks you to choose one.
+3. Lists agents, shows eligibility, and asks you to choose an ALM-enrolled Dev agent.
+4. Loads Preview and shows the package revision, automatic changes, conflicts,
+   removals, and action-required items returned by the service.
+5. Requires a reviewed choice for every conflict: **KeepMaker**, **TakeTemplate**,
+   or explicitly saved **UseCustom** merged content.
+6. Stages the complete review and applies only after explicit confirmation.
+
+An explicitly empty Preview conflicts array is the only clean-upgrade path.
+Clean changes still require confirmation. The three-pane merge workspace keeps
+both sources read-only and the merged result editable, follows host light/dark
+themes, and uses the available host viewport.
+
+For canonical topic/instructions YAML merging, install the **.NET 10 SDK**
+matching the Python process architecture and ask to prepare the merge tools
+(`prepare_upgrade_merge_tools`, or CLI `prepare-merge`). This restores the
+plugin's locked, versioned Object Model packages from public NuGet into the
+private user data directory. It does not use the ADK's packages. If preparation
+is unavailable, the tool reports which custom merges are unavailable;
+KeepMaker/TakeTemplate remain usable. It never substitutes an approximate YAML
+converter.
+
+The tenant must allow the delegated public-client sign-in/scopes, and the maker
+needs environment access, agent editor rights, and write permission for apply.
+The starter-package capability and API contract must be deployed for that target.
+An install does not enable a feature flag, grant consent, or establish customer
+rollout. The default service ring is `prod`, distinct from the agent's Dev realm.
+
+## State, retries, and credentials
+
+All hosts and the CLI share a stable per-user directory:
+
+| OS | Default |
+|---|---|
+| Windows | `%LOCALAPPDATA%\ess-starter-package-upgrades` |
+| macOS | `~/Library/Application Support/ess-starter-package-upgrades` |
+| Linux | `$XDG_DATA_HOME/ess-starter-package-upgrades`, or `~/.local/share/ess-starter-package-upgrades` |
+| GitHub Codespaces | `/workspaces/.ess-starter-package-upgrades`, which survives stopping and rebuilding the codespace. Older state in the Linux default moves there once and is never merged with existing state. |
+
+`ESS_UPGRADE_DATA_DIR` overrides it; CLI `--data-dir` does the same. Use the same
+directory across hosts. Do not switch directories to work around an unsettled
+apply. State is never stored in the plugin installation or included in its ZIP.
+Tokens are cached in the first available store:
+
+| Store | When |
+|---|---|
+| OS encryption (DPAPI, Keychain, or Secret Service) | Whenever available |
+| `tokens.codespaces.json`, owner-only (`0600`) in the data directory | GitHub Codespaces without Secret Service; removed with the codespace |
+| Process memory | Any other host without an OS credential store; connect again after the plugin restarts |
+
+Tokens are never written to a plaintext file outside Codespaces. Remote mode keeps
+each connection's tokens in memory only; see [Remote mode](#remote-mode-preview).
+Reviews/merge text are private local files and may contain agent content.
+Protect the entire data directory.
+
+Account/target changes invalidate earlier reviews, including switching away and
+back. A stale preview (412) discards choices, custom text, and confirmation.
+An uncertain apply is recorded before submission and blocks another attempt.
+Use readback reconciliation; **never retry apply blindly**. A target revision
+alone does not prove the intended custom payload landed. Upgrades change the
+draft, not the published agent.
+
+## Non-UI fallback
+
+MCP tools work in chat even if the host does not render the App. The same workflow
+is also available as JSON-producing CLI commands from any directory:
+
+```text
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli connection
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli connect
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli environments
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli select-environment --environment-id ID
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli agents
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli select-agent --agent-id ID
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli open
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli review --session-id ID --decisions decisions.json
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli apply --review-id ID --yes
+uv run --python 3.12 --script <plugin-folder>/server/server.py --cli reconcile
+```
+
+`open` returns private maker/template/merged file paths for mergeable conflicts.
+The decisions JSON accepts `mergedFile` for UseCustom, relative to the data
+directory or absolute. `--yes` is allowed only after the user confirms the staged
+review. It is not an instruction to apply without asking.
+
+## Remote mode (preview)
+
+Remote mode serves the same tools to apps that need a remote MCP server, such
+as claude.ai, Claude desktop, ChatGPT and Microsoft 365 Copilot Cowork. It's a
+preview: it hasn't been validated with those apps yet. The server runs in your
+own GitHub Codespace and stops when you stop it or the codespace stops. It has
+no sign-in of its own: each app connection signs in to Microsoft separately.
+
+Each time you want to work:
+
+1. Start the codespace and run this in its terminal:
+
+   ```text
+   uv run --python 3.12 --script <plugin-folder>/server/server.py --serve --allow-account you@contoso.com
+   ```
+
+   The terminal shows the connector URL,
+   `https://<codespace-name>-8765.app.github.dev/mcp`.
+2. Make the port public so the app can reach it:
+   `gh codespace ports visibility 8765:public -c $CODESPACE_NAME`. The server
+   checks the URL after it starts and tells you if the port is still private.
+3. In your app, add a custom connector with the connector URL and no
+   authentication. For Copilot Cowork, build and upload a Cowork package
+   instead; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork).
+4. Ask the app to connect your account. It shows a code. Open
+   <https://microsoft.com/devicelogin>, enter the code, sign in with your work
+   account, and tell the app you're done. Only enter a code you asked for yourself.
+5. Keep the terminal open while you work. Ctrl+C stops the server; a running
+   apply finishes first.
+
+A sign-in lasts for that app connection only. It ends when the app closes the
+connection, after 30 minutes without a call, after 8 hours, or when the server
+stops; the app then asks you to sign in again. An app that doesn't keep MCP
+sessions gets `session_required` and can't use remote mode. If your organization
+blocks device-code sign-in, connecting reports `device_code_unavailable`.
+
+What protects you:
+
+- Anyone with the URL can reach the server, but tools act only as the account
+  signed in on that connection. A connection never sees another connection's
+  sign-in, reviews or merge text.
+- `--allow-account` and `--allow-tenant` (each repeatable) refuse every other
+  account with `account_not_allowed`. Without them, any Microsoft account can
+  sign in, and the server says so when it starts.
+- Microsoft tokens stay in the server's memory for their connection. They're
+  never written to disk, shown to the app, or logged. Restarting the server signs
+  every connection out.
+- The terminal lists each connection, sign-in (by account) and tool call. It never
+  shows sign-in codes, tokens or connection IDs.
+- Applying an upgrade still needs your explicit confirmation in chat. Reviews are
+  deleted when their connection ends. An uncertain apply blocks every connection
+  from applying to that agent until it's reconciled.
+- Limits: 10 connections at a time; 5 sign-ins waiting at once and 10 started per
+  minute.
+
+Some apps stop waiting for a tool after about 30 seconds. A slower step answers
+"still working", and calling it again returns the result without starting the
+work twice. An apply is never started twice: when it's still running, check the
+result instead.
+
+Options: `--port` or `ESS_UPGRADE_PORT` (default 8765); `--public-url` or
+`ESS_UPGRADE_PUBLIC_URL` outside Codespaces; `--allow-account` or
+`ESS_UPGRADE_ALLOWED_ACCOUNTS` and `--allow-tenant` or
+`ESS_UPGRADE_ALLOWED_TENANTS` (comma separated); `--data-dir` or
+`ESS_UPGRADE_DATA_DIR`; `ESS_UPGRADE_TOOL_BUDGET`, the seconds a tool call waits
+before answering "still working" (default 25, between 5 and 120);
+`ESS_UPGRADE_ALLOWED_HOSTS` and `ESS_UPGRADE_ALLOWED_ORIGINS` for a different
+proxy.
+
+Not verified yet: whether the ADK's Microsoft sign-in app allows device-code
+sign-in and whether your tenant's Conditional Access permits it, whether each app
+keeps one MCP session for a whole chat (if not, it asks you to sign in more
+often), and whether your organization allows public codespace ports. Cowork,
+claude.ai and ChatGPT document support for the same MCP Apps standard the review
+app uses, with no app-specific settings. None has been tested with this app yet;
+where the review app doesn't show, the review continues in chat.
+
+## Optional ADK integration
+
+The adapter at
+`solutions/ess-maker-skills/src/mcp/starter_package_upgrades/server.py` consumes
+this plugin. The dependency points **from ADK to plugin**, never the reverse.
+Its existing server registration and forwarding skill remain entry points.
+It uses the plugin's connection flow, checks a configured local workspace before
+upgrading that workspace's target, and directs the maker to refresh afterward.
+
+Before replacing an older ADK-bound server, stop/reload its registration and run
+the updated adapter once. It transfers legacy pending-attempt records into the
+shared user state; conflicting records fail closed. Do not keep an old server
+running or bypass an unresolved old attempt by switching to a fresh state directory.
+Standalone installs do not scan arbitrary ADK folders.
+
+## Develop and distribute
+
+Edit `server/`, `skills/`, or `app/src/` directly. Rebuild the committed offline
+UI, then build every ESS maker plugin:
+
+```text
+cd app
+npm ci --no-audit --no-fund
+npm run build
+cd ../..
+python build.py
+```
+
+Node is a development-only dependency. Packaging archives the canonical files
+without rewriting them or collecting sources from the ADK. The archive excludes
+`app/`, workspace state, tokens, hidden files, Node dependencies, and build
+caches. `package.py` holds this plugin's packaging rules: the files that must
+exist, the review-app check, and the Cowork package details. The build checks
+every manifest and repository catalog first and writes nothing if anything
+disagrees.
 
 ## Microsoft Copilot Cowork
 
-This plugin runs locally and isn't a Cowork plugin. Cowork plugins use a
-Microsoft 365 app manifest (`agentSkills` and `agentConnectors`) and reach MCP
-servers remotely over Streamable HTTP, so a Cowork version would need:
+Cowork plugins are Microsoft 365 app packages: a `manifest.json` that declares
+skills (`agentSkills`) and MCP connectors (`agentConnectors`), plus two icons.
+A connector's URL is fixed in the package, so each maker builds a package that
+points to the [remote mode](#remote-mode-preview) server in their own codespace.
 
-| Area      | Local plugin (today)                                         | Cowork                                                                     |
-| --------- | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Packaging | `plugin.json` and `mcp.json`                                 | Microsoft 365 app manifest that declares the skill and the remote server. |
-| Transport | stdio, started on the maker's machine                        | Streamable HTTP, hosted by a multi-tenant service.                         |
-| Sign-in   | The Maker Kit's sign-in for the selected Dev agent           | Delegated sign-in as the maker, plus a way to choose the agent.           |
-| State     | The Maker Kit's `.local` folder                              | Per-user server-side storage with the same single-use and lock rules.     |
-| Workspace | Blocks upgrades over unpushed local edits                    | No local workspace to check.                                               |
+1. Start remote mode and make the port public as described above.
+2. In the codespace, build your package with the connector URL the server
+   printed:
 
-The upgrade workflow, its contract handling and the review app stay the same:
-the workflow takes its sign-in, storage and workspace checks as replaceable
-parts. Whether Cowork renders MCP Apps, and with which content security
-policy, isn't established yet; without them, the skill's chat review applies.
+   ```text
+   python solutions/ess-maker-plugins/build.py --cowork-url https://<codespace-name>-8765.app.github.dev/mcp
+   ```
+
+3. In Cowork, select **Plugins** > **Add** > **Upload**, choose
+   `solutions/ess-maker-plugins/dist/ess-starter-package-upgrades-cowork-<version>.zip`,
+   then share it with **Only you**.
+4. Ask Cowork to connect your account and sign in with the device code it shows.
+
+The package holds manifest version 1.29, this plugin's skills, and one connector
+with `authorization` type `None`. Its app ID comes from the URL, so rebuilding
+for the same codespace updates the same plugin, and every maker gets a
+different one. It's personal: anyone you share it with reaches your server and
+can sign in there as themselves. `dist/` is ignored by git; don't commit or
+publish a Cowork package. The URL must be your server's public HTTPS address;
+Cowork can't reach a local one.
+
+How the review app works in Cowork, which shows it inline on the web but not
+on mobile:
+
+- **No CSP or CORS settings.** The review app reaches this server only through
+  Cowork, as tool calls in your MCP session. Every Copilot Studio and Power
+  Platform request runs in the server with your connection's token. That covers
+  the preview, component reads, apply and read-back. The app never calls those
+  APIs itself, never holds a token, and loads nothing from the network. Its
+  content security policy is therefore empty, and the package needs no
+  `validDomains`. Cowork calls your server from Microsoft's cloud, so CORS
+  doesn't apply. Don't add Power Platform domains to the app's policy. Cowork
+  strips domains a package doesn't list, and those APIs don't allow
+  cross-origin calls from the app's sandbox.
+- **Sign-in.** The connector has no authorization, so Cowork shows no sign-in
+  window. Sign in with the device code in chat. The review app opens after
+  you've signed in and selected an agent.
+- **Large previews and slow steps.** Cowork passes at most 64 KiB of a tool
+  result to the app. A preview with conflicts is usually larger, so the app
+  loads the review itself. A step that outlasts the server's tool budget
+  (25 seconds by default) shows as still running. An apply that's still running
+  offers only **Check result**.
+
+Not verified yet: uploading and running the package in Cowork end to end. Don't
+distribute it as a supported Cowork plugin until that's verified.
+
+References: [GitHub plugin reference](https://docs.github.com/en/copilot/reference/plugin-and-marketplace-reference),
+[Copilot app customization](https://docs.github.com/en/copilot/how-tos/github-copilot-app/customize-github-copilot-app),
+[Claude plugin manifest](https://code.claude.com/docs/en/plugins/manifest-reference),
+[Cowork MCP support](https://learn.microsoft.com/copilot/cowork/cowork-manage-plugins#plugin-support-for-mcp-servers),
+[Cowork MCP apps](https://learn.microsoft.com/copilot/cowork/mcp-apps-support).

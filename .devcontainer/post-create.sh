@@ -8,15 +8,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCRIPTS_DIR="$REPO_ROOT/solutions/ess-maker-skills/scripts"
 
-has_dotnet_runtime() {
+has_dotnet_sdk() {
     if command -v dotnet >/dev/null 2>&1 &&
-        dotnet --list-runtimes 2>/dev/null | grep -q '^Microsoft\.NETCore\.App 10\.'; then
+        dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
         return 0
     fi
-    compgen -G "$HOME/.dotnet/shared/Microsoft.NETCore.App/10.*" >/dev/null
+    compgen -G "$HOME/.dotnet/sdk/10.*" >/dev/null
 }
 
-install_dotnet_runtime() {
+install_dotnet_sdk() {
     local installer
     installer="$(mktemp)"
     if ! curl --proto '=https' --tlsv1.2 -fsSL \
@@ -27,7 +27,6 @@ install_dotnet_runtime() {
     fi
     bash "$installer" \
         --channel 10.0 \
-        --runtime dotnet \
         --install-dir "$HOME/.dotnet"
     local result=$?
     rm -f "$installer"
@@ -48,11 +47,11 @@ EOF
         sudo chmod +x /usr/local/bin/nuget
 }
 
-if ! has_dotnet_runtime; then
-    if ! install_dotnet_runtime; then
-        echo "WARNING: Serialization support dependency '.NET 10 Runtime' was not installed."
+if ! has_dotnet_sdk; then
+    if ! install_dotnet_sdk; then
+        echo "WARNING: Serialization support dependency '.NET 10 SDK' was not installed."
         echo "Codespace setup will continue."
-        echo "After installing the .NET 10 runtime, run:"
+        echo "After installing the .NET 10 SDK, run:"
         echo "  python $SCRIPTS_DIR/install_agentbuilder_object_model.py"
     fi
 fi
