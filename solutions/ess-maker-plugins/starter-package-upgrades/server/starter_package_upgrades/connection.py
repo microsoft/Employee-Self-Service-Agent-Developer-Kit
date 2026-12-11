@@ -130,15 +130,12 @@ class ConnectionManager:
         self.state.save(state, previous)
 
     def status(self) -> dict[str, Any]:
-        from starter_package_upgrades.object_model_packages import assembly_paths
-
         state = self._load()
         return {
             "status": "agent_selected" if state.get("agent") else "environment_selected" if state.get("environment")
             else "signed_in" if state.get("identity") else "not_connected",
             "identity": state.get("identity"), "ring": state.get("ring"),
             "environment": state.get("environment"), "agent": state.get("agent"),
-            "mergePackagesInstalled": all(path.is_file() for path in assembly_paths(self.root)),
         }
 
     def sign_in(self, *, ring: str = "prod", tenant_id: str | None = None, account: str | None = None,

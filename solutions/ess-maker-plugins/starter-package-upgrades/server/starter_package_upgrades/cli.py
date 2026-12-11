@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Starter package upgrade CLI: the non-UI path for reviewing and applying upgrades.
+"""Starter package upgrade CLI: the non-UI path for reviewing upgrades.
 
 Usage (from any directory, using this plugin's server.py --cli):
 
@@ -12,21 +12,21 @@ Usage (from any directory, using this plugin's server.py --cli):
     select-agent --agent-id ID
     open
     review --session-id ID --decisions decisions.json
-    apply --review-id ID --yes
     reconcile
     dismiss --yes
 
 Remote mode is started with server.py --serve instead; each app connection
 signs in there in the maker's browser.
 
-open writes each conflict's maker, template and editable merged text under
-.local/starter-package-upgrades/<sessionId>/. The decisions file is a JSON list:
+The decisions file is a JSON list with one KeepMaker or TakeTemplate choice per conflict:
 
     [{"selectionId": "...", "resolution": "KeepMaker"},
-     {"selectionId": "...", "resolution": "UseCustom", "mergedFile": "path/to/merged.yaml"}]
+     {"selectionId": "...", "resolution": "TakeTemplate"}]
 
-Relative mergedFile paths resolve from the private data directory. Every command prints one
-JSON object to stdout; failures print {"error": {...}} and exit with code 1.
+Applying isn't available yet (see release.py), so review only summarizes the choices
+and nothing changes the agent. reconcile and dismiss settle an upgrade an earlier
+version left unconfirmed. Every command prints one JSON object to stdout; failures
+print {"error": {...}} and exit with code 1.
 
 No workspace or repository is required. Use --data-dir to override the
 stable per-user directory (shared by the MCP server and CLI).
@@ -38,7 +38,6 @@ import argparse
 import contextlib
 import json
 from pathlib import Path
-import re
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -52,70 +51,30 @@ from starter_package_upgrades.paths import data_root, using_data_root  # noqa: E
 from starter_package_upgrades.client import AgentBuilderError  # noqa: E402
 from requests import RequestException  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
+from starter_package_upgrades.release import APPLY_AVAILABLE  # noqa: E402
 
 if TYPE_CHECKING:
     from starter_package_upgrades.service import UpgradeService
 
-_EXTENSIONS = {"yaml": ".yaml", "markdown": ".md"}
+_CLI_RESOLUTIONS = ("KeepMaker", "TakeTemplate")
 
 
-def _safe_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._") or "item"
-
-
-def _write_documents(root: Path, view: dict[str, Any]) -> list[dict[str, Any]]:
-    folder = root / ".local" / "starter-package-upgrades" / view["sessionId"]
-    files = []
-    used: set[str] = set()
-    for document in view.get("documents", []):
-        if not document.get("customAllowed"):
-            continue
-        stem = _safe_name(f"{document.get('kind')}-{document['schemaName']}")
-        while stem.casefold() in used:
-            stem += "_"
-        used.add(stem.casefold())
-        extension = _EXTENSIONS.get(document.get("language"), ".txt")
-        folder.mkdir(parents=True, exist_ok=True)
-        entry: dict[str, Any] = {"selectionId": document["selectionId"]}
-        for role, text in (
-            ("maker", document.get("maker")),
-            ("template", document.get("template")),
-            ("merged", document.get("maker")),
-        ):
-            if text is None:
-                continue
-            path = folder / f"{stem}.{role}{extension}"
-            path.write_text(text, encoding="utf-8", newline="")
-            entry[f"{role}File"] = str(path.relative_to(root))
-        files.append(entry)
-    return files
-
-
-def _read_decisions(root: Path, path: Path) -> list[dict[str, Any]]:
+def _read_decisions(path: Path) -> list[dict[str, Any]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise UpgradeError("invalid_decision", f"The decisions file couldn't be read: {exc}") from exc
     if not isinstance(raw, list):
         raise UpgradeError("invalid_decision", "The decisions file must contain a JSON list.")
-    decisions = []
     for entry in raw:
         if not isinstance(entry, dict):
             raise UpgradeError("invalid_decision", "Each decision must be a JSON object.")
-        decision = {key: value for key, value in entry.items() if key != "mergedFile"}
-        merged_file = entry.get("mergedFile")
-        if merged_file is not None:
-            if "mergedText" in entry or not isinstance(merged_file, str):
-                raise UpgradeError("invalid_decision", "Use either mergedFile or mergedText, not both.")
-            merged_path = Path(merged_file)
-            if not merged_path.is_absolute():
-                merged_path = root / merged_path
-            try:
-                decision["mergedText"] = merged_path.read_text(encoding="utf-8")
-            except OSError as exc:
-                raise UpgradeError("invalid_decision", f"{merged_file} couldn't be read.") from exc
-        decisions.append(decision)
-    return decisions
+        if entry.get("resolution") not in _CLI_RESOLUTIONS or set(entry) - {"selectionId", "resolution"}:
+            raise UpgradeError(
+                "invalid_decision",
+                "Each decision needs only a selectionId and KeepMaker or TakeTemplate.",
+            )
+    return raw
 
 
 def resolve_root(configured: Path | None) -> Path:
@@ -144,18 +103,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         return connection.list_agents()
     if args.command == "select-agent":
         return connection.select_agent(args.agent_id)
-    if args.command == "prepare-merge":
-        from starter_package_upgrades.object_model_packages import prepare_merge_tools
-        return prepare_merge_tools()
     service = open_service(root, args.account)
     if args.command == "open":
-        view = service.open()
-        view["files"] = _write_documents(root, view)
-        return view
+        return service.open()
     if args.command == "show":
         return service.get_session(args.session_id)
     if args.command == "review":
-        return service.review(args.session_id, _read_decisions(root, args.decisions))
+        return service.review(args.session_id, _read_decisions(args.decisions))
     if args.command == "apply":
         return service.apply(args.review_id, confirmed=args.yes)
     if args.command == "reconcile":
@@ -181,16 +135,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("agents", help="List agents and their upgrade eligibility.")
     agent = sub.add_parser("select-agent", help="Select the user's chosen Dev agent.")
     agent.add_argument("--agent-id", required=True)
-    sub.add_parser("prepare-merge", help="Restore the locked YAML conversion dependencies; needs the .NET 10 SDK.")
-    sub.add_parser("open", help="Read the upgrade preview and write conflict files. Never changes the agent.")
+    sub.add_parser("open", help="Read the upgrade preview. Never changes the agent.")
     show = sub.add_parser("show", help="Show an open upgrade review.")
     show.add_argument("--session-id", required=True)
-    review = sub.add_parser("review", help="Validate decisions and stage a single-use apply confirmation.")
+    review = sub.add_parser("review", help="Validate decisions and summarize them. Never changes the agent.")
     review.add_argument("--session-id", required=True)
     review.add_argument("--decisions", type=Path, required=True)
-    apply = sub.add_parser("apply", help="Apply a reviewed upgrade once, then read back the result.")
-    apply.add_argument("--review-id", required=True)
-    apply.add_argument("--yes", action="store_true", help="Confirm the reviewed upgrade.")
+    if APPLY_AVAILABLE:
+        apply = sub.add_parser("apply", help="Apply a reviewed upgrade once, then read back the result.")
+        apply.add_argument("--review-id", required=True)
+        apply.add_argument("--yes", action="store_true", help="Confirm the reviewed upgrade.")
     sub.add_parser("reconcile", help="Read back the result of an unconfirmed upgrade.")
     dismiss = sub.add_parser("dismiss", help="Dismiss an unconfirmed upgrade after checking the agent.")
     dismiss.add_argument("--yes", action="store_true", help="Confirm the dismissal.")

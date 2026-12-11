@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 from starter_package_upgrades.remote.access_log import HttpGuard, SelfCheckProbe
 from starter_package_upgrades.remote.connections import IDLE_SECONDS, MAX_CONNECTIONS
 from starter_package_upgrades.remote.settings import RemoteSettings
+from starter_package_upgrades.release import APPLY_AVAILABLE
 
 SERVER_NAME = "ess-starter-package-upgrades"
 REMOTE_INSTRUCTIONS = (
@@ -32,9 +33,12 @@ REMOTE_INSTRUCTIONS = (
     "new sign-in the same way. If connecting returns sign_in_unavailable, don't start another sign-in: show the "
     "message, because a new link fails the same way. "
     "If a tool answers still_working, call the same tool again with the same arguments after a few seconds. "
-    "If apply answers apply_pending, never call apply again; call check_starter_package_upgrade after a minute. "
-    "If the review app doesn't appear, list each conflict in chat, ask the maker to choose KeepMaker, "
-    "TakeTemplate or UseCustom, and show any UseCustom merged text for explicit approval before staging it."
+    + (
+        "If apply answers apply_pending, never call apply again; call check_starter_package_upgrade after a minute. "
+        if APPLY_AVAILABLE else ""
+    )
+    + "If the review app doesn't appear, list each conflict in chat and ask the maker to choose KeepMaker or "
+    "TakeTemplate."
 )
 
 

@@ -14,7 +14,6 @@ import runpy
 REQUIRED = (
     "server/server.py",
     "server/ui/merge-review.html",
-    "server/object-model/packages.lock.json",
     "skills/connect/SKILL.md",
     "skills/starter-package-upgrades/SKILL.md",
 )
@@ -23,11 +22,11 @@ REQUIRED = (
 COWORK = {
     "shortName": "ESS Starter Package Upgrades",
     "fullName": "ESS Starter Package Upgrades",
-    "shortDescription": "Review and apply starter package upgrades to an ESS agent.",
+    "shortDescription": "Review starter package upgrades for an ESS agent.",
     "fullDescription": (
-        "Sign in, choose a Copilot Studio environment and Dev agent, then review clean changes and conflicts "
-        "before applying a starter package upgrade to the agent's draft. Connects to the upgrade server you run "
-        "in your own GitHub Codespace; each connection signs in to Microsoft in your browser."
+        "Sign in, choose a Copilot Studio environment and Dev agent, then review the clean changes and conflicts "
+        "in a starter package upgrade. Applying the upgrade isn't available in this release. Connects to the "
+        "upgrade server you run in your own GitHub Codespace; each connection signs in to Microsoft in your browser."
     ),
     "accentColor": "#0F6CBD",
     "privacyUrl": "https://go.microsoft.com/fwlink/?LinkId=521839",

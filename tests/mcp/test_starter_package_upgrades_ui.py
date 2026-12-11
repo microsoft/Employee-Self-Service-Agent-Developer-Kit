@@ -97,9 +97,10 @@ def review_page():
             browser.close()
 
 
-def _show_review(page, initial, *, width=900, height=760, host_context=None, auto_height=False):
+def _show_review(page, initial, *, width=900, height=760, host_context=None, auto_height=False, fullscreen=None):
+    """Load the bundle in an iframe host. With fullscreen=(w, h) the host grants display mode requests and resizes."""
     page.set_content(f'<iframe style="width:{width}px;height:{height}px;border:0"></iframe>')
-    page.evaluate("""({html, initial, hostContext, autoHeight}) => {
+    page.evaluate("""({html, initial, hostContext, autoHeight, fullscreen, inline}) => {
       const frame = document.querySelector("iframe");
       window.calls = [];
       window.modeRequests = [];
@@ -113,7 +114,14 @@ def _show_review(page, initial, *, width=900, height=760, host_context=None, aut
         if (autoHeight && method === "ui/notifications/size-changed") frame.style.height = params.height + "px";
         if (method === "ui/request-display-mode") {
           window.modeRequests.push(params.mode);
-          send({id, result: {mode: "fullscreen"}});
+          send({id, result: {mode: params.mode}});
+          if (fullscreen) {
+            const full = params.mode === "fullscreen";
+            const [w, h] = full ? fullscreen : inline;
+            Object.assign(frame.style, {width: w + "px", height: h + "px"});
+            send({method: "ui/notifications/host-context-changed", params: {displayMode: params.mode,
+              containerDimensions: full ? {width: w, height: h} : hostContext.containerDimensions || {}}});
+          }
         }
         if (method === "tools/call") {
           const op = params.name.split("_")[0];
@@ -122,8 +130,21 @@ def _show_review(page, initial, *, width=900, height=760, host_context=None, aut
         }
       });
       frame.srcdoc = html;
-    }""", {"html": _text(HTML), "initial": initial, "hostContext": host_context or {}, "autoHeight": auto_height})
+    }""", {"html": _text(HTML), "initial": initial, "hostContext": host_context or {}, "autoHeight": auto_height,
+           "fullscreen": fullscreen, "inline": [width, height]})
     return page.frame_locator("iframe")
+
+
+def _resize(page, panel, width, height, context=None):
+    page.locator("iframe").evaluate("""(frame, [w, h, context]) => {
+      Object.assign(frame.style, {width: w + 'px', height: h + 'px'});
+      if (context) frame.contentWindow.postMessage({jsonrpc: '2.0',
+        method: 'ui/notifications/host-context-changed', params: context}, '*');
+    }""", [width, height, context])
+    from playwright.sync_api import expect
+
+    expect(panel.locator("#app")).to_have_css("width", f"{width}px")
+    expect(panel.locator("#app")).to_have_css("height", f"{height}px")
 
 
 def test_clean_update_requires_confirmation_and_preserves_setup_steps(review_page) -> None:
@@ -135,7 +156,7 @@ def test_clean_update_requires_confirmation_and_preserves_setup_steps(review_pag
     page.evaluate("""upgrade => {
       const ok = data => ({content: [], structuredContent: data});
       window.callTool = op => {
-        if (op === "review") return ok({reviewId: "review", expiresInSeconds: 120, summary: upgrade});
+        if (op === "review") return ok({reviewId: "review", expiresInSeconds: 120, applyAvailable: true, summary: upgrade});
         if (op === "apply") return new Promise(resolve => {
           window.complete = () => resolve(ok({status: "applied", actionRequired: upgrade.actionRequired,
                                                nextSteps: ["Refresh the draft.", "Connect HR."]}));
@@ -144,18 +165,23 @@ def test_clean_update_requires_confirmation_and_preserves_setup_steps(review_pag
     }""", upgrade)
     panel = _show_review(page, {"sessionId": "s", "documents": [], "upgrade": upgrade,
                                 "target": {"agentDisplayName": "Employee support"}})
-    expect(panel.get_by_role("heading", level=1)).to_contain_text("Employee support · 1.1")
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Employee support v1.1 is available")
+    expect(panel.get_by_text("This agent is running v1.0. Here's what's new in v1.1.")).to_be_visible()
+    expect(panel.get_by_text("1 change applies automatically.")).to_be_visible()
     panel.get_by_role("button", name="Next").click()
     expect(panel.get_by_role("heading", name="Ready to update your agent")).to_be_focused()
+    expect(panel.get_by_text("No conflicts were found between v1.1")).to_be_visible()
     panel.get_by_role("button", name="Not now").click()
     panel.get_by_role("button", name="Show update dialog").click()
     expect(panel.get_by_role("button", name="Update agent")).to_have_count(0)
     panel.get_by_role("button", name="Next").click()
     assert page.evaluate("window.calls") == [["review", {"sessionId": "s", "decisions": []}]] * 2
     panel.get_by_role("button", name="Update agent").click()
-    expect(panel.get_by_role("heading", name="Updating Employee support to 1.1")).to_be_visible()
+    expect(panel.get_by_role("heading", name="Updating Employee support to v1.1")).to_be_visible()
+    expect(panel.get_by_role("list", name="Update progress")).to_contain_text("Applying changes to your agent (in progress)")
     page.evaluate("window.complete()")
-    expect(panel.get_by_role("heading", name="Employee support updated to 1.1")).to_be_visible()
+    expect(panel.get_by_role("heading", name="Employee support updated to v1.1")).to_be_visible()
+    expect(panel.get_by_role("list", name="Update progress")).to_contain_text("Finishing the update (done)")
     expect(panel.get_by_text("Connect HR.", exact=True)).to_have_count(1)
     expect(panel.get_by_text("Refresh the draft.")).to_be_visible()
     assert page.evaluate("window.calls.filter(([op]) => op === 'apply')") == [
@@ -163,13 +189,14 @@ def test_clean_update_requires_confirmation_and_preserves_setup_steps(review_pag
     ]
 
 
-@pytest.mark.parametrize(("available", "title"), [(False, "No upgrade needed"), (True, "The upgrade review couldn't be loaded")])
+@pytest.mark.parametrize(("available", "title"), [(False, "Your agent is up to date"), (True, "Update couldn't be loaded")])
 def test_missing_conflicts_never_enters_clean_confirmation(review_page, available, title) -> None:
     from playwright.sync_api import expect
 
     panel = _show_review(review_page, {"sessionId": "s", "documents": [], "upgrade": {"updateAvailable": available}})
     expect(panel.get_by_role("heading", name=title)).to_be_visible()
     expect(panel.get_by_role("button", name="Next")).to_have_count(0)
+    expect(panel.get_by_role("button", name="Try again")).to_have_count(1 if available else 0)
     assert review_page.evaluate("window.calls") == []
 
 
@@ -190,7 +217,7 @@ def test_preview_the_host_withholds_or_is_still_running_is_loaded_by_the_view(re
         ? {content: [], structuredContent: ++opens === 1 ? working : view} : undefined;
     }""", [REVIEW_VIEW, STILL_WORKING])
     panel = _show_review(page, pushed)
-    expect(panel.get_by_role("heading", level=1)).to_contain_text("Employee support · 1.1")
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Employee support v1.1 is available")
     assert page.evaluate("window.calls") == [["open", {}], ["open", {}]]
 
 
@@ -201,7 +228,7 @@ def test_apply_still_running_after_the_host_limit_is_only_checked(review_page) -
     page.evaluate("""upgrade => {
       const ok = data => ({content: [], structuredContent: data});
       window.callTool = op => {
-        if (op === "review") return ok({reviewId: "review", expiresInSeconds: 120, summary: upgrade});
+        if (op === "review") return ok({reviewId: "review", expiresInSeconds: 120, applyAvailable: true, summary: upgrade});
         if (op === "apply") return ok({status: "apply_pending", pending: true, message: "Don't call apply again."});
         if (op === "check") return ok({status: "applied", message: "The draft is on the reviewed revision."});
       };
@@ -214,7 +241,7 @@ def test_apply_still_running_after_the_host_limit_is_only_checked(review_page) -
     expect(panel.get_by_role("button", name="Start a new review")).to_have_count(0)
     expect(panel.get_by_role("button", name="Update agent")).to_have_count(0)
     panel.get_by_role("button", name="Check result").click()
-    expect(panel.get_by_role("heading", name="Employee support updated to 1.1")).to_be_visible()
+    expect(panel.get_by_role("heading", name="Employee support updated to v1.1")).to_be_visible()
     assert [op for op, _ in page.evaluate("window.calls")] == ["review", "apply", "check"]
 
 
@@ -265,11 +292,14 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
                "cleanItems": [{"displayName": "Old automatic item"}], "actionRequired": [{"message": "Connect HR"}]}}
     page.evaluate("""initial => {
       const ok = data => ({content: [], structuredContent: data});
-      const fail = (code, message, httpStatus) => ({...ok({error: {code, message, httpStatus}}), isError: true});
+      const fail = (code, message, httpStatus, details) =>
+        ({...ok({error: {code, message, httpStatus, details}}), isError: true});
       window.callTool = (op, args) => {
-        if (op === "review") return ok({reviewId: args.sessionId, expiresInSeconds: 120, summary: {conflicts: []}});
+        if (op === "review") return ok({reviewId: args.sessionId, expiresInSeconds: 120, applyAvailable: true,
+                                        summary: {conflicts: []}});
         if (op === "apply") return args.reviewId === "old" ? fail("stale_preview", "Stale preview.", 412)
-          : fail("permission_denied", "Ask your tenant administrator for access.", 403);
+          : fail("permission_denied", "Ask your tenant administrator for access.", 403,
+                 {requestId: "req-7", correlationId: "corr-9"});
         if (op === "open") return ok({...initial, sessionId: "new", upgrade: {...initial.upgrade,
           cleanItems: [{displayName: "New automatic item"}]}});
       };
@@ -278,10 +308,12 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
     panel.get_by_role("button", name="Next", exact=True).click()
     panel.get_by_role("button", name="Review conflicts").click()
     expect(panel.get_by_role("button", name="Review changes")).to_be_disabled()
+    expect(panel.locator("#item-0")).to_contain_text("No version selected")
     panel.locator("#item-0").click()
     expect(panel.get_by_role("button", name="Open merge editor")).to_have_count(0)
     panel.get_by_role("button", name="Use template version").click()
     panel.get_by_role("button", name="Confirm choice").click()
+    expect(panel.locator("#item-0")).to_contain_text("Template version selected")
     panel.get_by_role("button", name="Review changes").click()
     panel.get_by_role("button", name="Update agent").click()
     expect(panel.get_by_text("New automatic item")).to_be_visible()
@@ -296,57 +328,121 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
     panel.get_by_role("button", name="Confirm choice").click()
     panel.get_by_role("button", name="Review changes").click()
     panel.get_by_role("button", name="Update agent").click()
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Update couldn't be completed")
     expect(panel.get_by_role("alert")).to_contain_text("tenant administrator")
-    expect(panel.get_by_role("button", name="Update agent")).to_have_count(0)
-    expect(panel.get_by_role("button", name="Start a new review")).to_have_count(0)
+    expect(panel.get_by_text("Code: permission_denied · Request ID: req-7 · Correlation ID: corr-9")).to_be_visible()
+    expect(panel.get_by_role("button", name="Close", exact=True)).to_be_visible()
+    for blocked in ("Update agent", "Try again", "Start a new review"):
+        expect(panel.get_by_role("button", name=blocked)).to_have_count(0)
     calls = page.evaluate("window.calls")
     assert [op for op, _ in calls] == ["review", "apply", "open", "review", "apply"]
     assert [args["reviewId"] for op, args in calls if op == "apply"] == ["old", "new"]
 
 
+def test_review_only_release_summarizes_choices_and_never_applies(review_page, tmp_path) -> None:
+    from playwright.sync_api import expect
+
+    from starter_package_upgrades.service import UpgradeService
+    from tests.scripts.test_starter_package_upgrades_service import FakeBackend, Workspace
+
+    backend, local = FakeBackend(), Workspace()
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend,
+                             agent_folder=local.agent_folder, pending_changes=local.pending_changes)
+    page = review_page
+
+    def call_tool(op, args):
+        assert op == "review", op
+        return {"content": [], "structuredContent": service.review(args["sessionId"], args["decisions"])}
+
+    page.expose_function("callTool", call_tool)
+    view = service.open()
+    panel = _show_review(page, view, host_context={"displayMode": "inline",
+                         "availableDisplayModes": ["inline", "fullscreen"]})
+
+    def click(name):
+        panel.get_by_role("button", name=name, exact=True).click()
+
+    click("Next")
+    click("Review conflicts")
+    assert page.evaluate("window.modeRequests") == ["fullscreen"]
+    total = len(view["upgrade"]["conflicts"])
+    for group in range(panel.locator(".groups button").count()):
+        panel.locator(f"#group-{group}").click()
+        for row in range(panel.locator(".component-rows button").count()):
+            panel.locator(".component-rows button").nth(row).click()
+            if row == 0 and group == 0:
+                sources = panel.get_by_role("textbox", name=re.compile("Read only"))
+                expect(sources).to_have_count(2)
+                for source in sources.all():
+                    expect(source).to_have_attribute("contenteditable", "false")
+            click("Keep your version")
+            click("Confirm choice")
+    expect(panel.locator(".row-status").filter(has_text="Your version selected")).to_have_count(
+        panel.locator(".component-rows button").count())
+    click("Review changes")
+
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Review conflicts")
+    expect(panel.get_by_text("Review your selections. Select any item to change your choice")).to_be_visible()
+    update = panel.get_by_role("button", name="Update agent")
+    expect(update).to_be_disabled()
+    expect(update).to_have_attribute("aria-describedby", "apply-unavailable")
+    expect(panel.locator("#apply-unavailable")).to_have_text("Your choices aren't saved, and nothing in your agent has changed.")
+    expect(panel.locator("#countdown")).to_have_count(0)
+
+    panel.locator("#group-0").click()
+    panel.locator(".component-rows button").first.click()
+    click("Cancel")
+    expect(panel.get_by_text("Review your selections. Select any item to change your choice")).to_be_visible()
+    assert len(page.evaluate("window.calls")) == 1
+
+    panel.locator(".component-rows button").first.click()
+    click("Use template version")
+    click("Confirm choice")
+    expect(panel.get_by_text("Review your selections. Select any item to change your choice")).to_be_visible()
+    expect(panel.locator(".component-rows button").first).to_contain_text("Template version selected")
+    calls = page.evaluate("window.calls")
+    assert [op for op, _ in calls] == ["review", "review"]
+    first, second = (args["decisions"] for _, args in calls)
+    assert len(first) == len(second) == total
+    assert sorted(d["resolution"] for d in second) == ["KeepMaker"] * (total - 1) + ["TakeTemplate"]
+    assert backend.applied == []
+
+
 @pytest.mark.parametrize(("width", "height"), [(900, 760), (877, 600), (390, 760)])
-def test_component_list_and_yaml_scroll_without_moving_the_review(review_page, width, height) -> None:
+def test_component_list_and_diff_scroll_without_moving_the_review(review_page, width, height) -> None:
     from playwright.sync_api import expect
 
     conflicts = [{"selectionId": str(n), "displayName": f"Topic {n}"} for n in range(30)]
-    long_yaml = "\n".join(f"step{i}: maker" for i in range(250))
-    docs = [{**item, "kind": "topic", "language": "yaml", "customAllowed": True,
-             "maker": long_yaml, "template": long_yaml.replace("maker", "template")} for item in conflicts]
-    docs[0].update(maker="step: maker", template="step: template")
+    docs = [{**item, "kind": "topic", "comparable": True, "makerContent": {f"step{i}": "maker" for i in range(250)},
+             "templateContent": {f"step{i}": "template" for i in range(250)}} for item in conflicts]
+    docs[0].update(makerContent={"step": "maker"}, templateContent={"step": "template"})
     panel = _show_review(review_page, {"sessionId": "s", "documents": docs,
                          "upgrade": {"updateAvailable": True, "conflicts": conflicts}}, width=width, height=height)
     panel.get_by_role("button", name="Next", exact=True).click()
     panel.get_by_role("button", name="Review conflicts").click()
+    rows = panel.locator(".component-rows")
+    footer = panel.get_by_role("button", name="Review changes")
+    rows_box, footer_box = rows.bounding_box(), footer.bounding_box()
+    rows.evaluate("e => e.scrollTop = e.scrollHeight")
+    assert rows.evaluate("e => e.scrollTop") > 0
+    assert rows.bounding_box() == rows_box and footer.bounding_box() == footer_box
+
     panel.locator("#item-0").click()
-    rail = panel.get_by_role("complementary", name="Upgrade components")
-    diff = panel.locator(".cm-mergeView")
+    diff = panel.locator("#merge-host > .cm-editor .cm-scroller" if width <= 560 else ".cm-mergeView")
     footer = panel.get_by_role("button", name="Confirm choice")
     expect(diff).to_be_visible()
     editor_box, footer_box = diff.bounding_box(), footer.bounding_box()
     if width <= 720:
         panel.get_by_role("combobox", name="Component").select_option(index=29)
     else:
-        rail.evaluate("e => e.scrollTop = e.scrollHeight")
-        panel.get_by_role("button", name="Topic 29 ", exact=False).click()
-        assert rail.evaluate("e => e.scrollTop") > 0
+        panel.get_by_role("button", name="Back to the list").click()
+        panel.locator("#item-29").click()
+    expect(panel.get_by_role("heading", level=2, name="Topic 29")).to_be_visible()
     assert diff.bounding_box() == editor_box
     diff.evaluate("e => e.scrollTop = 100")
     assert diff.evaluate("e => e.scrollTop") > 0
     assert diff.bounding_box() == editor_box and footer.bounding_box() == footer_box
     assert diff.evaluate("() => document.documentElement.scrollHeight <= innerHeight && scrollY === 0")
-
-    panel.get_by_role("button", name="Open merge editor").click()
-    footer = panel.get_by_role("button", name="Use merged version")
-    footer_box = footer.bounding_box()
-    editor = panel.get_by_role("textbox", name="Merged result for Topic 29. Editable.")
-    expect(editor).to_be_editable()
-    editor.press("Control+End")
-    editor.press("End")
-    editor.press("Enter")
-    editor.press("X")
-    expect(editor).to_contain_text("X")
-    assert panel.locator("#result-editor .cm-scroller").evaluate("e => e.scrollTop") > 0
-    assert footer.bounding_box() == footer_box
 
 
 def test_review_and_diff_use_the_space_offered_when_host_expands_and_shrinks(review_page) -> None:
@@ -355,8 +451,8 @@ def test_review_and_diff_use_the_space_offered_when_host_expands_and_shrinks(rev
     page = review_page
     item = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
     panel = _show_review(page, {
-        "sessionId": "s", "documents": [{**item, "kind": "topic", "language": "yaml",
-                                         "maker": "source: maker", "template": "source: template"}],
+        "sessionId": "s", "documents": [{**item, "kind": "topic", "comparable": True,
+                                         "makerContent": {"source": "maker"}, "templateContent": {"source": "template"}}],
         "upgrade": {"updateAvailable": True, "conflicts": [item]},
     }, width=840, height=800, host_context={"displayMode": "inline", "containerDimensions": {"maxHeight": 620}})
     app = panel.locator("#app")
@@ -367,21 +463,12 @@ def test_review_and_diff_use_the_space_offered_when_host_expands_and_shrinks(rev
     overview = panel.locator(".conflict-browser")
     initial_list_height = overview.bounding_box()["height"]
 
-    def resize(width, height, context):
-        page.locator("iframe").evaluate("""(frame, [w, h, context]) => {
-          Object.assign(frame.style, {width: w + 'px', height: h + 'px'});
-          frame.contentWindow.postMessage({jsonrpc: '2.0', method: 'ui/notifications/host-context-changed',
-                                            params: context}, '*');
-        }""", [width, height, context])
-        expect(app).to_have_css("width", f"{width}px")
-        expect(app).to_have_css("height", f"{height}px")
-
-    resize(1500, 960, {"displayMode": "fullscreen", "containerDimensions": {"width": 1500, "height": 960}})
+    _resize(page, panel, 1500, 960, {"displayMode": "fullscreen", "containerDimensions": {"width": 1500, "height": 960}})
     assert overview.bounding_box()["height"] >= initial_list_height + 330
     panel.locator("#item-0").click()
     diff = panel.locator(".cm-mergeView")
     wide = diff.bounding_box()
-    resize(900, 700, {"displayMode": "inline", "containerDimensions": {}})
+    _resize(page, panel, 900, 700, {"displayMode": "inline", "containerDimensions": {}})
     small = diff.bounding_box()
     assert wide["width"] >= small["width"] + 590 and wide["height"] >= small["height"] + 250
     expect(panel.get_by_role("button", name="Confirm choice")).to_be_in_viewport()
@@ -401,181 +488,114 @@ def test_inline_host_can_grant_and_restore_its_reported_height(review_page) -> N
     expect(app).to_have_css("height", "880px")
 
 
-def test_three_pane_merge_reviews_blocks_and_applies_only_the_saved_result(review_page, tmp_path) -> None:
+HANDBOOK = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
+
+
+def _handbook_view(maker=None, template=None):
+    document = {**HANDBOOK, "kind": "topic", "comparable": True, "makerContent": maker or {"source": "maker"},
+                "templateContent": template or {"source": "template"}}
+    return {"sessionId": "s", "target": {"agentDisplayName": "Employee support"}, "documents": [document],
+            "upgrade": {"updateAvailable": True, "currentVersion": "1.0", "targetVersion": "1.1", "conflicts": [HANDBOOK]}}
+
+
+def test_cowork_inline_review_expands_to_fullscreen_and_returns_inline(review_page) -> None:
     from playwright.sync_api import expect
 
-    from starter_package_upgrades.service import UpgradeService
-    from tests.scripts.starter_package_upgrade_samples import INSTRUCTIONS_ID, conflict, fake_converters, preview_payload
-    from tests.scripts.test_starter_package_upgrades_service import FakeBackend, Workspace
-
-    backend, local = FakeBackend(), Workspace()
-    backend.preview_payload = preview_payload(conflicts=[conflict(INSTRUCTIONS_ID, "ess.gpt.default")])
-    middle = "\n".join(f"Shared instruction {n}" for n in range(75))
-    maker = f"Maker opening\n{middle}\nMaker ending"
-    template = f"Template opening\n{middle}\nTemplate ending"
-    backend.components["botComponentChanges"][1]["component"]["metadata"]["instructions"] = maker
-    backend.preview_payload["conflicts"]["changeSet"]["botComponentChanges"][0]["component"]["metadata"]["instructions"] = template
-    service = UpgradeService(tmp_path, connect=backend.connect, converters_factory=fake_converters, api=backend,
-                             agent_folder=local.agent_folder, pending_changes=local.pending_changes)
     page = review_page
-
-    def call_tool(op, args):
-        if op == "review":
-            result = service.review(args["sessionId"], args["decisions"])
-        else:
-            assert op == "apply"
-            result = service.apply(args["reviewId"], confirmed=args["confirmed"])
-        return {"content": [], "structuredContent": result}
-
-    backend.after_apply = backend.upgrade
-    page.expose_function("callTool", call_tool)
-    panel = _show_review(page, service.open(), host_context={"displayMode": "inline",
-                         "availableDisplayModes": ["inline", "fullscreen"]})
-    def click(name):
-        panel.get_by_role("button", name=name, exact=True).click()
-
-    click("Next")
-    click("Review conflicts")
-    panel.locator("#item-0").click()
-    sources = panel.get_by_role("textbox", name=re.compile("Read only"))
-    expect(sources).to_have_count(2)
-    for source in sources.all():
-        expect(source).to_have_attribute("contenteditable", "false")
-    click("Keep your version")
-    click("Open merge editor")
-    expect(panel.get_by_role("textbox")).to_have_count(3)
+    panel = _show_review(page, _handbook_view(), width=720, height=640, fullscreen=(1280, 800), host_context={
+        "displayMode": "inline", "availableDisplayModes": ["inline", "fullscreen"], "containerDimensions": {"maxHeight": 640}})
+    app = panel.locator("#app")
+    expect(app).to_have_css("height", "640px")
+    assert app.evaluate("e => e.scrollWidth <= e.clientWidth")
+    panel.get_by_role("button", name="Next").click()
+    expect(panel.get_by_role("heading", name="Review conflicts before updating")).to_be_visible()
+    assert page.evaluate("window.modeRequests") == []
+    panel.get_by_role("button", name="Review conflicts").click()
+    expect(app).to_have_attribute("data-display-mode", "fullscreen")
+    expect(app).to_have_css("width", "1280px")
     assert page.evaluate("window.modeRequests") == ["fullscreen"]
-    result = panel.get_by_role("textbox", name=re.compile("Merged result"))
-    source_box = panel.locator(".cm-mergeView").bounding_box()
-    assert panel.locator("#result-editor").bounding_box()["y"] >= source_box["y"] + source_box["height"]
-    save = panel.get_by_role("button", name="Use merged version")
-    expect(save).to_be_disabled()
-    click("Use template version")
-    click("Cancel")
-    expect(panel.get_by_role("button", name="Keep your version")).to_have_attribute("aria-pressed", "true")
-    click("Open merge editor")
-    expect(save).to_be_disabled()
-    click("Keep both")
-    expect(panel.locator("#block-progress")).to_contain_text("1 of 2 reviewed")
-    expect(panel.locator("#block-number")).to_have_text("Difference 1 of 2 · Kept both")
-    expect(panel.locator("#merge-target")).to_have_attribute("aria-label", "For difference 1, Kept both")
-    expect(panel.locator("#block-both")).to_have_attribute("aria-pressed", "true")
-    expect(result).to_contain_text("Maker opening\nTemplate opening", use_inner_text=True)
-    expect(panel.locator(".cm-activeDifferenceMarker")).to_have_count(3)
-    expect(panel.locator(".cm-activeDifferenceMarker").first).to_have_text("#1")
-    assert panel.locator("#merge-target").evaluate("e => getComputedStyle(e).borderColor") == "rgb(9, 105, 218)"
-    click("Next unreviewed difference")
-    expect(panel.locator("#block-number")).to_have_text("Difference 2 of 2")
-    expect(panel.locator("#merge-target")).to_have_attribute("aria-label", "For difference 2")
-    expect(panel.locator(".cm-activeDifferenceMarker")).to_have_count(3)
-    expect(panel.locator(".cm-activeDifferenceMarker").first).to_have_text("#2")
-    for scroller in [".cm-mergeView", "#result-editor .cm-scroller"]:
-        assert panel.locator(scroller).evaluate("e => e.scrollTop") > 0
-    click("Previous difference")
-    expect(panel.locator("#block-number")).to_have_text("Difference 1 of 2 · Kept both")
-    expect(result).to_contain_text("Maker opening\nTemplate opening", use_inner_text=True)
-    click("Next unreviewed difference")
-    expect(panel.locator("#block-number")).to_have_text("Difference 2 of 2")
-    click("Use template version")
-    expect(panel.locator("#block-number")).to_have_text("Difference 2 of 2 · Used template version")
-    expect(panel.locator("#block-template")).to_have_attribute("aria-pressed", "true")
-    expect(result).to_contain_text("Template ending")
-    result.press("Control+z")
-    expect(save).to_be_disabled()
-    result.press("Control+y")
-    expect(save).to_be_enabled()
-    result.press("Control+End")
-    result.press("End")
-    result.press("!")
-    final = f"Maker opening\nTemplate opening\n{middle}\nTemplate ending!"
-    click("Use merged version")
-    click("Confirm choice")
+    assert panel.locator(".conflict-browser").bounding_box()["width"] > 1100
     panel.locator("#item-0").click()
-    click("Use template version")
-    click("Cancel")
-    click("Review changes")
-    assert backend.applied == []
-    assert page.evaluate("window.calls[0][1].decisions") == [
-        {"selectionId": INSTRUCTIONS_ID, "resolution": "UseCustom", "mergedText": final}
-    ]
-    click("Update agent")
-    expect(panel.get_by_role("heading", level=1)).to_contain_text("updated")
-    [body] = backend.applied
-    [selected] = body["selection"]["conflicts"]["items"]
-    assert selected["resolution"] == "UseCustom"
-    [row] = selected["customChangeSet"]["botComponentChanges"]
-    assert row["component"]["metadata"]["instructions"] == final
+    expect(panel.locator(".cm-mergeViewEditor")).to_have_count(2)
+    expect(panel.get_by_role("button", name="Exit full screen")).to_be_visible()
+
+    panel.get_by_role("button", name="Close update dialog").click()
+    expect(app).to_have_attribute("data-display-mode", "inline")
+    expect(app).to_have_css("width", "720px")
+    assert page.evaluate("window.modeRequests") == ["fullscreen", "inline"]
+    panel.get_by_role("button", name="Show update dialog").click()
+    expect(panel.get_by_role("combobox", name="Component")).to_be_visible()
+    expect(panel.locator("#merge-host")).to_be_visible()
+    expect(panel.get_by_role("button", name="Confirm choice")).to_be_in_viewport()
+    assert app.evaluate("e => e.scrollWidth <= e.clientWidth")
 
 
-def test_active_difference_marks_insertions_and_tracks_manual_edits(review_page) -> None:
+def test_fullscreen_dialog_screens_keep_a_readable_measure(review_page) -> None:
     from playwright.sync_api import expect
 
-    item = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
-    maker = "before: maker\nstable: yes"
-    template = "before: maker\ninserted: template\nstable: yes"
-    panel = _show_review(review_page, {
-        "sessionId": "s",
-        "documents": [{**item, "kind": "topic", "maker": maker, "template": template, "language": "yaml",
-                       "customAllowed": True}],
-        "upgrade": {"updateAvailable": True, "conflicts": [item]},
-    }, host_context={"theme": "dark", "displayMode": "fullscreen"})
+    panel = _show_review(review_page, _handbook_view(), width=1280, height=800, host_context={
+        "displayMode": "fullscreen", "containerDimensions": {"width": 1280, "height": 800}})
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Employee support v1.1 is available")
+    body = panel.locator(".dialog-body").bounding_box()
+    assert body["width"] <= 784 and body["x"] >= (1280 - 784) / 2 - 1
+    expect(panel.locator(".illustration")).to_be_visible()
+
+
+def test_narrow_hosts_show_one_unified_read_only_diff(review_page) -> None:
+    from playwright.sync_api import expect
+
+    page = review_page
+    panel = _show_review(page, _handbook_view({"before": "maker", "stable": "yes"},
+                                                    {"before": "template", "stable": "yes", "added": "template"}),
+                         width=400, height=640, host_context={"theme": "dark", "displayMode": "inline",
+                                                              "availableDisplayModes": ["inline"]})
+    expect(panel.locator(".illustration")).to_be_hidden()
     panel.get_by_role("button", name="Next").click()
     panel.get_by_role("button", name="Review conflicts").click()
+    assert panel.locator(".groups").evaluate("e => getComputedStyle(e).flexDirection") == "row"
     panel.locator("#item-0").click()
-    panel.get_by_role("button", name="Open merge editor").click()
+    unified = panel.get_by_role("textbox", name="Changes from your version to the template version of Employee handbook. Read only.")
+    expect(unified).to_have_attribute("contenteditable", "false")
+    expect(panel.get_by_role("textbox", name=re.compile("Read only"))).to_have_count(1)
+    expect(panel.locator(".legend")).to_have_text("Your versionTemplate version · v1.1")
+    expect(panel.locator("#merge-host .cm-deletedChunk")).not_to_have_count(0)
+    expect(panel.locator("#merge-host .cm-changedLine")).not_to_have_count(0)
+    keep = panel.get_by_role("button", name="Keep your version")
+    keep.click()
 
-    expect(panel.locator("#block-number")).to_have_text("Difference 1 of 1")
-    expect(panel.locator("#block-progress")).to_contain_text("Your version: insert at line")
-    expect(panel.locator("#block-progress")).to_contain_text("Template: line")
-    expect(panel.locator(".cm-activeDifferenceMarker").filter(has_text="insert")).to_have_count(2)
-    assert panel.locator(".cm-mergeView .cm-activeDifferenceEmpty").count() == 1
-    expect(panel.get_by_role("button", name="Use merged version")).to_be_disabled()
-
-    result = panel.get_by_role("textbox", name="Merged result for Employee handbook. Editable.")
-    result.press("Control+Home")
-    result.press("ArrowDown")
-    result.press("Home")
-    result.press("X")
-    expect(panel.locator("#block-number")).to_have_text("Difference 1 of 1 · Edited manually")
-    expect(panel.locator("#block-progress")).to_contain_text("Merged result: line")
-    expect(panel.get_by_role("button", name="Use merged version")).to_be_enabled()
-    assert panel.locator(".cm-activeDifferenceGutter .cm-activeDifferenceMarker").count() == 3
+    _resize(page, panel, 900, 640)
+    expect(panel.get_by_role("textbox", name=re.compile("Read only"))).to_have_count(2)
+    expect(keep).to_have_attribute("aria-pressed", "true")
+    expect(keep).to_be_focused()
+    _resize(page, panel, 400, 640)
+    expect(unified).to_be_visible()
+    expect(panel.get_by_role("button", name="Confirm choice")).to_be_enabled()
+    assert page.evaluate("window.modeRequests") == []
 
 
 @pytest.mark.parametrize(("width", "height", "modes"), [
     (590, 680, ["inline", "fullscreen"]), (950, 410, ["inline", "fullscreen"]), (390, 540, ["fullscreen"]),
 ])
-def test_split_resize_preserves_merge_and_requests_inline_only_when_offered(review_page, width, height, modes) -> None:
+def test_shrinking_fullscreen_keeps_the_choice_and_requests_inline_only_when_offered(review_page, width, height, modes) -> None:
     from playwright.sync_api import expect
 
     page = review_page
-    item = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
-    panel = _show_review(page, {
-        "sessionId": "s", "documents": [{**item, "kind": "topic", "language": "yaml", "customAllowed": True,
-                                         "maker": "source: maker", "template": "source: template"}],
-        "upgrade": {"updateAvailable": True, "conflicts": [item]},
-    }, width=1400, height=920, host_context={"displayMode": "fullscreen", "availableDisplayModes": modes,
-                                              "containerDimensions": {"width": 1400, "height": 920}})
+    panel = _show_review(page, _handbook_view(), width=1400, height=920, host_context={
+        "displayMode": "fullscreen", "availableDisplayModes": modes, "containerDimensions": {"width": 1400, "height": 920}})
     panel.get_by_role("button", name="Next").click()
     panel.get_by_role("button", name="Review conflicts").click()
     panel.locator("#item-0").click()
-    panel.get_by_role("button", name="Open merge editor").click()
-    editor = panel.get_by_role("textbox", name="Merged result for Employee handbook. Editable.")
-    editor.fill("source: my merge")
+    keep = panel.get_by_role("button", name="Keep your version")
+    keep.click()
 
-    def resize(w, h):
-        page.locator("iframe").evaluate("""(f, [w, h]) =>
-            Object.assign(f.style, {width: w+'px', height: h+'px'})""", [w, h])
-        expect(panel.locator("#app")).to_have_css("width", f"{w}px")
-        expect(panel.locator("#app")).to_have_css("height", f"{h}px")
-
-    resize(width, height)
+    _resize(page, panel, width, height)
     expect(panel.locator("#app")).to_have_attribute("data-compact", "")
-    expect(editor).to_be_focused()
-    assert panel.locator(".cm-mergeView").bounding_box()["height"] >= 42
-    resize(width - 10, height - 10)
-    resize(1400, 920)
+    expect(keep).to_be_focused()
+    expect(keep).to_have_attribute("aria-pressed", "true")
+    assert panel.locator("#merge-host").bounding_box()["height"] >= 42
+    _resize(page, panel, width - 10, height - 10)
+    _resize(page, panel, 1400, 920)
     expect(panel.locator("#app")).not_to_have_attribute("data-compact", "")
-    expect(editor).to_have_text("source: my merge")
+    expect(keep).to_have_attribute("aria-pressed", "true")
     assert page.evaluate("window.modeRequests") == (["inline"] if "inline" in modes else [])
     assert page.evaluate("window.calls") == []

@@ -34,14 +34,13 @@ TOOLS = {
     "select_upgrade_environment": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "list_upgrade_agents": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "select_upgrade_agent": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
-    "prepare_upgrade_merge_tools": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "open_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "get_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "review_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
-    "apply_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
     "check_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "dismiss_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
 }
+APPLY_HINTS = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False}
 
 
 class FakeService:
@@ -74,7 +73,7 @@ class FakeService:
 
     def review(self, session_id: str, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         self._record("review", session_id, decisions)
-        return {"reviewId": "review-1", "expiresInSeconds": 600}
+        return {"summary": {"conflicts": []}, "applyAvailable": False, "confirmationRequired": False}
 
     def apply(self, review_id: str, *, confirmed: bool) -> dict[str, Any]:
         self._record("apply", review_id, confirmed)
@@ -102,10 +101,14 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     return service
 
 
-def call(tool: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
-    result = asyncio.run(server.mcp.call_tool(tool, arguments or {}))
+def call(tool: str, arguments: dict[str, Any] | None = None, *, mcp: Any = None) -> CallToolResult:
+    result = asyncio.run((mcp or server.mcp).call_tool(tool, arguments or {}))
     assert isinstance(result, CallToolResult)
     return result
+
+
+def with_apply() -> Any:
+    return server.create_server(apply_available=True)
 
 
 # ----- tool and resource surface ---------------------------------------------
@@ -123,11 +126,17 @@ def test_tools_share_one_surface_with_the_review_app() -> None:
     assert tools["open_starter_package_upgrade"].meta["ui"]["resourceUri"] == server.APP_RESOURCE_URI
 
 
-def test_apply_and_dismiss_default_to_unconfirmed() -> None:
-    tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+def test_apply_is_offered_only_when_available_and_defaults_to_unconfirmed() -> None:
+    tools = {tool.name: tool for tool in asyncio.run(with_apply().list_tools())}
 
+    assert set(tools) == {*TOOLS, "apply_starter_package_upgrade"}
+    annotations = tools["apply_starter_package_upgrade"].annotations.model_dump()
+    assert {key: annotations[key] for key in APPLY_HINTS} == APPLY_HINTS
     for name in ("apply_starter_package_upgrade", "dismiss_starter_package_upgrade"):
         assert tools[name].inputSchema["properties"]["confirmed"]["default"] is False
+    assert "apply_starter_package_upgrade" in with_apply().instructions
+    assert "isn't available yet" in server.mcp.instructions
+    assert "apply_starter_package_upgrade" not in server.mcp.instructions
 
 
 def test_review_app_resource_is_an_offline_mcp_app() -> None:
@@ -173,18 +182,17 @@ def test_open_reports_counts_and_keeps_stray_output_off_stdout(
     assert "sign-in prompt" in captured.err
 
 
-def test_review_passes_decisions_without_unset_fields(fake: FakeService) -> None:
+def test_review_passes_keep_and_take_choices_and_says_nothing_changed(fake: FakeService) -> None:
     decisions = [
         {"selectionId": "component:a", "resolution": "KeepMaker"},
         {"selectionId": "component:b", "resolution": "TakeTemplate"},
-        {"selectionId": "component:c", "resolution": "UseCustom", "mergedText": "kind: AdaptiveDialog\n"},
     ]
 
     result = call("review_starter_package_upgrade", {"sessionId": "session-1", "decisions": decisions})
 
     assert not result.isError
     assert fake.calls == [("review", "session-1", decisions)]
-    assert "expires in 600 seconds" in result.content[0].text
+    assert "nothing in your agent has changed" in result.content[0].text
 
 
 @pytest.mark.parametrize(
@@ -193,9 +201,10 @@ def test_review_passes_decisions_without_unset_fields(fake: FakeService) -> None
         {"selectionId": "component:a", "resolution": "Merge"},
         {"selectionId": "", "resolution": "KeepMaker"},
         {"selectionId": "component:a", "resolution": "KeepMaker", "note": "extra"},
-        {"selectionId": "component:a", "resolution": "UseCustom", "mergedText": "x" * (server.MAX_MERGED_TEXT + 1)},
+        {"selectionId": "component:a", "resolution": "UseCustom"},
+        {"selectionId": "component:a", "resolution": "KeepMaker", "mergedContent": {"$kind": "AdaptiveDialog"}},
     ],
-    ids=["unknown-resolution", "empty-selection", "extra-field", "oversized-merge"],
+    ids=["unknown-resolution", "empty-selection", "extra-field", "custom-merge", "merged-content"],
 )
 def test_invalid_decisions_never_reach_the_service(fake: FakeService, decision: dict[str, Any]) -> None:
     with pytest.raises(ToolError):
@@ -207,8 +216,6 @@ def test_invalid_decisions_never_reach_the_service(fake: FakeService, decision: 
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected"),
     [
-        ("apply_starter_package_upgrade", {"reviewId": "review-1"}, ("apply", "review-1", False)),
-        ("apply_starter_package_upgrade", {"reviewId": "review-1", "confirmed": True}, ("apply", "review-1", True)),
         ("dismiss_starter_package_upgrade", {}, ("dismiss", False)),
         ("check_starter_package_upgrade", {}, ("reconcile",)),
         ("get_starter_package_upgrade", {"sessionId": "session-1"}, ("get", "session-1")),
@@ -223,10 +230,25 @@ def test_tools_map_to_one_service_call(
     assert fake.calls == [expected]
 
 
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_apply_maps_to_one_service_call_when_available(fake: FakeService, confirmed: bool) -> None:
+    result = call("apply_starter_package_upgrade", {"reviewId": "review-1", "confirmed": confirmed}, mcp=with_apply())
+
+    assert not result.isError
+    assert fake.calls == [("apply", "review-1", confirmed)]
+
+
+def test_apply_isnt_callable_while_unavailable(fake: FakeService) -> None:
+    with pytest.raises(ToolError):
+        call("apply_starter_package_upgrade", {"reviewId": "review-1", "confirmed": True})
+
+    assert fake.calls == []
+
+
 def test_upgrade_errors_become_structured_tool_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "_service_instance", FakeService(UpgradeError("stale_preview", "Open it again.")))
 
-    result = call("apply_starter_package_upgrade", {"reviewId": "review-1", "confirmed": True})
+    result = call("apply_starter_package_upgrade", {"reviewId": "review-1", "confirmed": True}, mcp=with_apply())
 
     assert result.isError
     assert result.structuredContent["error"]["code"] == "stale_preview"

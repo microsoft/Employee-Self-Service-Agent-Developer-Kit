@@ -278,18 +278,6 @@ def test_memory_only_sign_in_tells_the_maker_to_reconnect_after_restart(manager)
     assert "memory only" in result["credentialNotice"]
 
 
-def test_merge_preparation_finds_dotnet_installed_without_path_changes(tmp_path, monkeypatch):
-    from starter_package_upgrades import object_model_packages
-
-    name = "dotnet.exe" if os.name == "nt" else "dotnet"
-    (tmp_path / ".dotnet").mkdir()
-    (tmp_path / ".dotnet" / name).write_text("")
-    monkeypatch.setattr(object_model_packages.shutil, "which", lambda _name: None)
-    monkeypatch.delenv("DOTNET_ROOT", raising=False)
-    monkeypatch.setattr(object_model_packages.Path, "home", lambda: tmp_path)
-    assert object_model_packages.dotnet_executable() == str(tmp_path / ".dotnet" / name)
-
-
 def test_a_connection_cache_never_prompts_and_never_writes(tmp_path, monkeypatch):
     calls = fake_msal(monkeypatch, silent=False)
     authenticator = Authenticator(tmp_path / "data", cache=authentication.msal.SerializableTokenCache())

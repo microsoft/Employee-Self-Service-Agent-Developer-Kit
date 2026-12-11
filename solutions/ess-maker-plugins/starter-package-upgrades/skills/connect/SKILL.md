@@ -45,10 +45,10 @@ access token, client secret, or credentials pasted into chat.
    original upgrade request with `open_starter_package_upgrade`.
 
 Selection changes invalidate previous preview/confirmation bindings. Do not
-reuse decisions or merge text from the previous target. Permission errors
+reuse decisions from the previous target. Permission errors
 are not an empty inventory: for 403, ask the tenant administrator for
 environment and agent editor access. For an expired session, reconnect;
-never silently switch accounts or initiate sign-in during apply.
+never silently switch accounts or start a sign-in partway through a review.
 
 In a remote host such as Copilot Cowork, the tools come from the server the
 user runs in their own codespace. If they're missing, ask the user to start

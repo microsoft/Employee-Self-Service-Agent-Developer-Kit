@@ -150,7 +150,8 @@ def test_extracted_zip_real_stdio_protocol_without_sign_in(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             await client.initialize()
             tools = await client.list_tools()
-            assert len(tools.tools) == 13
+            names = {tool.name for tool in tools.tools}
+            assert len(names) == 11 and "apply_starter_package_upgrade" not in names
             resource = (await client.list_resources()).resources[0]
             assert resource.mimeType == "text/html;profile=mcp-app"
             assert "<!doctype html>" in (await client.read_resource(resource.uri)).contents[0].text
@@ -195,7 +196,7 @@ class Backend:
         self.calls += 1
         return ApplyOutcome("acknowledged", 200, body={})
 b = Backend()
-s = UpgradeService(pathlib.Path(sys.argv[3]), connect=b.connect, api=b)
+s = UpgradeService(pathlib.Path(sys.argv[3]), connect=b.connect, api=b, apply_available=True)
 v = s.open()
 r = s.review(v["sessionId"], [])
 try: s.apply(r["reviewId"], confirmed=False)

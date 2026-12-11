@@ -1,24 +1,27 @@
 ---
 name: starter-package-upgrades
 description: >-
-  Review and apply a starter package upgrade for the selected Dev ESS agent,
-  including conflicts between the maker's changes and the new template. Use
+  Review a starter package upgrade for the selected Dev ESS agent, including
+  conflicts between the maker's changes and the new template. Use
   for "upgrade the starter package", "update to the latest template",
   "template update available", "starter package conflicts", "resolve upgrade
   conflicts", "keep my version or take the template", a user-typed
   /starter-package-upgrades, and any call to the
-  ess-starter-package-upgrades MCP server. Changes the agent's draft only;
-  never publishes. Not for editing one topic (/update) or pushing local
-  changes (/push).
+  ess-starter-package-upgrades MCP server. Applying from the plugin isn't
+  available yet, so nothing changes the agent. Not for editing one topic
+  (/update) or pushing local changes (/push).
 ---
 
 # Starter Package Upgrades
 
-Move the selected Dev agent to the latest starter package version. Clean
-changes merge automatically. A **conflict** is a component that both the maker
-and the new template changed; each one needs the maker's choice. The upgrade
-changes the agent's draft in Copilot Studio only. It doesn't publish, and it
-doesn't change Test or Production.
+Preview moving the selected Dev agent to the latest starter package version.
+Clean changes merge automatically. A **conflict** is a component that both the
+maker and the new template changed; each one needs the maker's choice.
+
+**Applying isn't available yet.** The maker can preview the update, compare
+each conflict side by side and choose a version, and see the summary of what
+the update would do. **Update agent** stays off, there's no apply tool or
+command, and nothing changes the agent. Never say the agent was updated.
 
 ## Choices for each conflict
 
@@ -26,13 +29,8 @@ doesn't change Test or Production.
 | -------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `KeepMaker`    | Keep yours                  | Keeps the maker's current version. The template's change is skipped.                                                               |
 | `TakeTemplate` | Take template, or Remove it | Replaces the maker's version with the template's. When the template removes the item, it's deleted with anything nested under it. |
-| `UseCustom`    | Merge manually              | Saves the maker's merged text. Only when the conflict's `customAllowed` is `true`.                                                 |
 
-Merged text uses the component's own format: YAML for topics, Markdown for
-instructions, and plain YAML for connection references and environment
-variables. For connection references only `displayName` can change; for
-environment variables only `displayName` and `defaultValue` can change. The
-tools reject other edits.
+Combining both versions into a custom merge isn't available yet.
 
 ## Setup check
 
@@ -42,12 +40,6 @@ Call `get_upgrade_connection`. If no target is selected, follow the bundled
 then explicit Dev agent selection. Never invoke an ADK setup workflow.
 Show the selected account, environment and agent before previewing.
 Questions about upgrades do not require sign-in.
-
-When `mergePackagesInstalled` is false, explain that manual topic/instructions
-merges require the .NET 10 SDK and the plugin's Object Model dependencies.
-With the user's agreement call `prepare_upgrade_merge_tools` before opening
-the review. If unavailable or declined, continue with KeepMaker/TakeTemplate;
-explain the custom-merge limitation rather than hiding it.
 
 ## Tool availability
 
@@ -78,27 +70,26 @@ never changes the agent.
   `targetVersion`, the number of `cleanItems` (automatic changes), the number
   of `conflicts`, and any `actionRequired` items. Then say:
 
-  > If the review panel appeared, make your choices and apply there. Otherwise,
-  > I can walk you through each conflict here.
+  > If the review panel appeared, compare the conflicts and make your choices
+  > there. Otherwise, I can walk you through each conflict here.
 
   Then end the turn.
 
 The panel owns the review once it's showing. Don't call
-`review_starter_package_upgrade` or `apply_starter_package_upgrade` from chat
-for a review the maker is working on in the panel. When the panel reports a
-result, answer from that result.
+`review_starter_package_upgrade` from chat for a review the maker is working
+on in the panel.
 
 The panel starts with the available update and its preview details. **Next**
-goes straight to confirmation only if the preview explicitly lists zero
+goes straight to the summary only if the preview explicitly lists zero
 conflicts. Otherwise the maker opens **Review conflicts**, compares items by
-component type, and selects **Review changes** after deciding every item.
-The comparison sources are read-only. **Open merge editor** adds an editable
-result below them. After reviewing the highlighted blocks, **Use merged
-version** selects that result and **Confirm choice** records it for the item.
-Canceling either screen discards its unconfirmed choice.
-Only **Update agent** submits the reviewed update. Setup steps can be present
-on either path. Closing the dialog hides it; it does not apply or undo an update.
-**Not now** or **Cancel** clears unsubmitted choices and confirmation in the panel.
+component type, and selects **Review changes** after deciding every item. Both
+versions are shown side by side, read only: YAML for topics, connection
+references and environment variables, and text for instructions. **Confirm
+choice** records the maker's version or the template for the item; canceling
+discards the unconfirmed choice. The summary shows **Update agent** turned off
+and says nothing changed. In hosts that offer it, the review opens full screen.
+Closing the dialog only hides it. **Not now** or **Cancel** clears unsubmitted
+choices in the panel.
 
 ## Chat review
 
@@ -110,27 +101,25 @@ didn't appear.
    `documents`.
 2. For each conflict, show its `displayName`, `kind` and `message`. If
    `templateDeleted` is `true`, warn that taking the template deletes the item
-   and anything nested under it. If `customAllowed` is `false`, say manual
-   merge isn't available and give `reasonMessage`. When it's `true`, `maker`
-   and `template` hold the two versions in the conflict's `language`.
-3. Ask for one choice per conflict. For `UseCustom`, the merged text must come
-   from the maker: either text they provide, or your proposed merge that they
-   explicitly approve. Show it in a fenced block in the component's format.
+   and anything nested under it. When `comparable` is `true`, `makerContent`
+   and `templateContent` hold the two versions as JSON; summarize the
+   difference in plain words rather than pasting raw JSON. When it's `false`,
+   give `reasonMessage`.
+3. Ask for one choice per conflict: keep your version or use the template
+   version. Never write merged content.
 4. Call `review_starter_package_upgrade` with exactly one decision per
-   conflict: `{selectionId, resolution}`, plus `mergedText` only for
-   `UseCustom`. If it fails, explain the error, fix that decision with the
-   maker, and review again.
+   conflict: `{selectionId, resolution}`. If it fails, explain the error, fix
+   that decision with the maker, and review again.
 5. Show the returned summary: version change, automatic changes, each
-   conflict's choice, every deletion, and action-required items. Ask the maker
-   to confirm. The confirmation expires after `expiresInSeconds`.
-6. Only after an explicit yes for this summary, call
-   `apply_starter_package_upgrade` with the `reviewId` and `confirmed: true`.
-   Call it once.
+   conflict's choice, every deletion, and action-required items. When
+   `applyAvailable` is `false`, say that updating from the plugin isn't
+   available yet and nothing in the agent changed.
 
 ## Results
 
-Report the returned `status` and `message`. Never say the upgrade was applied
-unless `status` is `applied`.
+These statuses come from settling an upgrade that an earlier version of the
+plugin sent. Report the returned `status` and `message`. Never say the upgrade
+was applied unless `status` is `applied`.
 
 | Status                     | What to do                                                                                                                                                |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -145,8 +134,8 @@ saved content. Mention them only as something to look at in Copilot Studio.
 
 ### Uncertain results
 
-An upgrade that was sent but not confirmed locks new reviews for this agent
-until it's settled. Never retry the apply.
+An upgrade an earlier version sent but didn't confirm locks new reviews for
+this agent until it's settled. Never retry the apply.
 
 1. Call `check_starter_package_upgrade`. It reads the agent back and settles
    the attempt when the result is clear. Right after an apply, the service may
@@ -170,27 +159,15 @@ Errors come back as `{"error": {"code", "message", "retryable"}}`. Show the
 | `workspace_unavailable`, `workspace_baseline_missing` | An explicitly linked local workspace needs attention. Follow the adapter's message; standalone use has no workspace prerequisite. |
 | `local_changes`                                                | List `details.files`. Push them with `/push` or set them aside first; refreshing after an upgrade replaces local agent files. |
 | `attempt_pending`                                              | An earlier upgrade isn't confirmed. Follow **Uncertain results**.                                                             |
-| `invalid_decision`, `duplicate_selection`, `unknown_selection` | Fix the decision for `details.selectionId` when present, then review again.                                                   |
-| `confirmation_required`                                        | Ask for explicit confirmation first.                                                                                          |
-| `review_expired`, `review_unavailable`, `review_invalid`       | Review the choices again to get a new confirmation.                                                                           |
-| `stale_preview` (412 on apply)                                 | The change token expired. In chat, open a fresh preview once (CLI: `open`) and show all automatic changes, conflicts and follow-up items again. Do not reuse the previous decisions, merged payload or confirmation. If the panel owns the review, it reloads the preview itself. If loading fails, handle the new error; never retry apply. |
-| `plan_conflict` (409)                                          | The recomputed plan has unresolved conflicts or the origin of a component couldn't be verified. Start a new review; if it persists, contact the package owner. |
+| `invalid_decision`, `duplicate_selection`, `unknown_selection` | Each decision needs only a `selectionId` and `KeepMaker` or `TakeTemplate`. Fix it, then review again.                         |
 | `session_unavailable`, `target_changed`                        | Start a new review for the selected agent.                                                                                    |
-| `not_sent`                                                     | Nothing was applied. Review again when the connection is back.                                                                |
 | `permission_denied`                                            | For 403, ask the tenant administrator for environment and agent editor access, or ask a maker with that access to run the upgrade. For 401, use `connect_upgrade_account` again. |
-| `upgrade_unavailable` (405)                                    | Starter package upgrades are disabled. Check availability with the administrator; changing a resolution won't help. |
+| `upgrade_unavailable` (405)                                    | Starter package upgrades are disabled. Check availability with the administrator. |
 | `agent_unavailable` (404)                                      | Check the selected agent, starter package and pinned revision before opening another review. |
-| `apply_invalid` (400), `apply_rejected`                        | The request was rejected. Check the selection mode and referenced items in a new review. |
-| `package_limit_exceeded` (413)                                 | The package or transaction is too large. Ask the package owner to reduce it; don't split or retry the apply. |
-| `preview_failed`, `connection_failed`, `readback_failed`       | If `retryable` is `true`, try again in a moment. A failed read never retries an apply.                                        |
-| `merge_runtime_missing` | YAML merge needs the .NET 10 SDK and the plugin's locked Object Model packages. With the user's agreement, call `prepare_upgrade_merge_tools`. |
+| `preview_failed`, `connection_failed`, `readback_failed`       | If `retryable` is `true`, try again in a moment. Show `details.requestId` and `details.correlationId` when present so the package owner can trace the failure. |
+| `apply_unavailable`                                            | Updating from the plugin isn't available yet. Nothing changed; don't look for another way to apply. |
 | `dependencies_missing` | Restart the plugin through its `uv` launch command to provision its own Python dependencies. |
 | `storage_unavailable`, `workspace_required`, `internal_error`  | Show the message and stop.                                                                                                    |
-
-A 200 can mean the target revision was already applied; report the readback
-result rather than claiming this attempt made the changes. A 500 can mean
-malformed package content or an unexpected server error. After an apply, use
-**Uncertain results** if readback didn't confirm the outcome; don't resubmit.
 
 ## Command-line fallback
 
@@ -200,29 +177,22 @@ not the workspace. Prefix each command below with:
 `uv run --python 3.12 --script <plugin-folder>/server/server.py --cli`.
 Each command prints JSON with the same fields as the tools.
 
-1. `open` reads the review and
-   writes each mergeable conflict's `maker`, `template` and editable `merged`
-   files under the private per-user data directory's `.local/starter-package-upgrades/<sessionId>/`.
-2. The maker edits the `merged` files they want to use. Write a decisions JSON
-   list in that same folder, one entry per conflict:
-   `{"selectionId": "...", "resolution": "KeepMaker"}`, or
-   `{"selectionId": "...", "resolution": "UseCustom", "mergedFile": "<absolute path to merged file>"}`.
+1. `open` reads the review, with each conflict's two versions as JSON.
+2. Write a decisions JSON list, one entry per conflict:
+   `{"selectionId": "...", "resolution": "KeepMaker"}` or
+   `{"selectionId": "...", "resolution": "TakeTemplate"}`.
 3. `review --session-id <id> --decisions <file>`
-   returns the summary. Show it and get explicit confirmation.
-4. `apply --review-id <id> --yes`
-   applies it once, only after confirmation.
-5. For an uncertain result, run
-   `reconcile`. Only after the
-   maker checks the agent and asks to dismiss, run
-   `dismiss --yes`.
+   returns the summary. Show it; nothing in the agent changes.
+4. For an uncertain result left by an earlier version, run `reconcile`. Only
+   after the maker checks the agent and asks to dismiss, run `dismiss --yes`.
 
 ## Rules
 
 - Never invent a `sessionId`, `reviewId`, `selectionId`, version, status or
   result.
-- Never apply without the maker's explicit confirmation of the current summary.
-- Never call apply twice for the same upgrade, and never retry it after an
-  error or uncertain result.
+- Applying isn't available yet. Never claim the agent was updated, and never
+  look for another way to change it.
+- Never retry an earlier apply after an error or uncertain result.
 - Never choose a resolution for the maker. Recommend only when asked.
 - Don't drive the same review from chat and the panel at once.
 - Don't describe the upgrade as published or live; it changes the draft only.

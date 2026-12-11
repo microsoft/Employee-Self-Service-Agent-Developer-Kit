@@ -91,15 +91,8 @@ def _who_can_sign_in(settings: RemoteSettings) -> str:
 
 
 def banner(
-    settings: RemoteSettings, *, root: Path, notice: str | None, merge_ready: bool, dotnet_found: bool,
-    codespace_name: str | None = None,
+    settings: RemoteSettings, *, root: Path, notice: str | None, codespace_name: str | None = None,
 ) -> str:
-    if merge_ready:
-        merge = "Ready"
-    elif dotnet_found:
-        merge = "Not installed. The app can install them when you agree."
-    else:
-        merge = "Not installed. YAML merges need the .NET 10 SDK."
     sign_in_port = settings.sign_in_port
     lines = [
         "",
@@ -110,7 +103,6 @@ def banner(
         f"  Sign-in port     {sign_in_port}. Keep it private; forward it to the same port on your computer.",
         f"  Who can sign in  {_who_can_sign_in(settings)}",
         f"  State folder     {root}",
-        f"  Merge tools      {merge}",
     ]
     if notice in _STORAGE_NOTICES:
         lines += ["", f"  Note: {_STORAGE_NOTICES[notice]}"]
@@ -200,7 +192,6 @@ def main(argv: list[str], server_module: ModuleType) -> int:
     notice = storage_notice()
     codespace_name = os.environ.get("CODESPACE_NAME", "").strip() or None
 
-    from starter_package_upgrades.object_model_packages import assembly_paths, dotnet_executable
     from starter_package_upgrades.remote.app import build_app
 
     connections = ConnectionRegistry(
@@ -236,10 +227,7 @@ def main(argv: list[str], server_module: ModuleType) -> int:
         print(f"port_in_use: Sign-in port {settings.sign_in_port} couldn't be opened. Pass --sign-in-port.",
               file=sys.stderr)
         return 2
-    print(banner(
-        settings, root=root, notice=notice, merge_ready=all(path.is_file() for path in assembly_paths(root)),
-        dotnet_found=dotnet_executable() is not None, codespace_name=codespace_name,
-    ), file=sys.stderr, flush=True)
+    print(banner(settings, root=root, notice=notice, codespace_name=codespace_name), file=sys.stderr, flush=True)
     try:
         server.run()
     except KeyboardInterrupt:

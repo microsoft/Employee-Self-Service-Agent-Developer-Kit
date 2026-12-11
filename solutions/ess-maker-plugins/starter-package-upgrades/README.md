@@ -5,6 +5,13 @@ workspace, shared scripts, or other skills are required.** This directory is the
 actual plugin, not a template. Its Python runtime, connection skill, upgrade
 skill, and offline MCP App travel together.
 
+**This release previews and reviews upgrades; it doesn't apply them.** You can
+see the update, compare each conflict side by side and choose a version, and
+see the summary of what the update would do. **Update agent** stays off, and
+nothing changes your agent. Applying is a one-line switch
+(`server/starter_package_upgrades/release.py`) that turns on once the apply
+request is verified end to end.
+
 ## Install
 
 Prerequisites: [uv](https://docs.astral.sh/uv/getting-started/installation/) on the
@@ -82,8 +89,7 @@ Add `--engine copilot` or `--engine claude` to limit the plugin to one engine.
 
 **GitHub Codespaces**
 
-The ESS ADK dev container installs uv and the .NET 10 SDK. In the codespace
-terminal, run the GitHub Copilot or Claude Code commands above. Sign-in opens
+The ESS ADK dev container installs uv. In the codespace terminal, run the GitHub Copilot or Claude Code commands above. Sign-in opens
 a browser through VS Code's forwarded localhost port. Codespaces has no OS
 credential store, so tokens use the owner-only file described below.
 
@@ -92,7 +98,7 @@ Cowork, and Microsoft 365 Copilot Chat. They need a remote MCP server. The
 [remote mode preview](#remote-mode-preview) serves this plugin from your own
 codespace for them, but it hasn't been validated with those apps yet.
 
-Inline display of the merge workspace depends on the host's MCP Apps support.
+Inline display of the review panel depends on the host's MCP Apps support.
 Every host can use the chat and CLI fallback described below.
 
 Install only one registration of the `ess-starter-package-upgrades` server.
@@ -107,26 +113,19 @@ Ask the assistant to connect for a starter package upgrade. The plugin:
 3. Lists agents, shows eligibility, and asks you to choose an ALM-enrolled Dev agent.
 4. Loads Preview and shows the package revision, automatic changes, conflicts,
    removals, and action-required items returned by the service.
-5. Requires a reviewed choice for every conflict: **KeepMaker**, **TakeTemplate**,
-   or explicitly saved **UseCustom** merged content.
-6. Stages the complete review and applies only after explicit confirmation.
+5. Requires a choice for every conflict: **KeepMaker** or **TakeTemplate**.
+6. Shows the summary of what the update would do. Applying isn't available yet.
 
-An explicitly empty Preview conflicts array is the only clean-upgrade path.
-Clean changes still require confirmation. The three-pane merge workspace keeps
-both sources read-only and the merged result editable, follows host light/dark
-themes, and uses the available host viewport.
-
-For canonical topic/instructions YAML merging, install the **.NET 10 SDK**
-matching the Python process architecture and ask to prepare the merge tools
-(`prepare_upgrade_merge_tools`, or CLI `prepare-merge`). This restores the
-plugin's locked, versioned Object Model packages from public NuGet into the
-private user data directory. It does not use the ADK's packages. If preparation
-is unavailable, the tool reports which custom merges are unavailable;
-KeepMaker/TakeTemplate remain usable. It never substitutes an approximate YAML
-converter.
+An explicitly empty Preview conflicts array is the only clean-upgrade path. The
+comparison shows both versions read only: YAML for topics, connection
+references and environment variables, and text for instructions. The panel
+converts the service's JSON for display only; no .NET or Object Model packages
+are needed. Combining both versions into a custom merge isn't available yet. The
+panel follows the host's light or dark theme, keeps inline views within the
+host's height limit, and opens the review full screen where the host offers it.
 
 The tenant must allow the delegated public-client sign-in/scopes, and the maker
-needs environment access, agent editor rights, and write permission for apply.
+needs environment access and agent editor rights.
 The starter-package capability and API contract must be deployed for that target.
 An install does not enable a feature flag, grant consent, or establish customer
 rollout. The default service ring is `prod`, distinct from the agent's Dev realm.
@@ -155,15 +154,13 @@ Tokens are cached in the first available store:
 
 Tokens are never written to a plaintext file outside Codespaces. Remote mode keeps
 each connection's tokens in memory only; see [Remote mode](#remote-mode-preview).
-Reviews/merge text are private local files and may contain agent content.
+Reviews are private local files and may contain agent content.
 Protect the entire data directory.
 
 Account/target changes invalidate earlier reviews, including switching away and
-back. A stale preview (412) discards choices, custom text, and confirmation.
-An uncertain apply is recorded before submission and blocks another attempt.
-Use readback reconciliation; **never retry apply blindly**. A target revision
-alone does not prove the intended custom payload landed. Upgrades change the
-draft, not the published agent.
+back. An uncertain apply from an earlier version is recorded and blocks new
+reviews until `check` (CLI `reconcile`) or `dismiss` settles it; **never retry
+an apply blindly**. Upgrades change the draft, not the published agent.
 
 ## Non-UI fallback
 
@@ -179,14 +176,12 @@ uv run --python 3.12 --script <plugin-folder>/server/server.py --cli agents
 uv run --python 3.12 --script <plugin-folder>/server/server.py --cli select-agent --agent-id ID
 uv run --python 3.12 --script <plugin-folder>/server/server.py --cli open
 uv run --python 3.12 --script <plugin-folder>/server/server.py --cli review --session-id ID --decisions decisions.json
-uv run --python 3.12 --script <plugin-folder>/server/server.py --cli apply --review-id ID --yes
 uv run --python 3.12 --script <plugin-folder>/server/server.py --cli reconcile
 ```
 
-`open` returns private maker/template/merged file paths for mergeable conflicts.
-The decisions JSON accepts `mergedFile` for UseCustom, relative to the data
-directory or absolute. `--yes` is allowed only after the user confirms the staged
-review. It is not an instruction to apply without asking.
+`open` returns each conflict's two versions as JSON. The decisions JSON is a
+list of `{"selectionId": "...", "resolution": "KeepMaker"}` or `"TakeTemplate"`
+entries, one per conflict. `review` returns the summary without changing the agent.
 
 ## Remote mode (preview)
 
@@ -260,9 +255,9 @@ What protects you:
   connection out.
 - The terminal lists each connection, sign-in (by account) and tool call. It
   never shows sign-in links, tokens or connection IDs.
-- Applying an upgrade still needs your explicit confirmation in chat. Reviews are
-  deleted when their connection ends. An uncertain apply blocks every connection
-  from applying to that agent until it's reconciled.
+- Applying isn't available in this release. Reviews are deleted when their
+  connection ends. An uncertain apply from an earlier version blocks every
+  connection's reviews for that agent until it's reconciled.
 - Limits: 10 connections at a time; 5 sign-ins waiting at once and 10 started per
   minute. A sign-in link works once, for 10 minutes.
 

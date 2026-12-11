@@ -7,12 +7,12 @@ import {
 import { defaultKeymap } from "@codemirror/commands";
 import { yaml } from "@codemirror/lang-yaml";
 import { defineLanguageFacet, Language, LanguageSupport, syntaxHighlighting } from "@codemirror/language";
-import { MergeView } from "@codemirror/merge";
+import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
-import { activeDifference, mountResult } from "./merge-workspace.js";
+import { projectDocument } from "./projection.js";
 
 const TOOLS = {
   open: "open_starter_package_upgrade",
@@ -25,6 +25,12 @@ const TOOLS = {
 const LONG_TIMEOUT = 10 * 60 * 1000;
 const SHORT_TIMEOUT = 2 * 60 * 1000;
 const LOAD_HINT_DELAY = 90 * 1000;
+// Hosts such as Microsoft 365 Copilot never show an inline view taller than this.
+const INLINE_MAX_HEIGHT = 640;
+// Screens that need the room of full screen when the host offers it.
+const ROOMY_SCREENS = ["review", "editor", "confirm"];
+// Below this width the comparison shows one unified diff instead of two side-by-side panes.
+const NARROW_WIDTH = 560;
 
 // Failures that leave the current preview unusable; the maker needs a fresh preview.
 const NEW_REVIEW_CODES = new Set([
@@ -67,22 +73,6 @@ const NOT_APPLIED_CODES = new Set([
 const IN_FLIGHT_STATUSES = new Set(["apply_pending", "apply_in_progress"]);
 const UNCERTAIN_STATUSES = new Set(["unknown", "unconfirmed", "lost", ...IN_FLIGHT_STATUSES]);
 
-const KIND_LABELS = {
-  topic: "Topic",
-  instructions: "Instructions",
-  connectionReference: "Connection reference",
-  environmentVariable: "Environment variable",
-  component: "Component",
-};
-
-const CONFLICT_LABELS = {
-  BothModified: "Changed in both",
-  ModifiedInBoth: "Changed in both",
-  MakerAdded: "Maker addition",
-  DeletedInPackage: "Removed in template",
-  DeletesNestedContent: "Removal affects nested content",
-};
-
 const CHECK_LABELS = {
   matches: "Matches your choice",
   differs: "Differs from your choice",
@@ -97,6 +87,7 @@ const state = {
   pendingChoices: new Map(),
   index: 0,
   group: null,
+  fromSummary: false,
   collapsed: false,
   review: null,
   expiresAt: 0,
@@ -120,7 +111,7 @@ const app = new App({ name: "Starter package upgrade review", version: "1.0.0" }
   { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: false });
 
 let mergeView = null;
-let workspace = null;
+let unifiedView = null;
 const editorTheme = new Compartment();
 const mergeTheme = dark => EditorView.theme({}, { dark });
 let countdownTimer = null;
@@ -175,15 +166,10 @@ function itemName(item) {
   return item?.displayName || item?.schemaName || item?.selectionId || "Item";
 }
 
-function kindLabel(kind) {
-  return KIND_LABELS[kind] || KIND_LABELS.component;
-}
-
 function resolutionLabel(resolution, entry) {
-  if (resolution === "KeepMaker") return "Keep yours";
-  if (resolution === "TakeTemplate") return entry?.templateDeleted ? "Remove it" : "Take template";
-  if (resolution === "UseCustom") return "Merge manually";
-  return resolution || "No choice yet";
+  if (resolution === "KeepMaker") return "Your version";
+  if (resolution === "TakeTemplate") return entry?.templateDeleted ? "Template version (removes it)" : "Template version";
+  return resolution || "No version selected";
 }
 
 function canCallTools() {
@@ -270,18 +256,19 @@ function fallbackEntry(item) {
     maker: null,
     template: null,
     templateDeleted: ["DeletedInPackage", "DeletesNestedContent"].includes(item.conflictType),
-    customAllowed: false,
-    reasonMessage: "A side-by-side view isn't available for this item.",
+    reasonMessage: "A side-by-side view isn't available for this item. You can still keep your version or use the template version.",
   };
 }
 
 function loadView(data) {
   const documents = new Map((data.documents || []).map((doc) => [String(doc.selectionId).toLowerCase(), doc]));
   state.view = data;
-  state.entries = (data.upgrade.conflicts || []).map((item) => ({
-    ...item, ...(documents.get(String(item.selectionId).toLowerCase()) || fallbackEntry(item)),
-  }));
+  state.entries = (data.upgrade.conflicts || []).map((item) => {
+    const doc = documents.get(String(item.selectionId).toLowerCase());
+    return { ...item, ...(doc ? { ...doc, ...projectDocument(doc) } : fallbackEntry(item)) };
+  });
   state.group = null;
+  state.fromSummary = false;
   state.decisions = new Map();
   state.pendingChoices.clear();
   state.index = 0;
@@ -354,31 +341,42 @@ function pendingChoice(entry) {
   return state.pendingChoices.get(entry.selectionId) || currentDecision(entry);
 }
 
-function confirmChoice(entry) {
+async function confirmChoice(entry) {
   const choice = pendingChoice(entry);
   if (!choice) return;
+  const changed = currentDecision(entry)?.resolution !== choice.resolution;
   state.decisions.set(entry.selectionId, choice);
   state.pendingChoices.delete(entry.selectionId);
-  state.review = null;
   state.reviewError = null;
+  const message = `${itemName(entry)}: ${resolutionLabel(choice.resolution, entry)} selected.`;
+  if (state.fromSummary && state.review) {
+    // A changed choice invalidates the reviewed summary, so check the choices again.
+    if (changed) {
+      state.review = null;
+      await submitReview();
+    } else {
+      setScreen("confirm");
+    }
+    announce(message);
+    return;
+  }
+  state.review = null;
   setScreen("review");
-  announce(`${itemName(entry)}: ${resolutionLabel(choice.resolution, entry)}.`);
+  announce(message);
 }
 
-function selectEntry(index, focusDetail = true) {
+function selectEntry(index, { focus = true, fromSummary = state.fromSummary } = {}) {
   state.index = index;
+  state.fromSummary = fromSummary;
   state.group = componentGroup(state.entries[index]);
   setScreen("editor");
-  document.getElementById(`conflict-${index}`)?.scrollIntoView({ block: "nearest", container: "nearest" });
-  if (focusDetail) document.getElementById("detail-heading")?.focus();
+  if (focus) document.getElementById("detail-heading")?.focus();
 }
 
 function decisionsPayload() {
   return state.entries.map((entry) => {
     const decision = currentDecision(entry);
-    const item = { selectionId: entry.selectionId, resolution: decision.resolution };
-    if (decision.resolution === "UseCustom") item.mergedText = decision.draft.text;
-    return item;
+    return { selectionId: entry.selectionId, resolution: decision.resolution };
   });
 }
 
@@ -415,13 +413,7 @@ async function submitReview() {
   setBusy(false);
   if (!parsed.ok) {
     state.reviewError = parsed.error;
-    const selectionId = parsed.error.details?.selectionId;
-    const index = selectionId ? state.entries.findIndex((entry) => entry.selectionId === selectionId) : -1;
-    if (index >= 0) {
-      state.index = index;
-      state.group = componentGroup(state.entries[index]);
-    }
-    setScreen(index >= 0 ? "editor" : "review");
+    setScreen("review");
     announce(parsed.error.message);
     return;
   }
@@ -432,8 +424,12 @@ async function submitReview() {
   setScreen("confirm");
 }
 
+function applyAvailable() {
+  return state.review?.applyAvailable === true;
+}
+
 async function applyUpgrade() {
-  if (!state.review?.reviewId || state.reviewExpired) return;
+  if (!applyAvailable() || !state.review?.reviewId || state.reviewExpired) return;
   if (remainingSeconds() === 0) {
     state.reviewExpired = true;
     stopCountdown();
@@ -548,15 +544,18 @@ function startCountdown() {
   }, 1000);
 }
 
-// ----- merge editor -----------------------------------------------------------
+// ----- read-only comparison ---------------------------------------------------
 
 function destroyMerge() {
-  workspace?.editor.destroy();
-  workspace = null;
-  if (mergeView) {
-    mergeView.destroy();
-    mergeView = null;
-  }
+  mergeView?.destroy();
+  unifiedView?.destroy();
+  mergeView = null;
+  unifiedView = null;
+}
+
+function editorViews() {
+  if (mergeView) return [mergeView.a, mergeView.b];
+  return unifiedView ? [unifiedView] : [];
 }
 
 // Highlighting only: @codemirror/lang-markdown would also bundle the HTML, CSS and JavaScript grammars.
@@ -578,53 +577,159 @@ function mountMerge(host, entry) {
     languageFor(entry),
     EditorView.lineWrapping,
     editorTheme.of(mergeTheme(state.dark)),
-    activeDifference,
   ];
-  const source = (doc, label) => ({ doc, extensions: [...shared, EditorState.readOnly.of(true),
-    EditorView.editable.of(false), keymap.of(defaultKeymap), EditorView.contentAttributes.of({
-      tabindex: "0", role: "textbox", "aria-label": label, "aria-readonly": "true",
-    })] });
+  const readOnly = (label) => [EditorState.readOnly.of(true), EditorView.editable.of(false), keymap.of(defaultKeymap),
+    EditorView.contentAttributes.of({ tabindex: "0", role: "textbox", "aria-label": label, "aria-readonly": "true" })];
+  if (root.hasAttribute("data-narrow")) {
+    unifiedView = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: entry.template ?? "",
+        extensions: [
+          ...shared,
+          ...readOnly(`Changes from your version to the template version of ${name}. Read only.`),
+          unifiedMergeView({
+            original: entry.maker ?? "",
+            mergeControls: false,
+            gutter: true,
+            highlightChanges: true,
+            collapseUnchanged: { margin: 3, minSize: 6 },
+          }),
+        ],
+      }),
+    });
+    return;
+  }
+  const source = (doc, label) => ({ doc, extensions: [...shared, ...readOnly(label)] });
   mergeView = new MergeView({
     a: source(entry.maker ?? "", `Your version of ${name}. Read only.`),
     b: source(entry.template ?? "", `Template version of ${name}. Read only.`),
     parent: host,
     highlightChanges: true,
     gutter: true,
-    collapseUnchanged: state.screen === "merge" ? undefined : { margin: 3, minSize: 6 },
+    collapseUnchanged: { margin: 3, minSize: 6 },
   });
-  if (state.screen === "merge") {
-    workspace = mountResult({ sources: mergeView, parent: document.getElementById("result-editor"),
-      extensions: shared, label: `Merged result for ${name}. Editable.`, draft: pendingChoice(entry)?.draft,
-      onProgress: updateMergeProgress });
+}
+
+function enterReview() {
+  setScreen("review");
+  requestDisplayMode("fullscreen");
+}
+
+// ----- display mode -------------------------------------------------------------
+
+let fullscreenRefused = false;
+let modeRequestPending = false;
+
+function isFullscreen() {
+  return app.getHostContext()?.displayMode === "fullscreen";
+}
+
+function canFullscreen() {
+  if (!app.getHostCapabilities() || fullscreenRefused) return false;
+  const modes = app.getHostContext()?.availableDisplayModes;
+  // Ask unless the host lists its modes without full screen; a refusal hides the option.
+  return !Array.isArray(modes) || modes.includes("fullscreen");
+}
+
+async function requestDisplayMode(mode) {
+  if (modeRequestPending || (mode === "fullscreen" ? isFullscreen() || !canFullscreen() : !isFullscreen())) return;
+  modeRequestPending = true;
+  try {
+    const result = await app.requestDisplayMode({ mode });
+    if (mode === "fullscreen" && result?.mode && result.mode !== "fullscreen") fullscreenRefused = true;
+  } catch (error) {
+    if (mode === "fullscreen") fullscreenRefused = true;
+    console.warn(`The host didn't switch to ${mode}. Keeping the current layout.`, error);
+  } finally {
+    modeRequestPending = false;
+    syncDisplayModeButton();
   }
 }
 
-function openMerge() {
-  setScreen("merge");
-  const ctx = app.getHostContext();
-  if (ctx?.displayMode !== "fullscreen" && ctx?.availableDisplayModes?.includes("fullscreen")) {
-    app.requestDisplayMode({ mode: "fullscreen" }).catch(error => console.warn("Using the available merge viewport.", error));
-  }
+function displayModeIcon(full) {
+  return icon(full ? "M6 2v4H2m8-4v4h4m0 4h-4v4m-4 0v-4H2" : "M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4");
+}
+
+function syncDisplayModeButton() {
+  const control = document.getElementById("display-mode");
+  if (!control) return;
+  const full = isFullscreen();
+  control.hidden = !full && !canFullscreen();
+  const label = full ? "Exit full screen" : "Full screen";
+  control.setAttribute("aria-label", label);
+  control.title = label;
+  control.replaceChildren(displayModeIcon(full));
+}
+
+function displayModeButton() {
+  return el("button", { class: "icon-button", id: "display-mode", type: "button", hidden: true, disabled: state.busy,
+    onclick: () => requestDisplayMode(isFullscreen() ? "inline" : "fullscreen") });
 }
 
 // ----- rendering --------------------------------------------------------------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICONS = {
+  close: "M4 4l8 8M12 4l-8 8",
+  back: "M13 8H3m4.5-4.5L3 8l4.5 4.5",
+  chevron: "M6 3.5 10.5 8 6 12.5",
+  check: "M3 8.5 6.5 12 13 4.5",
+};
+
+function icon(path) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "icon");
+  const line = document.createElementNS(SVG_NS, "path");
+  line.setAttribute("d", path);
+  svg.append(line);
+  return svg;
+}
+
+// Two package layers with an incoming arrow. Drawn here, so the bundle loads no image.
+function illustration() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 96 96");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "illustration");
+  svg.innerHTML =
+    '<defs><linearGradient id="update-arrow" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#f59f45"/><stop offset=".55" stop-color="#e2487d"/><stop offset="1" stop-color="#7656ec"/>' +
+    "</linearGradient></defs>" +
+    '<path class="layer-left" d="M14 58 48 73v9L14 67Z"/><path class="layer-right" d="M48 73 82 58v9L48 82Z"/>' +
+    '<path class="layer-face" d="M48 43 82 58 48 73 14 58Z"/>' +
+    '<path class="layer-left" d="M14 36 48 51v7L14 43Z"/><path class="layer-right" d="M48 51 82 36v7L48 58Z"/>' +
+    '<path class="layer-face top" d="M48 21 82 36 48 51 14 36Z"/>' +
+    '<path class="arrow" stroke="url(#update-arrow)" d="M48 8v32M37 29l11 11 11-11"/>';
+  return svg;
+}
 
 function heading(text) {
   return el("h1", { id: "screen-heading", tabindex: "-1" }, text);
 }
 
-function header(title, onClose = closePanel, closeLabel = "Close update dialog") {
+function header(title) {
   return el(
     "header",
     { class: "header" },
     heading(title),
-    el("button", { class: "close", type: "button", "aria-label": closeLabel, disabled: state.busy, onclick: onClose }, "×"),
+    el("div", { class: "header-actions" },
+      displayModeButton(),
+      el("button", { class: "icon-button", type: "button", "aria-label": "Close update dialog", title: "Close update dialog",
+        disabled: state.busy, onclick: closePanel }, icon(ICONS.close))),
   );
+}
+
+function lead(text, id) {
+  return el("p", { class: "lead", id }, text);
 }
 
 function closePanel() {
   state.collapsed = true;
   render();
+  requestDisplayMode("inline");
 }
 
 function postponeUpdate() {
@@ -632,14 +737,26 @@ function postponeUpdate() {
   state.refreshingStale = false;
   state.collapsed = true;
   setScreen("available");
+  requestDisplayMode("inline");
 }
 
 function agentName() {
   return state.view?.target?.agentDisplayName || state.view?.target?.agentSchemaName || state.view?.upgrade?.packageId || "Agent";
 }
 
+function formatVersion(version) {
+  return /^\d/.test(version) ? `v${version}` : version;
+}
+
 function versionText(upgrade, side) {
-  return upgrade?.[`${side}Version`] || (upgrade?.[`${side}Revision`] ? `revision ${upgrade[`${side}Revision`]}` : "");
+  const version = upgrade?.[`${side}Version`];
+  if (version) return formatVersion(version);
+  const revision = upgrade?.[`${side}Revision`];
+  return revision ? `revision ${revision}` : "";
+}
+
+function targetVersion() {
+  return versionText(state.review?.summary, "target") || versionText(state.view?.upgrade, "target");
 }
 
 function componentGroup(item) {
@@ -657,38 +774,42 @@ function panelFooter(...actions) {
   return el("div", { class: "actions footer" }, actions);
 }
 
-function packageBody(...content) {
-  const ns = "http://www.w3.org/2000/svg";
-  const icon = document.createElementNS(ns, "svg");
-  icon.setAttribute("viewBox", "0 0 32 32");
-  const box = document.createElementNS(ns, "path");
-  box.setAttribute("d", "m3 13 13 6 13-6v10l-13 6-13-6Zm0 0 6-3m20 3-6-3m-7 9v10m0-26v11m-4-4 4 4 4-4");
-  icon.append(box);
-  return el("div", { class: "package-body" },
-    el("span", { class: "package-mark", "aria-hidden": "true" }, icon),
-    el("div", { class: "package-copy" }, content));
+function dialogBody(...content) {
+  return el("div", { class: "dialog-body" }, illustration(), el("div", { class: "dialog-copy" }, content));
 }
 
-function updateInventory(upgrade, expanded = false) {
+function updateInventory(upgrade, { expanded = false, setupTitle } = {}) {
   return [
-    cleanItemsBlock(upgrade.cleanItems, expanded),
-    actionRequiredBlock(upgrade.actionRequired),
+    cleanItemsBlock(upgrade?.cleanItems, expanded),
+    actionRequiredBlock(upgrade?.actionRequired, setupTitle),
   ];
+}
+
+function highlights(upgrade) {
+  const clean = upgrade.cleanItems?.length || 0;
+  const conflicts = upgrade.conflicts.length;
+  const setup = upgrade.actionRequired?.length || 0;
+  return [
+    clean ? `${plural(clean, "change")} ${clean === 1 ? "applies" : "apply"} automatically.` : null,
+    conflicts
+      ? `${plural(conflicts, "change")} ${conflicts === 1 ? "conflicts" : "conflict"} with your customizations and ${conflicts === 1 ? "needs" : "need"} your choice.`
+      : "No changes conflict with your customizations.",
+    setup ? `${plural(setup, "item")} ${setup === 1 ? "needs" : "need"} setup after updating.` : null,
+  ].filter(Boolean);
 }
 
 function renderAvailable() {
   const u = state.view.upgrade;
   const current = versionText(u, "current"), target = versionText(u, "target");
+  let intro = "A starter package update is available for this agent.";
+  if (target) intro = current ? `This agent is running ${current}. Here's what's new in ${target}.` : `Here's what's new in ${target}.`;
   return [
-    header(`${agentName()}${target ? ` · ${target}` : ""} update available`),
-    packageBody(
-      el("p", {}, current ? `Your agent currently uses ${current}.` : "A starter package update is available for this agent."),
-      el("h2", {}, "Update highlights"),
-      el("ul", { class: "highlights" },
-        el("li", {}, plural(u.cleanItems?.length || 0, "automatic change")),
-        el("li", {}, plural(u.conflicts.length, "conflict")),
-        u.actionRequired?.length ? el("li", {}, plural(u.actionRequired.length, "setup step after updating", "setup steps after updating")) : null),
-      updateInventory(u),
+    header(target ? `${agentName()} ${target} is available` : `An update for ${agentName()} is available`),
+    dialogBody(
+      el("p", {}, intro),
+      el("h2", {}, "Update highlights:"),
+      el("ul", { class: "highlights" }, highlights(u).map((text) => el("li", {}, text))),
+      updateInventory(u, { setupTitle: "Setup needed after updating" }),
     ),
     hostToolsNotice(),
     panelFooter(button("Next", () => u.conflicts.length ? setScreen("conflicts-found") : submitReview(),
@@ -697,11 +818,15 @@ function renderAvailable() {
 }
 
 function renderConflictsFound() {
+  const target = versionText(state.view.upgrade, "target");
   return [
     header("Review conflicts before updating"),
-    packageBody(el("p", {}, `The preview found ${plural(state.entries.length, "conflict")} between your agent and the incoming template.`),
-      el("p", {}, "Choose which version to keep for each component. Nothing changes until you confirm the update.")),
-    panelFooter(button("Not now", postponeUpdate), button("Review conflicts", () => setScreen("review"), { kind: "primary" })),
+    dialogBody(
+      el("p", {}, `Some changes${target ? ` in ${target}` : ""} conflict with your agent's customizations. ` +
+        "Review each item and choose your version or the template version."),
+      el("p", {}, "Your choices won't be saved if you leave before updating your agent."),
+    ),
+    panelFooter(button("Not now", postponeUpdate), button("Review conflicts", enterReview, { kind: "primary" })),
   ];
 }
 
@@ -714,25 +839,31 @@ function notice(tone, title, ...body) {
   );
 }
 
-function errorNotice(error, title) {
+function fileList(error) {
   const files = error?.details?.files;
   const count = error?.details?.fileCount;
-  return notice(
-    "danger",
-    title,
-    el("p", {}, error?.message || "Something went wrong."),
-    Array.isArray(files) && files.length
-      ? el(
-          "div",
-          {},
-          el("ul", { class: "mono" }, files.map((file) => el("li", {}, file))),
-          typeof count === "number" && count > files.length
-            ? el("p", { class: "small" }, `…and ${plural(count - files.length, "more file")}.`)
-            : null,
-        )
+  if (!Array.isArray(files) || !files.length) return null;
+  return el(
+    "div",
+    {},
+    el("ul", { class: "mono" }, files.map((file) => el("li", {}, file))),
+    typeof count === "number" && count > files.length
+      ? el("p", { class: "small" }, `…and ${plural(count - files.length, "more file")}.`)
       : null,
-    error?.code ? el("p", { class: "small muted" }, `Code: ${error.code}`) : null,
   );
+}
+
+function errorReference(error) {
+  const parts = [
+    error?.code ? `Code: ${error.code}` : null,
+    error?.details?.requestId ? `Request ID: ${error.details.requestId}` : null,
+    error?.details?.correlationId ? `Correlation ID: ${error.details.correlationId}` : null,
+  ].filter(Boolean);
+  return parts.length ? el("p", { class: "small muted reference" }, parts.join(" · ")) : null;
+}
+
+function errorNotice(error, title) {
+  return notice("danger", title, el("p", {}, error?.message || "Something went wrong."), fileList(error), errorReference(error));
 }
 
 function hostToolsNotice() {
@@ -771,23 +902,24 @@ function cleanItemsBlock(items, open = false) {
   );
 }
 
-function actionRequiredBlock(items) {
+function actionRequiredBlock(items, title = "Additional setup required") {
   if (!items?.length) return null;
   return notice(
     "warning",
-    `After the upgrade (${items.length})`,
+    `${title} (${items.length})`,
     el("ul", {}, items.map((item) => el("li", {}, [item.displayName || item.schemaName, item.actionType, item.message].filter(Boolean).join(" · ") || itemName(item)))),
   );
 }
 
 function renderLoading() {
-  const children = [heading("Loading the upgrade review"), el("p", { class: "loading" }, state.refreshingStale
-    ? "The previous preview expired. Nothing was applied. Loading the latest components…"
-    : "Reading the upgrade preview. Nothing is applied yet.")];
+  const children = [heading("Loading the update"), el("p", { class: "loading" }, el("span", { class: "spinner", "aria-hidden": "true" }),
+    state.refreshingStale
+      ? "The previous preview expired. Nothing was applied. Loading the latest items…"
+      : "Reading the update preview. Nothing is applied yet.")];
   if (state.loadHint) {
     children.push(
-      el("p", { class: "muted" }, "The review is taking a while to arrive."),
-      el("div", { class: "actions" }, button("Load the review here", startNewReview, { kind: "primary", disabled: !canCallTools() })),
+      el("p", { class: "muted" }, "The update is taking a while to arrive."),
+      el("div", { class: "actions" }, button("Load the update here", startNewReview, { kind: "primary", disabled: !canCallTools() })),
     );
   }
   return children;
@@ -795,115 +927,130 @@ function renderLoading() {
 
 function renderEmpty() {
   return [
-    header("No upgrade needed"),
-    notice("success", null, el("p", {}, state.view?.message || "This agent already uses the latest starter package version.")),
+    header("Your agent is up to date"),
+    dialogBody(el("p", {}, state.view?.message || "This agent already uses the latest starter package version.")),
+    panelFooter(button("Close", closePanel, { kind: "primary" })),
   ];
+}
+
+function statusText(entry) {
+  const resolution = currentDecision(entry)?.resolution;
+  if (resolution === "KeepMaker") return "Your version selected";
+  if (resolution === "TakeTemplate") return entry.templateDeleted ? "Template version selected · removes this item" : "Template version selected";
+  return "No version selected";
+}
+
+function groupsOf() {
+  const groups = new Map();
+  state.entries.forEach((entry, index) => {
+    const key = componentGroup(entry);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+  });
+  return groups;
+}
+
+function groupNav(groups, selected, onSelect, { counts = true } = {}) {
+  return el("nav", { class: "groups", "aria-label": "Item types" }, [...groups].map(([key, indices], i) => {
+    const done = indices.filter((index) => currentDecision(state.entries[index])?.resolution).length;
+    return el("button", {
+      type: "button", id: `group-${i}`, "aria-pressed": String(key === selected), disabled: state.busy,
+      "aria-label": `${key}, ${done} of ${indices.length} decided`, onclick: () => onSelect(key),
+    }, el("span", {}, key), counts ? el("span", { class: "group-count", "aria-hidden": "true" }, String(indices.length)) : null);
+  }));
+}
+
+function conflictBrowser({ fromSummary = false } = {}) {
+  const groups = groupsOf();
+  const selected = groups.has(state.group) ? state.group : groups.keys().next().value;
+  return el("div", { class: "conflict-browser" },
+    groupNav(groups, selected, (key) => { state.group = key; render(); }),
+    el("ul", { class: "component-rows", "aria-label": selected }, groups.get(selected).map((index) => {
+      const entry = state.entries[index];
+      return el("li", {}, el("button", { type: "button", id: `item-${index}`, disabled: state.busy,
+        onclick: () => selectEntry(index, { fromSummary }) },
+      el("span", { class: "row-text" }, el("span", { class: "row-title" }, itemName(entry)),
+        el("span", { class: "row-status" }, statusText(entry))),
+      icon(ICONS.chevron)));
+    })));
 }
 
 function renderChoices(entry) {
   const choice = pendingChoice(entry);
   const options = [["KeepMaker", "Keep your version"], ["TakeTemplate", "Use template version"]];
-  const controls = options.map(([resolution, label]) => el("button", {
-    class: "btn", type: "button", id: `pick-${resolution}`, "aria-pressed": String(choice?.resolution === resolution),
-    onclick: () => { state.pendingChoices.set(entry.selectionId, { resolution }); render(); },
-  }, label));
-  if (entry.customAllowed && entry.maker != null && (entry.template != null || entry.templateDeleted)) {
-    controls.push(button("Open merge editor", openMerge, { id: "open-merge" }));
-  }
-  return el("div", { class: "actions choice-actions", role: "group", "aria-label": "Component resolution" }, controls);
+  return el("div", { class: "choice-actions", role: "group", "aria-label": `Version to use for ${itemName(entry)}` },
+    options.map(([resolution, label]) => {
+      const pressed = choice?.resolution === resolution;
+      return el("button", {
+        class: "chip", type: "button", id: `pick-${resolution}`, "aria-pressed": String(pressed), disabled: state.busy,
+        onclick: () => { state.pendingChoices.set(entry.selectionId, { resolution }); render(); },
+      }, pressed ? icon(ICONS.check) : null, label);
+    }));
 }
 
 function renderEditor(entry) {
   const hasTemplate = entry.template != null || entry.templateDeleted;
   if (entry.maker == null || !hasTemplate) return null;
+  const target = versionText(state.view.upgrade, "target");
+  const templateLabel = [entry.templateDeleted ? "Template version (removed)" : "Template version", target].filter(Boolean).join(" · ");
+  const unified = root.hasAttribute("data-narrow");
   const host = el("div", { class: "merge-host", id: "merge-host" });
-  const parts = [
-    el(
-      "div",
-      { class: "pane-headers", "aria-hidden": "true" },
-      el("div", { class: "pane-header" }, "Your version · Read-only"),
-      el("div", { class: "pane-header" }, [entry.templateDeleted ? "Template (removed)" : "Template version",
-        versionText(state.view.upgrade, "target"), "Read-only"].filter(Boolean).join(" · ")),
-    ),
-    host,
-  ];
-  return { node: el("div", { class: "merge-editor" }, parts), host };
+  const headers = unified
+    ? el("div", { class: "pane-headers" }, el("div", { class: "pane-header legend" },
+      el("span", { class: "legend-removed" }, "Your version"), el("span", { class: "legend-added" }, templateLabel)))
+    : el("div", { class: "pane-headers", "aria-hidden": "true" },
+      el("div", { class: "pane-header" }, "Your version"), el("div", { class: "pane-header" }, templateLabel));
+  return { node: el("div", { class: unified ? "merge-editor unified" : "merge-editor" }, headers, host), host };
+}
+
+function leaveComparison(group) {
+  const entry = state.entries[state.index];
+  state.pendingChoices.delete(entry.selectionId);
+  if (group) state.group = group;
+  setScreen(state.fromSummary && state.review ? "confirm" : "review");
 }
 
 function renderDetail(entry) {
   const children = [
-    el("h2", { id: "detail-heading", tabindex: "-1" }, itemName(entry)),
-    el(
-      "div",
-      { class: "detail-meta" },
-      el("span", { class: "badge" }, kindLabel(entry.kind)),
-      entry.conflictType ? el("span", { class: "badge" }, CONFLICT_LABELS[entry.conflictType] || entry.conflictType) : null,
-      entry.schemaName ? el("span", { class: "mono muted" }, entry.schemaName) : null,
-    ),
+    el("div", { class: "detail-header" },
+      el("button", { class: "icon-button", type: "button", id: "back-to-list", "aria-label": "Back to the list",
+        title: "Back to the list", disabled: state.busy, onclick: () => leaveComparison() }, icon(ICONS.back)),
+      el("h2", { id: "detail-heading", tabindex: "-1" }, itemName(entry)),
+      renderChoices(entry)),
   ];
-  if (entry.message) children.push(el("p", { class: "muted" }, entry.message));
-  if (state.reviewError?.details?.selectionId === entry.selectionId) {
-    children.push(errorNotice(state.reviewError, "Fix this merged result"));
-  }
+  if (entry.message) children.push(el("p", { class: "small muted" }, entry.message));
   if (entry.templateDeleted) {
-    children.push(notice("warning", "The template removes this item", el("p", {}, "Taking the template deletes it from your agent, including anything nested under it.")));
+    children.push(notice("warning", "The template removes this item", el("p", {}, "Using the template version deletes it from your agent, including anything nested under it.")));
   }
   if (entry.maker == null || (entry.template == null && !entry.templateDeleted)) {
     children.push(
       notice(
         "info",
         "Side-by-side view not available",
-        el("p", {}, entry.reasonMessage || "This item can't be shown side by side."),
-        el("p", {}, "You can still keep your version or take the template's."),
+        el("p", {}, entry.reasonMessage || "This item can't be shown side by side. You can still keep your version or use the template version."),
       ),
     );
-  } else if (!entry.customAllowed && entry.reasonMessage) {
-    children.push(el("p", { class: "small muted" }, `Manual merge isn't available: ${entry.reasonMessage}`));
-  }
-  children.push(renderChoices(entry));
-  if (pendingChoice(entry)?.resolution === "UseCustom") {
-    children.push(el("p", { class: "small" }, "Merged version selected. Confirm this choice to keep it."));
   }
   const editor = renderEditor(entry);
   if (editor) children.push(editor.node);
   return { node: el("section", { class: "detail", "aria-labelledby": "detail-heading" }, children), host: editor?.host };
 }
 
-function renderConflictList() {
-  return el(
-    "nav",
-    { "aria-label": "Conflicts" },
-    el(
-      "ol",
-      { class: "conflict-list" },
-      state.entries.map((entry, index) => {
-        const decision = currentDecision(entry);
-        const badge = decision?.resolution
-          ? el(
-              "span",
-              { class: decision.resolution === "UseCustom" ? "badge custom" : "badge done" },
-              resolutionLabel(decision.resolution, entry),
-            )
-          : el("span", { class: "badge" }, "Needs a choice");
-        return el(
-          "li",
-          {},
-          el(
-            "button",
-            {
-              type: "button",
-              id: `conflict-${index}`,
-              "aria-current": index === state.index ? "true" : null,
-              onclick: () => selectEntry(index),
-            },
-            el("span", { class: "conflict-name" }, itemName(entry)),
-            el("span", { class: "small muted" }, kindLabel(entry.kind)),
-            badge,
-          ),
-        );
-      }),
-    ),
-  );
+function renderComparison() {
+  const entry = state.entries[state.index];
+  const detail = renderDetail(entry);
+  const rail = el("aside", { class: "component-rail", "aria-label": "Upgrade components" },
+    groupNav(groupsOf(), componentGroup(entry), (key) => leaveComparison(key), { counts: false }),
+    el("div", { class: "component-picker" }, el("label", { for: "pick-component" }, "Component"),
+      el("select", { id: "pick-component", disabled: state.busy, onchange: (e) => selectEntry(e.target.selectedIndex, { focus: false }) },
+        state.entries.map((item, i) => el("option", { selected: i === state.index }, `${itemName(item)} · ${statusText(item)}`)))));
+  return { children: [
+    header("Review conflicts before updating"),
+    lead("Compare both versions, then choose which to use."),
+    el("div", { class: "layout" }, rail, detail.node),
+    panelFooter(button("Cancel", () => leaveComparison()),
+      button("Confirm choice", () => confirmChoice(entry), { kind: "primary", disabled: !pendingChoice(entry) })),
+  ], host: detail.host };
 }
 
 function renderReview() {
@@ -913,184 +1060,97 @@ function renderReview() {
   const children = [
     header(total ? "Review conflicts" : "Review the updated preview"),
     state.refreshingStale
-      ? notice("info", "The preview has changed", el("p", {}, "Nothing was applied. Review the latest components below. Previous choices haven't been carried over."))
+      ? notice("info", "The preview has changed", el("p", {}, "Nothing was applied. Review the latest items below. Previous choices haven't been carried over."))
       : null,
-    el("p", {}, total ? "Select an item to compare versions and choose what to use. Your agent won't change until you apply the update."
+    lead(total ? "Select an item to compare versions and choose what to use. Your agent won't change until you apply the update."
       : "No conflicts were found. Review the changes before updating your draft."),
     hostToolsNotice(),
   ];
   const reviewError = state.reviewError;
-  if (reviewError && reviewError.details?.selectionId === undefined) {
-    children.push(errorNotice(reviewError, "These choices couldn't be staged"));
+  if (reviewError) {
+    children.push(errorNotice(reviewError, "These choices couldn't be checked"));
     if (NEW_REVIEW_CODES.has(reviewError.code)) {
       children.push(el("div", { class: "actions" }, button("Start a new review", startNewReview, { kind: "primary" })));
     }
   }
-  if (total) {
-    const groups = new Map();
-    state.entries.forEach((entry, index) => {
-      const key = componentGroup(entry);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(index);
-    });
-    const selected = state.group || groups.keys().next().value;
-    children.push(el("div", { class: "conflict-browser" },
-      el("nav", { class: "groups", "aria-label": "Component types" }, [...groups].map(([key, indices], i) =>
-        el("button", { type: "button", id: `group-${i}`, "aria-pressed": String(key === selected),
-          onclick: () => { state.group = key; render(); } }, key, el("span", {}, String(indices.length))))),
-      el("ul", { class: "component-rows", "aria-label": selected }, groups.get(selected).map(index => {
-        const entry = state.entries[index];
-        const choice = currentDecision(entry)?.resolution;
-        return el("li", {}, el("button", { type: "button", id: `item-${index}`, onclick: () => selectEntry(index) },
-          el("span", {}, el("strong", {}, itemName(entry)), el("span", { class: "small muted" },
-            choice ? resolutionLabel(choice, entry) : "No version selected")),
-          el("span", { "aria-hidden": "true" }, "›")));
-      }))));
-  }
-  children.push(...updateInventory(upgrade, !total || state.refreshingStale), panelFooter(
-    total ? el("span", { id: "decision-progress", class: "small muted" }, `${decided} of ${total} decided`) : null,
-    el("span", { class: "spacer" }), button("Cancel", postponeUpdate),
+  if (total) children.push(conflictBrowser());
+  if (!total || state.refreshingStale) children.push(...updateInventory(upgrade, { expanded: true, setupTitle: "Setup needed after updating" }));
+  children.push(panelFooter(
+    total ? el("span", { id: "decision-progress", class: "visually-hidden" }, `${decided} of ${total} decided`) : null,
+    button("Cancel", postponeUpdate),
     button("Review changes", submitReview, { kind: "primary", disabled: decided < total || !canCallTools(),
       describedBy: total ? "decision-progress" : undefined })));
   return children;
 }
 
-function renderComparison() {
-  const entry = state.entries[state.index];
-  const detail = renderDetail(entry);
-  const cancel = () => { state.pendingChoices.delete(entry.selectionId); setScreen("review"); };
-  const rail = el("aside", { class: "component-rail", "aria-label": "Upgrade components" },
-    renderConflictList(),
-    el("div", { class: "component-picker" }, el("label", { for: "pick-component" }, "Component"),
-      el("select", { id: "pick-component", onchange: e => selectEntry(e.target.selectedIndex, false) },
-        state.entries.map((item, i) => el("option", { selected: i === state.index },
-          `${itemName(item)} · ${resolutionLabel(currentDecision(item)?.resolution, item)}`)))));
-  return { children: [
-    header("Review conflicts before updating", cancel, "Cancel choice and return to conflicts"),
-    el("p", {}, "Compare both versions, then choose which to use. To combine them, open the merge editor."),
-    el("div", { class: "layout" }, rail, detail.node),
-    panelFooter(el("span", { class: "small muted" }, `${decidedCount()} of ${state.entries.length} decided`),
-      el("span", { class: "spacer" }),
-      button("Cancel", cancel),
-      button("Confirm choice", () => confirmChoice(entry), { kind: "primary", disabled: !pendingChoice(entry) })),
-  ], host: detail.host };
-}
-
-function updateMergeProgress({ index, total, reviewed, manualOnly, hasText, choice, lines, flash }) {
-  const target = document.getElementById("merge-target");
-  const selected = choice || "";
-  target.setAttribute("aria-label", `For difference ${index + 1}${selected ? `, ${selected}` : ""}`);
-  const heading = document.getElementById("block-number");
-  heading.textContent = total ? `Difference ${index + 1} of ${total}${selected ? ` · ${selected}` : ""}` : "No text differences";
-  target.classList.remove("is-flashing");
-  if (flash) requestAnimationFrame(() => target.classList.add("is-flashing"));
-  document.getElementById("block-progress").textContent = manualOnly
-    ? `${lines} · Edited across block boundaries. Continue in the merged version or undo.`
-    : `${lines} · ${reviewed} of ${total} reviewed`;
-  for (const id of ["block-prev", "block-next"]) document.getElementById(id).disabled = total < 2;
-  for (const id of ["maker", "template", "both"]) {
-    const button = document.getElementById(`block-${id}`);
-    button.disabled = !total || !!manualOnly;
-    button.setAttribute("aria-pressed", String(selected === ({ maker: "Kept your version", template: "Used template version", both: "Kept both" })[id]));
-  }
-  document.getElementById("use-merged").disabled = reviewed !== total || !hasText;
-}
-
-function renderMergeWorkspace() {
-  const entry = state.entries[state.index];
-  const sources = renderEditor(entry);
-  const back = () => { setScreen("editor"); document.getElementById("open-merge")?.focus(); };
-  const arrow = (label, glyph, id, step) => el("button", {
-    type: "button", class: "btn", id, title: label, "aria-label": label, onclick: () => workspace.move(step),
-  }, glyph);
-  const toolbar = el("div", { class: "merge-target", id: "merge-target", role: "group", "aria-label": "For active difference" },
-    arrow("Previous difference", "↑", "block-prev", -1), arrow("Next unreviewed difference", "↓", "block-next", 1),
-    el("strong", { id: "block-number", "aria-live": "polite" }),
-    [["maker", "Keep your version"], ["template", "Use template version"], ["both", "Keep both"]].map(([side, label]) =>
-      button(label, () => workspace.choose(side), { id: `block-${side}`, describedBy: "block-progress" })));
-  return { host: sources.host, children: [
-    header(`Merge ${itemName(entry)}`, back, "Cancel merge and return to comparison"),
-    el("p", {}, "Review each highlighted difference. Keep your version, use the template, or keep both. You can edit the merged result below."),
-    toolbar,
-    el("div", { class: "merge-stack" }, sources.node,
-      el("section", { class: "result-pane", "aria-label": "Merged version" },
-        el("div", { class: "pane-header" }, "Your merged version · Editable"), el("div", { id: "result-editor" }))),
-    panelFooter(el("span", { class: "small muted", id: "block-progress", "aria-live": "polite" }),
-      el("span", { class: "spacer" }), button("Cancel", back),
-      button("Use merged version", () => {
-        state.pendingChoices.set(entry.selectionId, { resolution: "UseCustom", draft: workspace.snapshot() });
-        back();
-      }, { id: "use-merged", kind: "primary", disabled: true })),
-  ] };
-}
-
 function renderConfirm() {
-  const review = state.review;
-  const summary = review?.summary || {};
-  const entriesById = new Map(state.entries.map((entry) => [entry.selectionId, entry]));
-  const expired = state.reviewExpired || remainingSeconds() === 0;
-  const children = [
-    header(state.entries.length ? "Review your changes" : "Ready to update your agent"),
-    packageBody(el("p", {}, state.entries.length ? "Check your selections before applying the update."
-      : "No conflicts were found between this update and your agent's customizations."),
-      el("p", {}, [agentName(), [versionText(summary, "current"), versionText(summary, "target")].filter(Boolean).join(" → ")].filter(Boolean).join(" · ")),
-      el("p", {}, "Updating changes the draft in Copilot Studio. It does not publish the agent.")),
-  ];
-  if (summary.conflicts?.length) {
+  const summary = state.review?.summary || {};
+  const live = applyAvailable();
+  const expired = live && (state.reviewExpired || remainingSeconds() === 0);
+  const conflicts = state.entries.length > 0;
+  const target = targetVersion();
+  const children = [];
+  if (conflicts) {
     children.push(
-      el("h2", {}, `Your choices (${summary.conflicts.length})`),
-      itemTable(summary.conflicts, [
-        { label: "Item", value: (item) => itemName(item) },
-        { label: "Type", value: (item) => kindLabel(item.kind) },
-        { label: "Choice", value: (item) => {
-          const entry = entriesById.get(item.selectionId) || item;
-          return entry.templateDeleted && item.resolution === "TakeTemplate"
-            ? "Remove this item and its nested content" : resolutionLabel(item.resolution, entry);
-        } },
-      ]),
-    );
-  }
-  children.push(cleanItemsBlock(summary.cleanItems), actionRequiredBlock(summary.actionRequired));
-  if (expired) {
-    children.push(
-      notice("warning", "This confirmation expired", el("p", {}, "Review your choices again to get a fresh confirmation.")),
+      header("Review conflicts"),
+      lead("Review your selections. Select any item to change your choice before continuing."),
+      conflictBrowser({ fromSummary: true }),
+      updateInventory(summary),
     );
   } else {
     children.push(
-      el("p", { class: "small muted" }, "This confirmation expires in ", el("span", { id: "countdown" }, formatRemaining(remainingSeconds())), "."),
+      header("Ready to update your agent"),
+      dialogBody(
+        el("p", {}, `No conflicts were found between ${target || "this update"} and your agent's customizations. Your customizations will be preserved.`),
+        el("p", {}, "Updating changes your agent's draft in Copilot Studio. It doesn't publish the agent."),
+        updateInventory(summary),
+      ),
     );
   }
-  children.push(
-    el(
-      "div",
-      { class: "actions footer" },
-      state.entries.length ? button("Back", () => setScreen("review"), { id: "back-to-choices" }) : null,
-      el("span", { class: "spacer" }),
-      button("Not now", postponeUpdate),
-      expired
-        ? button("Review again", submitReview, { kind: "primary", id: "review-again", disabled: !canCallTools() })
-        : button("Update agent", applyUpgrade, { kind: "primary", id: "apply-upgrade", disabled: !canCallTools() }),
-    ),
-  );
+  if (!live) {
+    children.push(notice("info", "Updating from here isn't available yet",
+      el("p", { id: "apply-unavailable" }, "Your choices aren't saved, and nothing in your agent has changed.")));
+  } else if (expired) {
+    children.push(notice("warning", "This confirmation expired", el("p", {}, "Review your choices again to get a fresh confirmation.")));
+  }
+  children.push(panelFooter(
+    live && !expired
+      ? el("p", { class: "small muted countdown" }, "This confirmation expires in ", el("span", { id: "countdown" }, formatRemaining(remainingSeconds())), ".")
+      : null,
+    button(conflicts ? "Cancel" : "Not now", postponeUpdate),
+    expired
+      ? button("Review again", submitReview, { kind: "primary", id: "review-again", disabled: !canCallTools() })
+      : button("Update agent", applyUpgrade, { kind: "primary", id: "apply-upgrade", disabled: !live || !canCallTools(),
+        describedBy: live ? undefined : "apply-unavailable" }),
+  ));
   return children;
 }
 
+const PROGRESS_STEPS = ["Update prepared", "Applying changes to your agent", "Finishing the update"];
+const STEP_STATUS = { done: "done", active: "in progress", waiting: "not started" };
+
+function progressSteps(finished) {
+  return el("ol", { class: "progress-steps", "aria-label": "Update progress" }, PROGRESS_STEPS.map((label, i) => {
+    const status = finished || i === 0 ? "done" : i === 1 ? "active" : "waiting";
+    return el("li", { "data-status": status },
+      el("span", { class: "step-mark", "aria-hidden": "true" }, status === "done" ? icon(ICONS.check) : null),
+      el("span", {}, label, el("span", { class: "visually-hidden" }, ` (${STEP_STATUS[status]})`)));
+  }));
+}
+
 function renderApplying() {
-  const target = versionText(state.view.upgrade, "target");
+  const target = targetVersion();
   return [
     header(`Updating ${agentName()}${target ? ` to ${target}` : ""}`),
-    packageBody(el("p", {}, "Sending the reviewed update once and checking the draft. This can take a few minutes."),
-      progressSteps(false)),
-    panelFooter(button("Close", closePanel)),
+    dialogBody(
+      el("p", {}, "You can close this dialog while the update runs. Don't edit or publish this agent until it finishes."),
+      el("h2", {}, "Progress steps:"),
+      progressSteps(false),
+    ),
+    panelFooter(button("Close", closePanel, { kind: "primary" })),
   ];
 }
 
-function progressSteps(confirmed) {
-  return el("ol", { class: "progress-steps", "aria-label": "Update progress" },
-    ["Update prepared", confirmed ? "Update complete" : "Submitting and checking the update",
-      confirmed ? "Draft revision confirmed" : "Awaiting draft confirmation"].map((label, i) =>
-      el("li", {}, el("span", { class: confirmed || !i ? "step-done" : "muted", "aria-hidden": "true" }, confirmed || !i ? "✓" : i === 1 ? "◌" : "○"), label)));
-}
 function dismissSection() {
   return el(
     "section",
@@ -1156,16 +1216,21 @@ function renderResult() {
   const status = result.status;
   const children = [];
   if (status === "applied") {
-    const target = versionText(state.view?.upgrade, "target") || (result.targetRevision ? `revision ${result.targetRevision}` : "");
-    children.push(header(`${agentName()} updated${target ? ` to ${target}` : ""}`),
-      packageBody(el("p", {}, result.message || "The draft is on the reviewed revision."), progressSteps(true)),
-      actionRequiredBlock(result.actionRequired));
-    const setupSteps = new Set((result.actionRequired || []).map(item => item.message || `Finish setting up ${itemName(item)}.`));
-    const nextSteps = (result.nextSteps || []).filter(step => !setupSteps.has(step));
-    if (nextSteps.length) {
-      children.push(el("h2", {}, "Next steps"), el("ol", {}, nextSteps.map((step) => el("li", {}, step))));
-    }
-    children.push(itemChecksBlock(result), panelFooter(button("Close", closePanel, { kind: "primary" })));
+    const target = targetVersion() || (result.targetRevision ? `revision ${result.targetRevision}` : "");
+    const setupSteps = new Set((result.actionRequired || []).map((item) => item.message || `Finish setting up ${itemName(item)}.`));
+    const nextSteps = (result.nextSteps || []).filter((step) => !setupSteps.has(step));
+    children.push(
+      header(`${agentName()} updated${target ? ` to ${target}` : ""}`),
+      dialogBody(
+        el("p", {}, result.message || "Your agent's draft is on the reviewed version."),
+        el("h2", {}, "Progress steps:"),
+        progressSteps(true),
+        actionRequiredBlock(result.actionRequired),
+        nextSteps.length ? [el("h2", {}, "Next steps"), el("ol", {}, nextSteps.map((step) => el("li", {}, step)))] : null,
+      ),
+      itemChecksBlock(result),
+      panelFooter(button("Close", closePanel, { kind: "primary" })),
+    );
     return children;
   }
   if (UNCERTAIN_STATUSES.has(status)) {
@@ -1199,7 +1264,7 @@ function renderResult() {
     notice(status === "not_applied" ? "warning" : "info", null, el("p", {}, result.message || "")),
     itemChecksBlock(result),
     actionErrorBlock(),
-    el("div", { class: "actions" }, button("Start a new review", startNewReview, { kind: "primary", id: "new-review", disabled: !canCallTools() })),
+    panelFooter(button("Start a new review", startNewReview, { kind: "primary", id: "new-review", disabled: !canCallTools() })),
   );
   return children;
 }
@@ -1228,24 +1293,19 @@ function renderPending() {
 function renderError() {
   const error = state.error || {};
   const context = state.errorContext;
-  const title = context === "apply" ? "The upgrade wasn't applied" : "The upgrade review couldn't be loaded";
-  const children = [header(title), errorNotice(error, null), hostToolsNotice()];
-  const actions = [];
-  if (EXTERNAL_ACTION_CODES.has(error.code)) return children;
-  if (context === "apply" && !NEW_REVIEW_CODES.has(error.code) && state.view) {
-    actions.push(button("Back to choices", () => setScreen("review"), { id: "back-to-choices" }));
-  }
-  if (NEW_REVIEW_CODES.has(error.code) || error.retryable || (context === "open" && !error.httpStatus)) {
-    actions.push(
-      button(context === "open" ? "Reload preview" : "Start a new review", startNewReview, {
-        kind: "primary",
-        id: "new-review",
-        disabled: !canCallTools(),
-      }),
-    );
-  }
-  if (actions.length) children.push(el("div", { class: "actions" }, actions));
-  return children;
+  const external = EXTERNAL_ACTION_CODES.has(error.code);
+  const retry = !external && (NEW_REVIEW_CODES.has(error.code) || error.retryable || (context === "open" && !error.httpStatus));
+  const back = !external && context === "apply" && !NEW_REVIEW_CODES.has(error.code) && state.view;
+  return [
+    header(context === "apply" ? "Update couldn't be completed" : "Update couldn't be loaded"),
+    dialogBody(el("p", { role: "alert" }, error.message || "Something went wrong."), fileList(error), errorReference(error)),
+    hostToolsNotice(),
+    panelFooter(
+      back ? button("Back to choices", () => setScreen("review"), { id: "back-to-choices" }) : null,
+      button("Close", closePanel, { kind: retry ? "" : "primary", id: "close-error" }),
+      retry ? button("Try again", startNewReview, { kind: "primary", id: "new-review", disabled: !canCallTools() }) : null,
+    ),
+  ];
 }
 
 function screenKey() {
@@ -1259,6 +1319,7 @@ function render() {
   const screenChanged = renderedScreen !== screenKey();
   const railScroll = !screenChanged && root.querySelector(".component-rail")?.scrollTop;
   destroyMerge();
+  updateLayoutFlags();
   let children;
   let host = null;
   switch (state.collapsed ? "collapsed" : state.screen) {
@@ -1278,9 +1339,8 @@ function render() {
     case "review":
       children = renderReview();
       break;
-    case "merge":
     case "editor": {
-      const review = state.screen === "merge" ? renderMergeWorkspace() : renderComparison();
+      const review = renderComparison();
       children = review.children;
       host = review.host;
       break;
@@ -1305,11 +1365,14 @@ function render() {
   }
   root.replaceChildren(...children.flat().filter(Boolean));
   root.dataset.screen = state.collapsed ? "collapsed" : state.screen;
+  root.toggleAttribute("data-wide", !state.collapsed &&
+    (["review", "editor"].includes(state.screen) || (state.screen === "confirm" && state.entries.length > 0)));
   if (railScroll) root.querySelector(".component-rail")?.scrollTo(0, railScroll);
   root.setAttribute("aria-busy", state.busy ? "true" : "false");
   if (host) mountMerge(host, state.entries[state.index]);
+  syncDisplayModeButton();
   if (app.getHostCapabilities()) syncViewport();
-  if (state.screen === "confirm" && !state.reviewExpired && countdownTimer === null) startCountdown();
+  if (state.screen === "confirm" && applyAvailable() && !state.reviewExpired && countdownTimer === null) startCountdown();
   renderedScreen = screenKey();
 
   if (screenChanged) {
@@ -1329,16 +1392,28 @@ function render() {
 
 let lastSize = "";
 let roomyFullscreen = false;
-let modeRequestPending = false;
 let openHeight = 0;
 const viewportObserver = new ResizeObserver(syncViewport);
+
+// Returns whether the narrow flag changed, which switches the comparison between split and unified diffs.
+function updateLayoutFlags() {
+  const rect = root.getBoundingClientRect();
+  const width = rect.width || window.innerWidth;
+  const height = rect.height || window.innerHeight;
+  root.toggleAttribute("data-compact", width <= 720 || height <= 480);
+  const narrow = width <= NARROW_WIDTH;
+  const changed = narrow !== root.hasAttribute("data-narrow");
+  root.toggleAttribute("data-narrow", narrow);
+  return changed;
+}
 
 function syncViewport() {
   const { width, height } = root.getBoundingClientRect();
   if (!width || !height) return;
   const ctx = app.getHostContext();
-  const compact = width <= 720 || height <= 480;
-  root.toggleAttribute("data-compact", compact);
+  const fullscreen = ctx?.displayMode === "fullscreen";
+  if (updateLayoutFlags() && state.screen === "editor" && !state.collapsed) queueMicrotask(render);
+  const compact = root.hasAttribute("data-compact");
 
   // Report the offered inline budget, but lay out against the actual iframe even if the host grants less.
   const budget = ctx?.containerDimensions?.maxHeight;
@@ -1347,6 +1422,7 @@ function syncViewport() {
   let preferred = height;
   if (!state.collapsed && budget > 0) preferred = budget;
   else if (opening && !ctx?.containerDimensions?.height) preferred = Math.max(height, openHeight, root.scrollHeight);
+  if (!fullscreen && !(budget > 0)) preferred = Math.min(preferred, INLINE_MAX_HEIGHT);
   const size = { width: Math.ceil(width), height: Math.ceil(preferred) };
   const key = `${size.width}:${Math.ceil(height)}:${budget}:${state.collapsed}`;
   if (key !== lastSize || (opening && preferred > height)) {
@@ -1354,16 +1430,13 @@ function syncViewport() {
     app.sendSizeChanged(size).catch(error => console.warn("Couldn't report update panel size.", error));
   }
   if (!state.collapsed) openHeight = height;
-  if (ctx?.displayMode !== "fullscreen" || state.collapsed || !["review", "editor", "merge"].includes(state.screen)) {
+  if (!fullscreen || state.collapsed || !ROOMY_SCREENS.includes(state.screen)) {
     roomyFullscreen = false;
   } else if (width > 752 && height > 512) {
     roomyFullscreen = true;
   } else if (compact && roomyFullscreen && !modeRequestPending && ctx.availableDisplayModes?.includes("inline")) {
     roomyFullscreen = false;
-    modeRequestPending = true;
-    app.requestDisplayMode({ mode: "inline" }).catch(error => {
-      console.warn("The host couldn't switch to inline. Keeping the compact layout.", error);
-    }).finally(() => { modeRequestPending = false; });
+    requestDisplayMode("inline");
   }
 }
 
@@ -1375,6 +1448,8 @@ function applyHostContext(context) {
     else root.style.removeProperty(variable);
   }
   if (app.getHostCapabilities()) syncViewport();
+  root.dataset.displayMode = context?.displayMode || "inline";
+  syncDisplayModeButton();
   const prefersDark = systemTheme.matches;
   const theme = context?.theme || (prefersDark ? "dark" : "light");
   applyDocumentTheme(theme);
@@ -1383,11 +1458,7 @@ function applyHostContext(context) {
   const dark = theme === "dark";
   if (dark !== state.dark) {
     state.dark = dark;
-    if (mergeView) {
-      for (const pane of [mergeView.a, mergeView.b, workspace?.editor].filter(Boolean)) {
-        pane.dispatch({ effects: editorTheme.reconfigure(mergeTheme(dark)) });
-      }
-    }
+    for (const view of editorViews()) view.dispatch({ effects: editorTheme.reconfigure(mergeTheme(dark)) });
   }
 }
 

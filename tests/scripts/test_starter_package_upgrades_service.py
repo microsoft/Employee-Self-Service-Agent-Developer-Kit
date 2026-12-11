@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pytest
-import yaml
 
 from starter_package_upgrades.api import ApplyOutcome
 from starter_package_upgrades.errors import UpgradeError
@@ -22,7 +21,6 @@ from tests.scripts.starter_package_upgrade_samples import (
     TOPIC_ID,
     VARIABLE_ID,
     VARIABLE_LIVE,
-    fake_converters,
     live_components,
     preview_payload,
 )
@@ -33,7 +31,7 @@ TARGET = {
     "environment": {"id": "env-1", "tenantId": "tenant-1", "ring": "prod", "powerPlatformApiEndpoint": "api.example"},
     "agent": {"id": AGENT_ID, "schemaName": "ess_agent", "realm": "dev"},
 }
-MERGED_URL = "https://hr.example.com/merged-help"
+OTHER_URL = "https://hr.example.com/changed-elsewhere"
 ACKNOWLEDGED = ApplyOutcome("acknowledged", 200, body={"sourcePackage": {"title": {"currentVersion": "rev-2"}}})
 
 
@@ -119,25 +117,20 @@ def service(tmp_path: Path, backend: FakeBackend, workspace: Workspace) -> Upgra
     return UpgradeService(
         tmp_path,
         connect=backend.connect,
-        converters_factory=fake_converters,
         api=backend,
         agent_folder=workspace.agent_folder,
         pending_changes=workspace.pending_changes,
         refresh_step=REFRESH_STEP,
+        apply_available=True,
     )
 
 
-def merged_variable_text(default_value: str = MERGED_URL) -> str:
-    value = {key: VARIABLE_LIVE[key] for key in ("displayName", "schemaName", "defaultValue", "type")}
-    return yaml.safe_dump({**value, "defaultValue": default_value}, sort_keys=False)
-
-
-def decisions(variable_text: str | None = None) -> list[dict[str, Any]]:
+def decisions() -> list[dict[str, Any]]:
     return [
         {"selectionId": TOPIC_ID, "resolution": "TakeTemplate"},
         {"selectionId": INSTRUCTIONS_ID, "resolution": "KeepMaker"},
         {"selectionId": CONNECTION_ID, "resolution": "TakeTemplate"},
-        {"selectionId": VARIABLE_ID, "resolution": "UseCustom", "mergedText": variable_text or merged_variable_text()},
+        {"selectionId": VARIABLE_ID, "resolution": "KeepMaker"},
     ]
 
 
@@ -157,7 +150,7 @@ def test_open_shows_documents_without_host_only_fields(service: UpgradeService, 
 
     assert view["target"] == {"environmentId": "env-1", "agentId": AGENT_ID, "agentSchemaName": "ess_agent",
                              "tenantId": "tenant-1", "environmentDisplayName": None, "account": None}
-    assert view["resolutions"] == ["KeepMaker", "TakeTemplate", "UseCustom"]
+    assert view["resolutions"] == ["KeepMaker", "TakeTemplate"]
     assert [document["selectionId"] for document in view["documents"]] == [
         TOPIC_ID, INSTRUCTIONS_ID, CONNECTION_ID, VARIABLE_ID
     ]
@@ -172,23 +165,6 @@ def test_open_without_an_update_says_so(service: UpgradeService, backend: FakeBa
 
     assert view["documents"] == []
     assert "latest starter package" in view["message"]
-
-
-def test_plain_yaml_merges_do_not_need_the_converter(tmp_path: Path, backend: FakeBackend, workspace: Workspace) -> None:
-    def unavailable() -> Any:
-        raise ImportError("converter missing")
-
-    service = UpgradeService(
-        tmp_path, connect=backend.connect, converters_factory=unavailable, api=backend,
-        agent_folder=workspace.agent_folder, pending_changes=workspace.pending_changes,
-    )
-
-    documents = {document["selectionId"]: document for document in service.open()["documents"]}
-
-    assert documents[INSTRUCTIONS_ID]["reason"] == "converter_unavailable"
-    assert documents[TOPIC_ID]["reason"] == "converter_unavailable"
-    assert documents[CONNECTION_ID]["customAllowed"] is True
-    assert documents[VARIABLE_ID]["customAllowed"] is True
 
 
 @pytest.mark.parametrize(
@@ -212,17 +188,35 @@ def test_open_refuses_an_unsafe_local_workspace(
         assert error.details == {"files": ["topics/a.yaml", "topics/b.yaml"], "fileCount": 2}
 
 
-def test_review_stages_a_confirmation_with_the_maker_merge(service: UpgradeService, backend: FakeBackend) -> None:
+def test_review_stages_a_confirmation_when_applying_is_available(service: UpgradeService, backend: FakeBackend) -> None:
     session_id = service.open()["sessionId"]
 
     result = service.review(session_id, decisions())
 
-    assert result["confirmationRequired"] is True
+    assert (result["applyAvailable"], result["confirmationRequired"], bool(result["reviewId"])) == (True, True, True)
     assert [(item["selectionId"], item["resolution"]) for item in result["summary"]["conflicts"]] == [
         (TOPIC_ID, "TakeTemplate"), (INSTRUCTIONS_ID, "KeepMaker"), (CONNECTION_ID, "TakeTemplate"),
-        (VARIABLE_ID, "UseCustom"),
+        (VARIABLE_ID, "KeepMaker"),
     ]
     assert backend.applied == []
+
+
+def test_without_apply_a_review_only_summarizes_and_nothing_is_sent(
+    tmp_path: Path, backend: FakeBackend, workspace: Workspace
+) -> None:
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend,
+                             agent_folder=workspace.agent_folder, pending_changes=workspace.pending_changes)
+    session_id = service.open()["sessionId"]
+
+    result = service.review(session_id, decisions())
+
+    assert set(result) == {"summary", "applyAvailable", "confirmationRequired"}
+    assert (result["applyAvailable"], result["confirmationRequired"]) == (False, False)
+    assert len(result["summary"]["conflicts"]) == 4
+    error = upgrade_error(service.apply, "any-review", confirmed=True)
+    assert error.code == "apply_unavailable"
+    assert backend.applied == []
+    assert service.reconcile()["status"] == "nothing_pending"
 
 
 @pytest.mark.parametrize(
@@ -231,29 +225,18 @@ def test_review_stages_a_confirmation_with_the_maker_merge(service: UpgradeServi
         (lambda items: "not a list", "invalid_decision"),
         (lambda items: [*items[:3], {**items[3], "resolution": "Merge"}], "invalid_decision"),
         (lambda items: [*items[:3], {"resolution": "KeepMaker"}], "invalid_decision"),
-        (lambda items: [{**items[0], "mergedText": "x"}, *items[1:]], "invalid_decision"),
+        (lambda items: [{**items[0], "mergedContent": {"x": 1}}, *items[1:]], "invalid_decision"),
+        (lambda items: [*items[:3], {**items[3], "resolution": "UseCustom"}], "invalid_decision"),
         (lambda items: [*items, items[1]], "duplicate_selection"),
         (lambda items: items[1:], "decisions_incomplete"),
-        (lambda items: [*items, {"selectionId": "component:x.y", "resolution": "UseCustom", "mergedText": "a"}],
-         "unknown_selection"),
+        (lambda items: [*items, {"selectionId": "component:x.y", "resolution": "KeepMaker"}], "unknown_selection"),
     ],
-    ids=["not-list", "bad-resolution", "no-id", "text-without-custom", "repeated", "incomplete", "unknown-custom"],
+    ids=["not-list", "bad-resolution", "no-id", "extra-field", "custom-merge", "repeated", "incomplete", "unknown"],
 )
 def test_review_rejects_invalid_decisions(service: UpgradeService, change: Callable[..., Any], code: str) -> None:
     session_id = service.open()["sessionId"]
 
     assert upgrade_error(service.review, session_id, change(decisions())).code == code
-
-
-def test_review_names_the_item_with_an_invalid_merge(service: UpgradeService) -> None:
-    session_id = service.open()["sessionId"]
-    text = merged_variable_text().replace("type: String", "type: Number")
-
-    error = upgrade_error(service.review, session_id, decisions(text))
-
-    assert error.code == "invalid_custom"
-    assert error.message.startswith("ServiceNow HR help URL: type can't be changed")
-    assert error.details == {"selectionId": VARIABLE_ID}
 
 
 def test_apply_needs_explicit_confirmation_and_keeps_the_review(service: UpgradeService, backend: FakeBackend) -> None:
@@ -262,25 +245,22 @@ def test_apply_needs_explicit_confirmation_and_keeps_the_review(service: Upgrade
     assert upgrade_error(service.apply, review_id, confirmed=False).code == "confirmation_required"
     assert upgrade_error(service.apply, review_id, confirmed="yes").code == "confirmation_required"
     assert backend.applied == []
-    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE,
-                                                  variable={**VARIABLE_LIVE, "defaultValue": MERGED_URL})
+    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE)
     assert service.apply(review_id, confirmed=True)["status"] == "applied"
 
 
-def test_applied_upgrade_sends_the_merge_once_and_checks_each_item(
+def test_applied_upgrade_sends_the_choices_once_and_checks_each_item(
     service: UpgradeService, backend: FakeBackend
 ) -> None:
     session_id, review_id = reviewed(service)
-    backend.after_apply = lambda: backend.upgrade(
-        topic=None, connection=CONNECTION_TEMPLATE, variable={**VARIABLE_LIVE, "defaultValue": MERGED_URL}
-    )
+    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE)
 
     result = service.apply(review_id, confirmed=True)
 
     assert len(backend.applied) == 1
-    custom = backend.applied[0]["selection"]["conflicts"]["items"][3]
-    assert custom["resolution"] == "UseCustom"
-    assert custom["customChangeSet"]["environmentVariableChanges"][0]["environmentVariable"]["defaultValue"] == MERGED_URL
+    items = backend.applied[0]["selection"]["conflicts"]["items"]
+    assert [item["resolution"] for item in items] == ["TakeTemplate", "KeepMaker", "TakeTemplate", "KeepMaker"]
+    assert all("customChangeSet" not in item for item in items)
     assert result["status"] == "applied"
     assert result["submission"] == {"status": "acknowledged", "httpStatus": 200}
     assert result["appliedVersions"] == {"title": {"currentVersion": "rev-2"}}
@@ -295,7 +275,8 @@ def test_applied_upgrade_sends_the_merge_once_and_checks_each_item(
 
 def test_item_checks_are_advisory_when_saved_content_differs(service: UpgradeService, backend: FakeBackend) -> None:
     _session_id, review_id = reviewed(service)
-    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE)
+    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE,
+                                                  variable={**VARIABLE_LIVE, "defaultValue": OTHER_URL})
 
     result = service.apply(review_id, confirmed=True)
 
@@ -403,8 +384,9 @@ def test_a_check_from_another_process_doesnt_settle_an_apply_still_in_flight(
 ) -> None:
     _session_id, review_id = reviewed(service)
     other = UpgradeService(
-        tmp_path, connect=backend.connect, converters_factory=fake_converters, api=backend,
+        tmp_path, connect=backend.connect, api=backend,
         agent_folder=workspace.agent_folder, pending_changes=workspace.pending_changes, refresh_step=REFRESH_STEP,
+        apply_available=True,
     )
     started = other.store.clock()
     other.store.clock = lambda: started + elapsed
@@ -424,7 +406,7 @@ def test_uncertain_submission_that_landed_later_reconciles_as_applied(
     backend.outcome = ApplyOutcome("uncertain", http_status=502)
 
     assert service.apply(review_id, confirmed=True)["status"] == "unknown"
-    backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE, variable={**VARIABLE_LIVE, "defaultValue": MERGED_URL})
+    backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE)
     assert service.reconcile()["status"] == "applied"
     assert len(backend.applied) == 1
 
@@ -522,7 +504,7 @@ def test_preview_failures_map_to_maker_errors(
 def test_unreadable_local_state_is_a_maker_error(tmp_path: Path, backend: FakeBackend, workspace: Workspace) -> None:
     (tmp_path / ".local").write_text("not a folder", encoding="utf-8")
     service = UpgradeService(
-        tmp_path, connect=backend.connect, converters_factory=fake_converters, api=backend,
+        tmp_path, connect=backend.connect, api=backend,
         agent_folder=lambda root: root / "missing", pending_changes=workspace.pending_changes,
     )
 
@@ -557,5 +539,3 @@ def test_remote_connections_keep_their_reviews_but_share_the_apply_lock(
     assert first.apply(review_id, confirmed=True)["status"] == "unknown"
     assert upgrade_error(second.open).code == "attempt_pending"
     assert len(backend.applied) == 1
-    assert first._converters_or_unavailable() is second._converters_or_unavailable()
-    assert service._converters is first._converters_or_unavailable()

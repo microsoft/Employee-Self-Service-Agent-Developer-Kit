@@ -12,10 +12,6 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-import yaml
-
-from starter_package_upgrades.documents import Converters
-
 TOPIC_ID = "component:ess.topic.HandleConnectorErrors"
 INSTRUCTIONS_ID = "component:ess.gpt.default"
 CONNECTION_ID = "connection:ess_ServiceNowHRSD"
@@ -41,18 +37,42 @@ TOPIC_LIVE = {
     "id": "topic-1",
     "schemaName": "ess.topic.HandleConnectorErrors",
     "displayName": "Handle Connector Errors",
-    "dialog": {"modelDescription": "Handles errors from the ServiceNow HRSD system connector"},
+    "dialog": {
+        "$kind": "AdaptiveDialog",
+        "modelDescription": "Handles errors from the ServiceNow HRSD system connector",
+    },
 }
+
+
+def text_segment(value: str) -> dict[str, Any]:
+    return {"$kind": "TextSegment", "value": value}
+
+
+def expression_segment(variable: str) -> dict[str, Any]:
+    return {"$kind": "ExpressionSegment", "expression": {"$kind": "ValueExpression", "variableReference": variable}}
+
+
+def template_line(*segments: dict[str, Any]) -> dict[str, Any]:
+    return {"$kind": "TemplateLine", "segments": list(segments), "diagnostics": []}
+
+
+USER_NAME = expression_segment("System.User.DisplayName")
 INSTRUCTIONS_LIVE = {
     "$kind": "GptComponent",
     "id": "gpt-1",
     "schemaName": "ess.gpt.default",
     "displayName": "Employee Self-Service",
-    "metadata": {"instructions": "#Core identity\nMaker instructions", "gptCapabilities": {"webBrowsing": False}},
+    "metadata": {
+        "instructions": template_line(text_segment("#Core identity\nMaker instructions for "), USER_NAME),
+        "gptCapabilities": {"webBrowsing": False},
+    },
 }
 INSTRUCTIONS_TEMPLATE = {
     **INSTRUCTIONS_LIVE,
-    "metadata": {"instructions": "#Core identity\nTemplate instructions", "gptCapabilities": {"webBrowsing": False}},
+    "metadata": {
+        "instructions": template_line(text_segment("#Core identity\nTemplate instructions for "), USER_NAME),
+        "gptCapabilities": {"webBrowsing": False},
+    },
 }
 
 
@@ -135,19 +155,3 @@ def variable_change_set(default_value: str = "https://hr.example.com/help-v2") -
             {"$kind": "EnvironmentVariableUpdate", "environmentVariable": {**VARIABLE_LIVE, "defaultValue": default_value}}
         ]
     }
-
-
-def _project_agent(row: dict[str, Any]) -> str:
-    return yaml.safe_dump(
-        {"displayName": row.get("displayName"), "instructions": row["metadata"]["instructions"]}, sort_keys=False
-    )
-
-
-def fake_converters() -> Converters:
-    """YAML round-trip stand-ins for the kit's Copilot Studio converters."""
-    return Converters(
-        project_topic=lambda row: yaml.safe_dump(row["dialog"], sort_keys=False),
-        topic_from_yaml=lambda text, _id: yaml.safe_load(text),
-        project_agent=_project_agent,
-        agent_from_yaml=lambda text, _name: yaml.safe_load(text),
-    )

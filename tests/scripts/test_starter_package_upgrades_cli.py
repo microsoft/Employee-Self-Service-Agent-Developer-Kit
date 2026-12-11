@@ -65,54 +65,33 @@ def test_open_without_connection_prints_an_error(tmp_path: Path, capsys: pytest.
     assert output["error"]["code"] == "connection_required"
 
 
-def test_open_writes_editable_files_only_for_mergeable_conflicts(
+def test_open_prints_the_review_without_writing_files(
     monkeypatch: pytest.MonkeyPatch, kit_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    documents = [
-        {"selectionId": "component:a", "kind": "topic", "schemaName": "ess.topic/A", "language": "yaml",
-         "customAllowed": True, "maker": "maker: 1\r\n", "template": "template: 1\n"},
-        {"selectionId": "component:b", "kind": "topic", "schemaName": "ess.topic:A", "language": "yaml",
-         "customAllowed": True, "maker": "maker: 2\n", "template": None},
-        {"selectionId": "component:c", "kind": "instructions", "schemaName": "ess.gpt", "language": "markdown",
-         "customAllowed": False, "maker": "# Maker\n", "template": "# Template\n"},
-    ]
-    use_service(monkeypatch, FakeService({"sessionId": "a" * 32, "documents": documents}))
+    view = {"sessionId": "a" * 32, "documents": [{"selectionId": "component:a", "kind": "topic",
+                                                  "makerContent": {"$kind": "AdaptiveDialog"}}]}
+    use_service(monkeypatch, FakeService(view))
 
     code, output = run_cli(capsys, "--data-dir", str(kit_root), "open")
 
-    assert code == 0
-    prefix = Path(".local") / "starter-package-upgrades" / ("a" * 32)
-    assert output["files"] == [
-        {"selectionId": "component:a", "makerFile": str(prefix / "topic-ess.topic_A.maker.yaml"),
-         "templateFile": str(prefix / "topic-ess.topic_A.template.yaml"),
-         "mergedFile": str(prefix / "topic-ess.topic_A.merged.yaml")},
-        {"selectionId": "component:b", "makerFile": str(prefix / "topic-ess.topic_A_.maker.yaml"),
-         "mergedFile": str(prefix / "topic-ess.topic_A_.merged.yaml")},
-    ]
-    assert (kit_root / output["files"][0]["mergedFile"]).read_bytes() == b"maker: 1\r\n"
+    assert (code, output) == (0, view)
+    assert list(kit_root.iterdir()) == []
 
 
-def test_review_reads_merged_files_relative_to_private_data(
+def test_review_passes_keep_and_take_decisions(
     monkeypatch: pytest.MonkeyPatch, kit_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = FakeService()
     use_service(monkeypatch, service)
-    (kit_root / "merged.yaml").write_text("defaultValue: merged\n", encoding="utf-8")
+    choices = [{"selectionId": "a", "resolution": "KeepMaker"}, {"selectionId": "b", "resolution": "TakeTemplate"}]
     decisions = tmp_path / "decisions.json"
-    decisions.write_text(json.dumps([
-        {"selectionId": "a", "resolution": "KeepMaker"},
-        {"selectionId": "b", "resolution": "UseCustom", "mergedFile": "merged.yaml"},
-    ]), encoding="utf-8")
+    decisions.write_text(json.dumps(choices), encoding="utf-8")
 
     code, _output = run_cli(capsys, "--data-dir", str(kit_root), "review", "--session-id", "s", "--decisions",
                             str(decisions))
 
     assert code == 0
-    assert service.calls == [("review", ("s", [
-        {"selectionId": "a", "resolution": "KeepMaker"},
-        {"selectionId": "b", "resolution": "UseCustom", "mergedText": "defaultValue: merged\n"},
-    ]))]
-
+    assert service.calls == [("review", ("s", choices))]
 
 @pytest.mark.parametrize(
     "content",
@@ -120,11 +99,11 @@ def test_review_reads_merged_files_relative_to_private_data(
         "not json",
         json.dumps({"selectionId": "a"}),
         json.dumps(["a"]),
-        json.dumps([{"selectionId": "a", "mergedFile": "m.yaml", "mergedText": "x"}]),
-        json.dumps([{"selectionId": "a", "mergedFile": 3}]),
-        json.dumps([{"selectionId": "a", "mergedFile": "missing.yaml"}]),
+        json.dumps([{"selectionId": "a", "resolution": "UseCustom", "mergedContent": {"x": 1}}]),
+        json.dumps([{"selectionId": "a", "resolution": "KeepMaker", "mergedContent": {"x": 1}}]),
+        json.dumps([{"selectionId": "a", "resolution": "Merge"}]),
     ],
-    ids=["not-json", "not-list", "not-object", "file-and-text", "file-not-string", "file-missing"],
+    ids=["not-json", "not-list", "not-object", "custom-merge", "extra-field", "unknown-resolution"],
 )
 def test_unreadable_decisions_are_reported_without_reviewing(
     monkeypatch: pytest.MonkeyPatch, kit_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
@@ -141,11 +120,15 @@ def test_unreadable_decisions_are_reported_without_reviewing(
     assert service.calls == []
 
 
-def test_apply_and_dismiss_pass_confirmation_only_with_yes(
+def test_apply_is_offered_only_when_available_and_passes_confirmation_only_with_yes(
     monkeypatch: pytest.MonkeyPatch, kit_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = FakeService()
     use_service(monkeypatch, service)
+    with pytest.raises(SystemExit):
+        cli.main(["--data-dir", str(kit_root), "apply", "--review-id", "r", "--yes"])
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "APPLY_AVAILABLE", True)
 
     run_cli(capsys, "--data-dir", str(kit_root), "apply", "--review-id", "r")
     run_cli(capsys, "--data-dir", str(kit_root), "apply", "--review-id", "r", "--yes")

@@ -79,9 +79,7 @@ def test_codespace_installs_optional_runtime_dependencies() -> None:
     assert 'dirname "${BASH_SOURCE[0]}"' in post_create
     assert "/workspaces/Employee-Self-Service-Agent-Developer-Kit" not in post_create
     assert "https://dot.net/v1/dotnet-install.sh" in post_create
-    assert "--channel 10.0" in post_create
-    assert "--runtime" not in post_create
-    assert "dotnet --list-sdks" in post_create
+    assert "--runtime dotnet" in post_create
     assert "Serialization support dependencies were not installed" in post_create
     assert 'if ! python "$SCRIPTS_DIR/install_agentbuilder_object_model.py"' in (
         post_create

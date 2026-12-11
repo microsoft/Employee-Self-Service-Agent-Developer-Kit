@@ -8,8 +8,6 @@
 #   "msal==1.39.0",
 #   "msal-extensions==1.3.1",
 #   "requests==2.34.2",
-#   "PyYAML==6.0.3",
-#   "pythonnet==3.2.1",
 #   "cryptography>=46.0.0; sys_platform == 'win32' and platform_machine == 'ARM64'",
 # ]
 # ///
@@ -43,6 +41,7 @@ sys.path.insert(0, str(_HERE))
 from starter_package_upgrades.connection import ConnectionManager  # noqa: E402
 from starter_package_upgrades.paths import data_root  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
+from starter_package_upgrades.release import APPLY_AVAILABLE, APPLY_UNAVAILABLE_MESSAGE  # noqa: E402
 from starter_package_upgrades.client import AgentBuilderError  # noqa: E402
 from requests import RequestException  # noqa: E402
 
@@ -53,7 +52,6 @@ LOGGER = logging.getLogger("starter-package-upgrades")
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 APP_RESOURCE_URI = "ui://starter-package-upgrades/merge-review.html"
 APP_PATH = _HERE / "ui" / "merge-review.html"
-MAX_MERGED_TEXT = 2_000_000
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _STAGE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
@@ -61,15 +59,26 @@ _APPLY = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHin
 _SETTLE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _MODEL_AND_APP = {"ui": {"visibility": ["model", "app"]}}
 
-INSTRUCTIONS = (
+_SELECT_AND_DECIDE = (
     "Sign in with connect_upgrade_account, list environments, select one, list agents, and select one "
     "explicitly before opening a starter package upgrade. No repository or workspace is required. "
-    "Open a review first. Clean changes merge as part of the confirmed apply; every conflict needs the maker's choice: "
-    "KeepMaker, TakeTemplate, or UseCustom with merged text. Stage the choices with "
-    "review_starter_package_upgrade, show the summary, and call apply_starter_package_upgrade with "
-    "confirmed=true only after the maker explicitly confirms. Never retry an apply. If a result is "
-    "unconfirmed, use check_starter_package_upgrade instead."
+    "Open a review first. Every conflict needs the maker's own choice: KeepMaker or TakeTemplate. "
 )
+APPLY_INSTRUCTIONS = (
+    "Clean changes merge as part of the confirmed apply. Stage the choices with review_starter_package_upgrade, "
+    "show the summary, and call apply_starter_package_upgrade with confirmed=true only after the maker explicitly "
+    "confirms. Never retry an apply. If a result is unconfirmed, use check_starter_package_upgrade instead."
+)
+REVIEW_ONLY_INSTRUCTIONS = (
+    "Stage the choices with review_starter_package_upgrade and show the summary. Updating the agent from this "
+    "plugin isn't available yet: never say the agent was updated, and tell the maker nothing in their agent "
+    "changed. If an upgrade from an earlier version is unconfirmed, use check_starter_package_upgrade."
+)
+
+
+def instructions(apply_available: bool = APPLY_AVAILABLE) -> str:
+    return _SELECT_AND_DECIDE + (APPLY_INSTRUCTIONS if apply_available else REVIEW_ONLY_INSTRUCTIONS)
+
 
 _service_instance: UpgradeService | None = None
 _operation_lock = threading.Lock()
@@ -85,12 +94,7 @@ class UpgradeDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     selectionId: str = Field(min_length=1, description="The conflict's selectionId from the review.")
-    resolution: Literal["KeepMaker", "TakeTemplate", "UseCustom"]
-    mergedText: str | None = Field(
-        default=None,
-        max_length=MAX_MERGED_TEXT,
-        description="The merged component text. Required for UseCustom, and only allowed for it.",
-    )
+    resolution: Literal["KeepMaker", "TakeTemplate"]
 
 
 def _bind_service() -> UpgradeService:
@@ -261,17 +265,6 @@ async def select_upgrade_agent(agentId: str) -> CallToolResult:
     )
 
 
-async def prepare_upgrade_merge_tools() -> CallToolResult:
-    """Install the plugin's locked public NuGet dependencies for YAML merge after the user agrees.
-
-    Requires the .NET 10 SDK. No agent or tenant operation is performed.
-    """
-    from starter_package_upgrades.object_model_packages import prepare_merge_tools
-    return await _call(
-        lambda _service: prepare_merge_tools(), lambda result: result["message"], tool="prepare_upgrade_merge_tools",
-    )
-
-
 def _open_message(view: dict[str, Any]) -> str:
     upgrade = view.get("upgrade", {})
     if not upgrade.get("updateAvailable"):
@@ -285,6 +278,8 @@ def _open_message(view: dict[str, Any]) -> str:
 
 
 def _review_message(review: dict[str, Any]) -> str:
+    if not review.get("applyAvailable"):
+        return f"The choices are valid. Show the maker the summary. {APPLY_UNAVAILABLE_MESSAGE}"
     return (
         "The choices are valid and staged. Show the maker the summary and ask them to confirm before applying. "
         f"The confirmation expires in {review.get('expiresInSeconds')} seconds."
@@ -305,7 +300,7 @@ async def open_starter_package_upgrade() -> CallToolResult:
     """Preview the starter package upgrade for the selected agent and open the review.
 
     Reads only: nothing is applied. Returns automatic changes, conflicts with the
-    maker and template text, and action-required items.
+    maker and template content, and action-required items.
     """
     return await _call(lambda service: service.open(), _open_message, tool="open_starter_package_upgrade")
 
@@ -319,9 +314,9 @@ async def get_starter_package_upgrade(sessionId: str) -> CallToolResult:
 
 
 async def review_starter_package_upgrade(sessionId: str, decisions: list[UpgradeDecision]) -> CallToolResult:
-    """Validate one decision per conflict and stage a single-use apply confirmation.
+    """Validate one decision per conflict and return the summary to show the maker.
 
-    Doesn't change the agent. Returns a reviewId and a summary to show the maker.
+    Doesn't change the agent. When applying is available, also stages a single-use confirmation (reviewId).
     """
     entries = [decision.model_dump(exclude_none=True) for decision in decisions]
     return await _call(
@@ -369,20 +364,26 @@ _TOOLS: tuple[tuple[Callable[..., Any], ToolAnnotations, dict[str, Any]], ...] =
     (select_upgrade_environment, _STAGE, _MODEL_AND_APP),
     (list_upgrade_agents, _READ_ONLY, _MODEL_AND_APP),
     (select_upgrade_agent, _STAGE, _MODEL_AND_APP),
-    (prepare_upgrade_merge_tools, _STAGE, _MODEL_AND_APP),
     (open_starter_package_upgrade, _READ_ONLY, {"ui": {"resourceUri": APP_RESOURCE_URI, "visibility": ["model", "app"]}}),
     (get_starter_package_upgrade, _READ_ONLY, _MODEL_AND_APP),
     (review_starter_package_upgrade, _STAGE, _MODEL_AND_APP),
     (apply_starter_package_upgrade, _APPLY, _MODEL_AND_APP),
+    # Kept while applying is off, to settle an upgrade an earlier version left unconfirmed.
     (check_starter_package_upgrade, _SETTLE, _MODEL_AND_APP),
     (dismiss_starter_package_upgrade, _SETTLE, _MODEL_AND_APP),
 )
 
 
-def create_server(*, instructions_addendum: str = "", **settings: Any) -> FastMCP:
+def create_server(
+    *, instructions_addendum: str = "", apply_available: bool = APPLY_AVAILABLE, **settings: Any
+) -> FastMCP:
     """One tool surface for every transport; serve mode adds HTTP and session settings."""
-    server = FastMCP("starter-package-upgrades", instructions=INSTRUCTIONS + instructions_addendum, **settings)
+    server = FastMCP(
+        "starter-package-upgrades", instructions=instructions(apply_available) + instructions_addendum, **settings
+    )
     for function, hints, meta in _TOOLS:
+        if function is apply_starter_package_upgrade and not apply_available:
+            continue
         server.tool(meta=meta, annotations=hints)(function)
     server.resource(
         APP_RESOURCE_URI,

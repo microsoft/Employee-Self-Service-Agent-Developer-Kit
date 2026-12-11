@@ -1,27 +1,27 @@
 # Starter package upgrade review app
 
 Source for the MCP App that the `ess-starter-package-upgrades` server serves as
-`ui://starter-package-upgrades/merge-review.html`. It shows each upgrade
-conflict side by side (CodeMirror merge view: YAML for topics, connection
-references and environment variables; Markdown for instructions) and lets the
-maker keep their version, take the template's, or merge by hand before
-confirming the apply.
+`ui://starter-package-upgrades/merge-review.html`. It walks the maker through
+an upgrade the way the Copilot Studio update dialog does: what's new, the
+conflicts to review, a side-by-side comparison of each conflict (YAML for
+topics, connection references and environment variables; text for
+instructions), and a summary of the choices. For each conflict the maker keeps
+their version or uses the template version. Both versions are read-only. This
+release has no merge editor.
 
-The review uses the editor space the host grants it. At 720 CSS pixels wide
-or less, or 480 pixels tall or less, a component picker replaces the sidebar
-so the diff has more room. Shrinking a roomy fullscreen review across either
-threshold requests inline mode if the host offers it. The compact layout
-also works if the host stays fullscreen; growing the editor does not force
-fullscreen or reset the maker's choices.
+In this release the summary ends with **Update agent** turned off. The app
+reviews choices but never applies them, because the review result reports
+`applyAvailable: false`. The progress, success and error screens are in place
+for when applying is turned on.
 
-Comparison keeps both sources read-only. **Open merge editor** requests the
-full host viewport and opens a third, editable pane beneath them. Up revisits
-the previous difference; Down seeks the next unreviewed difference, wrapping
-in document order. Both source panes and the result scroll to the block.
-Choosing a source, keeping both (maker first), or editing the block reviews it.
-**Use merged version** returns the bottom pane's text to comparison as a
-pending choice; **Confirm choice** records it locally. Neither button applies
-the update. Only the final confirmed review can send the custom component.
+The review uses the space the host grants it. **Review conflicts** requests
+fullscreen when the host offers it (Cowork's inline view is at most 720 by 640
+CSS pixels). At 720 pixels wide or less, or 480 pixels tall or less, a
+component picker replaces the category sidebar. At 560 pixels wide or less
+the comparison becomes one unified diff and the categories become a row of
+chips. In fullscreen, the dialog screens keep a 784-pixel column. Shrinking a
+fullscreen review across the compact threshold requests inline mode if the
+host offers it. Resizing never resets the maker's pending choice.
 
 The app talks only to the host: it reads the opened review from the tool
 result and calls the server's tools through the host. It never calls Copilot

@@ -8,6 +8,7 @@ operation returns plain JSON-compatible dictionaries or raises UpgradeError
 with a stable code and a maker-facing message.
 
 Safety rules enforced here:
+- apply is off until release.APPLY_AVAILABLE turns it on; until then a review only summarizes;
 - apply needs an explicit confirmation and a single-use, short-lived review;
 - an attempt marker is written before any submission, and an unsettled marker
   blocks a new review or apply until a readback settles it;
@@ -30,25 +31,23 @@ from starter_package_upgrades.contract import (
     Resolution,
     UpgradeContractError,
     build_apply_body,
-    custom_content,
     parse_preview,
 )
 from starter_package_upgrades.documents import (
-    ConverterUnavailable,
-    Converters,
-    build_custom_change_set,
     build_documents,
-    default_converters,
     fingerprint,
     live_rows,
     public_document,
     row_key,
 )
 from starter_package_upgrades.errors import SERVER_FAILURE, UPGRADE_REJECTIONS, UpgradeError
+from starter_package_upgrades.release import APPLY_AVAILABLE, APPLY_UNAVAILABLE_MESSAGE
 from starter_package_upgrades.review_store import UpgradeStateError, UpgradeStateStore
 
 
 CHECKED_KINDS = frozenset({"topic", "instructions", "connectionReference", "environmentVariable"})
+# Custom merges wait until their payload is verified end to end; makers keep their version or take the template.
+MAKER_RESOLUTIONS = (Resolution.KEEP_MAKER, Resolution.TAKE_TEMPLATE)
 LOCAL_CHANGE_LIMIT = 50
 
 DRAFT_STEP = "Upgrades don't publish the agent. Test the draft in Copilot Studio and publish when ready."
@@ -110,14 +109,6 @@ def _http_error(exc: Exception, operation: str) -> UpgradeError:
     )
 
 
-class _UnavailableConverters:
-    def __getattr__(self, name: str) -> Callable[..., Any]:
-        def unavailable(*_args: Any) -> Any:
-            raise ConverterUnavailable("The local YAML converter isn't available.")
-
-        return unavailable
-
-
 def _default_connect(root: Path, account: str | None) -> tuple[Any, dict[str, Any], dict[str, Any]]:
     from starter_package_upgrades.connection import ConnectionManager
 
@@ -166,20 +157,17 @@ class UpgradeService:
         *,
         account: str | None = None,
         connect: Callable[[Path, str | None], tuple[Any, dict[str, Any], dict[str, Any]]] = _default_connect,
-        converters_factory: Callable[[], Converters] = default_converters,
         store: UpgradeStateStore | None = None,
         api: Any = upgrade_api,
         agent_folder: Callable[[Path], Path] | None = None,
         pending_changes: Callable[[Path], dict[str, list[str]]] | None = None,
         refresh_step: str | None = None,
+        apply_available: bool = APPLY_AVAILABLE,
     ) -> None:
         self.root = Path(root).resolve()
+        self.apply_available = apply_available
         self.account = account
         self._connect_fn = connect
-        self._converters_factory = converters_factory
-        self._converters: Any = None
-        # Views made by for_connection() share this instance's merge converters.
-        self._shared = self
         self.store = store or UpgradeStateStore(self.root)
         self.api = api
         self._agent_folder = agent_folder
@@ -192,7 +180,7 @@ class UpgradeService:
             raise ValueError("A workspace adapter must supply both its folder and pending-change check.")
 
     def for_connection(self, connection: Any) -> "UpgradeService":
-        """A view for one remote connection: its own sign-in and selection, the shared store and converters."""
+        """A view for one remote connection: its own sign-in and selection, and the shared store."""
         view = copy.copy(self)
         view.connection = connection
         view.owner = connection.key
@@ -208,15 +196,6 @@ class UpgradeService:
             raise
         except Exception as exc:
             raise _http_error(exc, "connection") from exc
-
-    def _converters_or_unavailable(self) -> Any:
-        shared = self._shared
-        if shared._converters is None:
-            try:
-                shared._converters = shared._converters_factory()
-            except Exception:
-                shared._converters = _UnavailableConverters()
-        return shared._converters
 
     def _require_clean_workspace(self) -> None:
         if self._agent_folder is None:
@@ -272,7 +251,7 @@ class UpgradeService:
             "target": _target_summary(target),
             "upgrade": preview.summary(),
             "documents": [public_document(document) for document in documents],
-            "resolutions": [resolution.value for resolution in Resolution],
+            "resolutions": [resolution.value for resolution in MAKER_RESOLUTIONS],
         }
 
     # ----- operations -----------------------------------------------------
@@ -284,11 +263,7 @@ class UpgradeService:
         self._refuse_pending(target)
         self._require_clean_workspace()
         raw, preview = self._preview(client, target)
-        documents = (
-            build_documents(preview, components, self._converters_or_unavailable())
-            if preview.update_available
-            else []
-        )
+        documents = build_documents(preview, components) if preview.update_available else []
         session_id = self.store.save_session(
             {"target": target, "preview": raw, "documents": documents}, owner=self.owner,
         )
@@ -310,7 +285,7 @@ class UpgradeService:
 
     @_maker_errors
     def review(self, session_id: str, decisions: Any) -> dict[str, Any]:
-        """Validate the maker's decisions and stage a single-use apply confirmation."""
+        """Validate the maker's decisions and summarize them; when applying is available, stage a single-use confirmation."""
         session = self._load_session(session_id)
         preview = parse_preview(session["preview"])
         documents = {document["selectionId"].casefold(): document for document in session["documents"]}
@@ -324,40 +299,22 @@ class UpgradeService:
                 if not isinstance(entry, dict) or not isinstance(entry.get("selectionId"), str):
                     raise UpgradeContractError("invalid_decision", "Each decision needs a selectionId.")
                 selection_id = entry["selectionId"]
+                if set(entry) - {"selectionId", "resolution"}:
+                    raise UpgradeContractError(
+                        "invalid_decision", f"{selection_id!r} can have only a selectionId and a resolution."
+                    )
                 try:
                     resolution = Resolution(entry.get("resolution"))
                 except ValueError:
-                    raise UpgradeContractError(
-                        "invalid_decision",
-                        f"{selection_id!r} needs KeepMaker, TakeTemplate or UseCustom.",
-                    ) from None
-                merged_text = entry.get("mergedText")
+                    resolution = None
+                if resolution not in MAKER_RESOLUTIONS:
+                    raise UpgradeContractError("invalid_decision", f"{selection_id!r} needs KeepMaker or TakeTemplate.")
                 document = documents.get(selection_id.casefold())
                 if selection_id in resolved:
                     raise UpgradeContractError("duplicate_selection", f"{selection_id!r} is decided more than once.")
-                change_set = None
-                if resolution is Resolution.USE_CUSTOM:
-                    if document is None:
-                        raise UpgradeContractError(
-                            "unknown_selection", f"{selection_id!r} is not a conflict in this preview."
-                        )
-                    try:
-                        change_set = build_custom_change_set(
-                            document, merged_text, self._converters_or_unavailable()
-                        )
-                    except UpgradeContractError as exc:
-                        raise UpgradeError(
-                            exc.code,
-                            f"{document['displayName']}: {exc}",
-                            details={"selectionId": document["selectionId"]},
-                        ) from exc
-                elif merged_text is not None:
-                    raise UpgradeContractError(
-                        "invalid_decision", "Only a custom resolution can carry merged text."
-                    )
-                resolved[selection_id] = Decision(resolution, change_set)
+                resolved[selection_id] = Decision(resolution)
                 if document is not None:
-                    expected_items[document["selectionId"]] = self._expected(document, resolution, change_set)
+                    expected_items[document["selectionId"]] = self._expected(document, resolution)
             body = build_apply_body(preview, resolved)
         except UpgradeContractError as exc:
             raise UpgradeError(exc.code, str(exc)) from exc
@@ -393,6 +350,8 @@ class UpgradeService:
             "templateTargetVersion": preview.template_target_version,
             "items": expected_items,
         }
+        if not self.apply_available:
+            return {"summary": summary, "applyAvailable": False, "confirmationRequired": False}
         try:
             review = self.store.create_review(
                 session_id=session_id,
@@ -404,10 +363,10 @@ class UpgradeService:
             )
         except UpgradeStateError as exc:
             raise UpgradeError(exc.code, str(exc)) from exc
-        return {**review, "summary": summary, "confirmationRequired": True}
+        return {**review, "summary": summary, "applyAvailable": True, "confirmationRequired": True}
 
     @staticmethod
-    def _expected(document: dict[str, Any], resolution: Resolution, change_set: dict[str, Any] | None) -> dict[str, Any]:
+    def _expected(document: dict[str, Any], resolution: Resolution) -> dict[str, Any]:
         kind = document["kind"]
         family, name = row_key(document)
         value: str | None = None
@@ -419,13 +378,13 @@ class UpgradeService:
                 value = "absent" if document.get("templateDeleted") else (
                     fingerprint(kind, template) if template is not None else None
                 )
-            else:
-                value = fingerprint(kind, custom_content(change_set)[1])
         return {"kind": kind, "family": family, "name": name, "resolution": resolution.value, "fingerprint": value}
 
     @_maker_errors
     def apply(self, review_id: str, *, confirmed: bool) -> dict[str, Any]:
         """Submit one reviewed upgrade, then read back the result. Never retries."""
+        if not self.apply_available:
+            raise UpgradeError("apply_unavailable", APPLY_UNAVAILABLE_MESSAGE)
         if confirmed is not True:
             raise UpgradeError(
                 "confirmation_required",
