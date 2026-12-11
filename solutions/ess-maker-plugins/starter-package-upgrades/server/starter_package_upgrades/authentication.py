@@ -16,7 +16,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import sys
 import threading
 from typing import Any
 import uuid
@@ -47,7 +46,6 @@ STORAGE_MEMORY = "memory"
 STORAGE_CONNECTION = "memory, this connection only"
 CODESPACES_TOKEN_FILE = "tokens.codespaces.json"
 
-SIGN_IN_FLOWS = ("browser", "device-code")
 SIGN_IN_AGAIN = "Sign in again with connect_upgrade_account. Nothing was applied."
 
 _memory_caches: dict[str, msal.SerializableTokenCache] = {}
@@ -64,17 +62,6 @@ def sign_in_required(message: str = SIGN_IN_AGAIN) -> UpgradeError:
 
 def scopes_for(ring: str) -> list[str]:
     return [minimal_bot_read_scope(ring), minimal_bot_scope(ring), maker_operations_read_scope(ring)]
-
-
-def _device_code_sign_in(app: Any, scopes: list[str]) -> dict[str, Any] | None:
-    flow = app.initiate_device_flow(scopes=scopes)
-    if "user_code" not in flow:
-        raise UpgradeError(
-            "sign_in_required",
-            "Device code sign-in isn't available for this account or tenant. Use the browser sign-in instead.",
-        )
-    print(flow["message"], file=sys.stderr, flush=True)
-    return app.acquire_token_by_device_flow(flow)
 
 
 class _OwnerOnlyFilePersistence(FilePersistence):
@@ -131,10 +118,7 @@ class Authenticator:
     def acquire(
         self, ring: str, *, tenant_id: str | None = None, account_id: str | None = None,
         account_hint: str | None = None, interactive: bool = False, switch_account: bool = False,
-        flow: str = "browser",
     ) -> Identity:
-        if flow not in SIGN_IN_FLOWS:
-            raise UpgradeError("invalid_selection", "Choose the browser or device-code sign-in.")
         app, tenant = self.public_app(tenant_id)
         scopes = scopes_for(ring)
         accounts = app.get_accounts()
@@ -147,15 +131,12 @@ class Authenticator:
         if not result or not result.get("access_token"):
             if not interactive or self._connection_cache is not None:
                 raise sign_in_required()
-            if flow == "device-code":
-                result = _device_code_sign_in(app, scopes)
+            options: dict[str, Any] = {"scopes": scopes, "timeout": 180}
+            if account_hint and not switch_account:
+                options["login_hint"] = account_hint
             else:
-                options: dict[str, Any] = {"scopes": scopes, "timeout": 180}
-                if account_hint and not switch_account:
-                    options["login_hint"] = account_hint
-                else:
-                    options["prompt"] = "select_account"
-                result = app.acquire_token_interactive(**options)
+                options["prompt"] = "select_account"
+            result = app.acquire_token_interactive(**options)
             selected = None
         return identity_from_result(
             app, result, tenant_id=tenant_id, selected=selected, account_id=None if switch_account else account_id,

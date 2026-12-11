@@ -135,8 +135,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         return connection.status()
     if args.command == "connect":
         return connection.sign_in(ring=args.ring, tenant_id=args.tenant_id, account=args.account,
-                                  switch_account=args.switch_account,
-                                  flow="device-code" if args.device_code else "browser")
+                                  switch_account=args.switch_account)
     if args.command == "environments":
         return connection.list_environments()
     if args.command == "select-environment":
@@ -176,8 +175,6 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--ring", choices=("prod", "preprod", "test"), default="prod")
     connect.add_argument("--tenant-id")
     connect.add_argument("--switch-account", action="store_true")
-    connect.add_argument("--device-code", action="store_true",
-                         help="Sign in with a code on another device, for terminals without a browser.")
     sub.add_parser("environments", help="List environments; nothing is automatically selected.")
     environment = sub.add_parser("select-environment", help="Select the user's chosen environment.")
     environment.add_argument("--environment-id", required=True)

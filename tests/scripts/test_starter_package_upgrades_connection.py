@@ -282,19 +282,6 @@ def test_merge_preparation_finds_dotnet_installed_without_path_changes(tmp_path,
     assert object_model_packages.dotnet_executable() == str(tmp_path / ".dotnet" / name)
 
 
-def test_device_code_sign_in_prints_the_code_and_never_opens_a_browser(tmp_path, monkeypatch, capsys):
-    calls = fake_msal(monkeypatch, silent=False)
-    app = authentication.msal.PublicClientApplication()
-    app.initiate_device_flow = lambda scopes: {"user_code": "ABC123", "message": "Go to the device page."}
-    app.acquire_token_by_device_flow = lambda flow: {"access_token": "private-token", "id_token_claims": {"oid": "oid"}}
-    identity = Authenticator(tmp_path).acquire(
-        "prod", tenant_id=TENANT, account_id="home-account", interactive=True, flow="device-code",
-    )
-    assert identity == IDENTITY
-    assert calls == []
-    assert "Go to the device page." in capsys.readouterr().err
-
-
 def test_a_connection_cache_never_prompts_and_never_writes(tmp_path, monkeypatch):
     calls = fake_msal(monkeypatch, silent=False)
     authenticator = Authenticator(tmp_path / "data", cache=authentication.msal.SerializableTokenCache())

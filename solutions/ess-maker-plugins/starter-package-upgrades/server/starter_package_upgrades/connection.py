@@ -142,7 +142,7 @@ class ConnectionManager:
         }
 
     def sign_in(self, *, ring: str = "prod", tenant_id: str | None = None, account: str | None = None,
-                switch_account: bool = False, flow: str = "browser") -> dict[str, Any]:
+                switch_account: bool = False) -> dict[str, Any]:
         if ring not in RING_CONFIG:
             raise UpgradeError("invalid_selection", "Choose prod, preprod or test.")
         old = self._load()
@@ -150,7 +150,7 @@ class ConnectionManager:
         selected_tenant = _guid(tenant_id, "Tenant") if tenant_id else None
         identity = self.auth.acquire(
             ring, tenant_id=selected_tenant, account_id=None if switch_account else previous.get("accountId"),
-            account_hint=account, interactive=True, switch_account=switch_account, flow=flow,
+            account_hint=account, interactive=True, switch_account=switch_account,
         )
         self._save({"identity": identity.public(), "ring": ring, "connectionId": uuid.uuid4().hex}, old)
         return self._signed_in_status()
