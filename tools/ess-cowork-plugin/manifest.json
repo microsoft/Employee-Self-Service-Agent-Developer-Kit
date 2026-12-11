@@ -1,0 +1,44 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.29",
+  "version": "1.0.0",
+  "id": "81c220e9-a1cf-47d6-9098-968241f0d56c",
+  "developer": {
+    "name": "Employee Self Service",
+    "websiteUrl": "https://www.microsoft.com",
+    "privacyUrl": "https://privacy.microsoft.com/privacystatement",
+    "termsOfUseUrl": "https://www.microsoft.com/servicesagreement"
+  },
+  "name": {
+    "short": "Employee Self Service",
+    "full": "Employee Self Service for Copilot Cowork"
+  },
+  "description": {
+    "short": "Delegate HR, IT, and benefits questions to the Employee Self Service agent",
+    "full": "Lets Copilot Cowork delegate specialized HR, IT, and benefits questions to the Employee Self Service Declarative Agent (Core) and incorporate its response into a broader Cowork task."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#005A9E",
+  "agentSkills": [
+    { "folder": "./skills/employee-self-service" }
+  ],
+  "agentConnectors": [
+    {
+      "id": "employee-self-service-core",
+      "displayName": "Employee Self Service (Core)",
+      "description": "Remote MCP gateway that routes scoped HR/IT/benefits questions to the Employee Self Service Core Declarative Agent via Work IQ A2A.",
+      "toolSource": {
+        "remoteMcpServer": {
+          "mcpServerUrl": "https://test-ess-mcp-gateway.azurewebsites.net/mcp",
+          "authorization": {
+            "type": "OAuthPluginVault",
+            "referenceId": "MjVhYWYwZTAtOTY2ZC00NTA4LWFiZjItN2VmNTY2Y2U5MjQwIyNkYjA3NDE1OC0zM2ExLTRlMjYtYmE2Yy1lMWMxYTUwMzBmYTY="
+          }
+        }
+      }
+    }
+  ]
+}
