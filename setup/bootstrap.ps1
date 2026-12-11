@@ -15,7 +15,10 @@
     Forwarded to Install-EssAdk.ps1. See that script for details.
 
 .PARAMETER Branch
-    Forwarded to Install-EssAdk.ps1. Defaults to "main".
+    Defaults to "main". Other branches or tags require -AllowCustomRef.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to download and install a custom branch or tag.
 
 .PARAMETER SourceBaseUrl
     Where to fetch the installer files from. Defaults to the raw GitHub URL of
@@ -26,11 +29,15 @@
 param(
     [string] $InstallRoot,
     [string] $Branch = 'main',
+    [switch] $AllowCustomRef,
     [ValidateSet('maker','developer','prompt','lite','standard','')]
     [string] $InstallMode = '',
     [string] $SourceBaseUrl
 )
 
+if ($Branch -cne 'main' -and -not $AllowCustomRef) {
+    throw "Customer installs use 'main'. Testing another branch or tag requires -AllowCustomRef."
+}
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -84,6 +91,7 @@ $scriptContent = [System.IO.File]::ReadAllText($installer, [System.Text.Encoding
 $scriptBlock = [ScriptBlock]::Create($scriptContent)
 
 $installerArgs = @{ Branch = $Branch }
+if ($AllowCustomRef) { $installerArgs.AllowCustomRef = $true }
 # Forward -InstallMode when the caller pinned one; otherwise leave the
 # installer to fall back to its own default (prompt), which asks the
 # maker to pick Maker or Developer in the terminal before VS Code launches.

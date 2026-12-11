@@ -77,6 +77,96 @@ def test_report_disclaimer_keeps_quality_errors_visible(capsys):
     assert "ERROR: Quality judge unavailable" in report
 
 
+@pytest.mark.parametrize("overall", [1, 2, 3, 4, 5])
+def test_report_hides_scores_without_losing_dimensions_or_findings(capsys, overall):
+    result = {
+        "scores": {
+            dimension: index % 5 + 1
+            for index, dimension in enumerate(evaluate_evals.QUALITY_DIMENSIONS)
+        },
+        "overall": overall,
+        "flagged": [
+            {"file": "coverage.mcs.yml", "dimension": "Coverage",
+             "issue": "Add a missing-information case."},
+            {"file": "null.mcs.yml", "dimension": "Topic Alignment",
+             "issue": "Check the configured topic."},
+            {"file": "other.mcs.yml", "dimension": "Other",
+             "issue": "Clarify the expected response."},
+        ],
+        "recommendation": "Add realistic negative scenarios.",
+    }
+    result["scores"]["Topic Alignment"] = None
+    before = json.dumps(result)
+
+    evaluate_evals.render_report([{
+        "category": "Selected", "total_cases": 3, "sampled": 3,
+        "result": result,
+    }], "Agent", 3)
+
+    report = capsys.readouterr().out
+    for dimension in evaluate_evals.QUALITY_DIMENSIONS:
+        assert dimension in report
+    for finding in result["flagged"]:
+        assert finding["file"] in report
+        assert finding["issue"] in report
+    assert result["recommendation"] in report
+    for hidden_score in (
+        "Overall quality:", "/5", "█", "░",
+        "Excellent", "Good", "Fair", "Weak", "Poor",
+    ):
+        assert hidden_score not in report
+    assert json.dumps(result) == before
+
+
+def test_cli_preserves_internal_scores_in_json_but_not_terminal(
+    tmp_path, monkeypatch, capsys,
+):
+    set_folder = tmp_path / "evaluations" / "selected"
+    set_folder.mkdir(parents=True)
+    (set_folder / "set.mcs.yml").write_text(
+        "kind: EvaluationSet\ndisplayName: Selected\n"
+        "graders:\n  - kind: CompareMeaningGrader\n    threshold: 0.7\n",
+        encoding="utf-8",
+    )
+    (set_folder / "case.mcs.yml").write_text(
+        "kind: EvaluationData\nrows:\n"
+        "  - input: Question\n    expectedOutput: Answer\n",
+        encoding="utf-8",
+    )
+    result = {
+        "scores": {"Coverage": 2, "Realism": 5},
+        "overall": 3,
+        "flagged": [{
+            "file": "case.mcs.yml", "dimension": "Coverage",
+            "issue": "Add a boundary scenario.",
+        }],
+        "recommendation": "Include imperfectly worded prompts.",
+    }
+    output = tmp_path / "internal" / "quality.json"
+    monkeypatch.setattr(
+        evaluate_evals, "get_gh_credential",
+        lambda: evaluate_evals.GitHubCredential("secret-token", None, None),
+    )
+    monkeypatch.setattr(
+        evaluate_evals, "call_judge", lambda *args, **kwargs: json.dumps(result),
+    )
+    monkeypatch.setattr("adk_telemetry.emit_capability_use", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        sys, "argv",
+        ["evaluate_evals.py", "--evaluation-folder", str(set_folder),
+         "--output", str(output)],
+    )
+
+    assert evaluate_evals.cli() == 0
+
+    report = capsys.readouterr().out
+    assert "Add a boundary scenario." in report
+    assert "Include imperfectly worded prompts." in report
+    assert "Overall quality:" not in report
+    assert "/5" not in report
+    assert json.loads(output.read_text(encoding="utf-8"))["categories"][0]["result"] == result
+
+
 def _process(returncode=0, stdout="", stderr=""):
     return evaluate_evals.subprocess.CompletedProcess(
         args=[], returncode=returncode, stdout=stdout, stderr=stderr,
