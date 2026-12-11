@@ -9,7 +9,7 @@
 
     Designed to be invoked from a single command:
 
-        iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-flightcheck.ps1)
+        iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap-flightcheck.ps1)
 
     All real work happens in Install-EssAdk.ps1; this file just gets the bits
     onto the customer's machine and passes the -FlightCheckOnly flag.
@@ -18,19 +18,36 @@
     Forwarded to Install-EssAdk.ps1. See that script for details.
 
 .PARAMETER Branch
-    Forwarded to Install-EssAdk.ps1. Defaults to "main".
+    Forwarded to Install-EssAdk.ps1. Defaults to "main-ca"; other refs require -AllowCustomRef.
 
 .PARAMETER SourceBaseUrl
     Where to fetch the installer files from. Defaults to the raw GitHub URL of
     the setup folder. Override for testing.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to download and install a custom branch or tag.
 #>
 
 [CmdletBinding()]
 param(
     [string] $InstallRoot,
-    [string] $Branch = 'main',
-    [string] $SourceBaseUrl = 'https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup'
+    [string] $Branch = 'main-ca',
+    [switch] $AllowCustomRef,
+    [string] $SourceBaseUrl
 )
+
+if ($Branch -cne 'main-ca' -and -not $AllowCustomRef) {
+    throw "Customer installs use 'main-ca'. Testing another branch or tag requires -AllowCustomRef."
+}
+
+# Derive SourceBaseUrl from $Branch so that passing -Branch also fetches the
+# installer files from that branch. If we hardcoded the default to `main` the
+# `-Branch <fix>` path would download Install-EssAdk.ps1 from main and never
+# exercise the fix - a footgun for anyone testing a branch end-to-end via the
+# customer-facing one-liner. Explicit -SourceBaseUrl still wins.
+if (-not $SourceBaseUrl) {
+    $SourceBaseUrl = "https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/$Branch/setup"
+}
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -78,6 +95,7 @@ $scriptContent = [System.IO.File]::ReadAllText($installer, [System.Text.Encoding
 $scriptBlock = [ScriptBlock]::Create($scriptContent)
 
 $installerArgs = @{ Branch = $Branch; FlightCheckOnly = $true }
+if ($AllowCustomRef) { $installerArgs.AllowCustomRef = $true }
 if ($InstallRoot) { $installerArgs.InstallRoot = $InstallRoot }
 
 & $scriptBlock @installerArgs

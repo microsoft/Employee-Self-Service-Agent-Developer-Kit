@@ -28,7 +28,10 @@
     Git URL to clone. Defaults to the public Microsoft repo.
 
 .PARAMETER Branch
-    Branch to check out. Defaults to "main".
+    Release branch. Custom branches or tags require -AllowCustomRef.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to install a custom branch or tag.
 
 .PARAMETER SkipExtensions
     Skip installing VS Code extensions (useful if the customer's policy installs
@@ -71,14 +74,15 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-EssAdk.ps1
 
 .EXAMPLE
-    .\Install-EssAdk.ps1 -InstallRoot D:\repos -Branch main
+    .\Install-EssAdk.ps1 -InstallRoot D:\repos
 #>
 
 [CmdletBinding()]
 param(
     [string] $InstallRoot   = (Join-Path $env:USERPROFILE 'source'),
     [string] $RepoUrl       = 'https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit.git',
-    [string] $Branch        = 'main',
+    [string] $Branch        = 'main-ca',
+    [switch] $AllowCustomRef,
     [switch] $SkipExtensions,
     [switch] $SkipClone,
     [switch] $SkipLaunch,
@@ -86,6 +90,11 @@ param(
     [switch] $FlightCheckOnly,
     [switch] $SkipMakerProfile
 )
+
+$ReleaseBranch = 'main-ca'
+if ($Branch -cne $ReleaseBranch -and -not $AllowCustomRef) {
+    throw "Customer installs use '$ReleaseBranch'. Testing another branch or tag requires -AllowCustomRef."
+}
 
 $ErrorActionPreference = 'Stop'
 
@@ -664,73 +673,45 @@ if (-not $SkipClone) {
         Write-Ok "Repo already cloned at $repoPath - refreshing requested ref"
         Push-Location $repoPath
         try {
-            # Self-heal --single-branch clones from earlier installer versions.
-            # Without this, `git fetch origin` only refreshes the originally-
-            # cloned branch and `git checkout $Branch` fails for any other
-            # branch - pinning users to whatever branch they first installed
-            # from. Idempotent: no-op if the refspec is already broad.
-            $null = Invoke-Native { & git remote set-branches origin '*' }
-
-            $gitOutput = Invoke-Native { & git fetch --quiet --tags origin }
+            $currentRef = Invoke-Native { & git symbolic-ref --quiet --short HEAD } |
+                Select-Object -First 1
+            if (-not $AllowCustomRef -and $currentRef -cne $ReleaseBranch) {
+                throw "Existing clone is not on '$ReleaseBranch'. Nothing was switched; use a separate install directory or the maintainer -AllowCustomRef option."
+            }
+            $isTag = $false
+            if ($AllowCustomRef) {
+                $null = Invoke-Native { & git ls-remote --exit-code --tags origin "refs/tags/$Branch" }
+                $isTag = $LASTEXITCODE -eq 0
+            }
+            $refspec = if ($isTag) { "refs/tags/${Branch}:refs/tags/$Branch" } else { "+refs/heads/${Branch}:refs/remotes/origin/$Branch" }
+            $gitOutput = Invoke-Native { & git fetch --quiet --no-tags --no-recurse-submodules origin $refspec }
             foreach ($line in $gitOutput) { if ($line) { Write-Host "      $line" } }
             if ($LASTEXITCODE -ne 0) {
-                Write-Warn2 "git fetch failed (exit $LASTEXITCODE). Continuing with local copy."
+                throw 'Could not fetch the requested revision. Resolve the Git error and rerun; stale code was not started.'
+            }
+            if ($isTag) {
+                $gitOutput = Invoke-Native { & git checkout --quiet --detach "refs/tags/$Branch" }
             } else {
-                $currentRef = Invoke-Native { & git branch --show-current } |
-                    Select-Object -First 1
-                if ([string]::IsNullOrWhiteSpace([string]$currentRef)) {
-                    $currentCommit = Invoke-Native { & git rev-parse --short HEAD } |
-                        Select-Object -First 1
-                    $currentRef = "detached HEAD at $currentCommit"
+                $null = Invoke-Native { & git show-ref --verify --quiet "refs/heads/$Branch" }
+                if ($LASTEXITCODE -eq 0) {
+                    $gitOutput = Invoke-Native { & git checkout --quiet $Branch }
                 } else {
-                    $currentRef = $currentRef.Trim()
+                    $gitOutput = Invoke-Native { & git checkout --quiet -b $Branch --track "origin/$Branch" }
                 }
-                $gitOutput = Invoke-Native { & git checkout --quiet $Branch }
+            }
+            foreach ($line in $gitOutput) { if ($line) { Write-Host "      $line" } }
+            if ($LASTEXITCODE -ne 0) { throw "Could not check out '$Branch'. Local work was not discarded." }
+            if ($isTag) {
+                Write-Ok "Checked out pinned tag $Branch"
+            } else {
+                $gitOutput = Invoke-Native { & git merge --quiet --ff-only "refs/remotes/origin/$Branch" }
                 foreach ($line in $gitOutput) { if ($line) { Write-Host "      $line" } }
-                if ($LASTEXITCODE -ne 0) {
-                    # Loud, actionable: silent fallback to stale code is what
-                    # caused the "env types showing Unknown" / "browser doesn't
-                    # open" regression reports for users who first installed
-                    # from a feature branch.
-                    Write-Warn2 "git checkout $Branch failed (exit $LASTEXITCODE)."
-                    Write-Warn2 "Your local clone is on '$currentRef' and cannot switch to '$Branch'."
-                    Write-Warn2 "You will run STALE code from '$currentRef' instead of '$Branch'."
-                    Write-Warn2 "To recover: delete the local clone and re-run, e.g."
-                    Write-Warn2 "  Remove-Item -Recurse -Force '$repoPath'"
-                    Write-Warn2 "Then re-run the installer / bootstrap command."
-                } else {
-                    $null = Invoke-Native {
-                        & git show-ref --verify --quiet "refs/remotes/origin/$Branch"
-                    }
-                    if ($LASTEXITCODE -eq 0) {
-                        $gitOutput = Invoke-Native {
-                            & git pull --quiet --ff-only origin $Branch
-                        }
-                        foreach ($line in $gitOutput) { if ($line) { Write-Host "      $line" } }
-                        if ($LASTEXITCODE -ne 0) {
-                            Write-Warn2 "git pull failed (exit $LASTEXITCODE). Continuing with local copy (may be behind '$Branch')."
-                            Write-Warn2 "If you see stale behavior, delete '$repoPath' and re-run."
-                        }
-                    } else {
-                        $null = Invoke-Native {
-                            & git show-ref --verify --quiet "refs/tags/$Branch"
-                        }
-                        if ($LASTEXITCODE -eq 0) {
-                            Write-Ok "Checked out pinned tag $Branch"
-                        } else {
-                            Write-Ok "Checked out pinned ref $Branch"
-                        }
-                    }
-                }
+                if ($LASTEXITCODE -ne 0) { throw "Could not update '$Branch'. Preserve local changes and resolve the Git error before rerunning." }
             }
         } finally { Pop-Location }
     } else {
         Start-Spinner "cloning repository"
-        # No --single-branch: the kit repo is small and a full clone lets
-        # subsequent installer runs switch branches (e.g. testing a fix on
-        # a feature branch, then back to main). The previous --single-branch
-        # behavior trapped users on whichever branch they first installed.
-        $gitOutput = Invoke-Native { & git clone --branch $Branch $RepoUrl $repoPath }
+        $gitOutput = Invoke-Native { & git clone --single-branch --no-tags --branch $Branch $RepoUrl $repoPath }
         Stop-Spinner
         foreach ($line in $gitOutput) { Write-Host "      $line" }
         if ($LASTEXITCODE -ne 0) {

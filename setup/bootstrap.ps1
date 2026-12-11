@@ -6,7 +6,7 @@
     Downloads the winget config + installer script into a temp folder and runs them.
     Designed to be invoked from a single command (see README.md):
 
-        iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap.ps1)
+        iex (irm https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main-ca/setup/bootstrap.ps1)
 
     All real work happens in Install-EssAdk.ps1; this file just gets the bits
     onto the customer's machine first.
@@ -15,20 +15,30 @@
     Forwarded to Install-EssAdk.ps1. See that script for details.
 
 .PARAMETER Branch
-    Forwarded to Install-EssAdk.ps1. Defaults to "main".
+    Forwarded to Install-EssAdk.ps1. Defaults to "main-ca"; other refs require -AllowCustomRef.
 
 .PARAMETER SourceBaseUrl
     Where to fetch the installer files from. Defaults to the raw GitHub URL of
     this folder once it lands in the upstream repo. Override for testing.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to download and install a custom branch or tag.
 #>
 
 [CmdletBinding()]
 param(
     [string] $InstallRoot,
-    [string] $Branch = 'main',
-    [string] $SourceBaseUrl = 'https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup'
+    [string] $Branch = 'main-ca',
+    [switch] $AllowCustomRef,
+    [string] $SourceBaseUrl
 )
 
+if ($Branch -cne 'main-ca' -and -not $AllowCustomRef) {
+    throw "Customer installs use 'main-ca'. Testing another branch or tag requires -AllowCustomRef."
+}
+if (-not $SourceBaseUrl) {
+    $SourceBaseUrl = "https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/$Branch/setup"
+}
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -76,6 +86,7 @@ $scriptContent = [System.IO.File]::ReadAllText($installer, [System.Text.Encoding
 $scriptBlock = [ScriptBlock]::Create($scriptContent)
 
 $installerArgs = @{ Branch = $Branch; SkipMakerProfile = $true }
+if ($AllowCustomRef) { $installerArgs.AllowCustomRef = $true }
 if ($InstallRoot) { $installerArgs.InstallRoot = $InstallRoot }
 
 & $scriptBlock @installerArgs

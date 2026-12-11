@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.31 (POC)
+
+- Fetch and fast-forward only `main-ca` during updates, including in older all-branch clones.
+- Recheck the branch before updating, preserve local edits and commits, and distinguish missing Git objects from ordinary update failures.
+
 ## 0.4.30 (POC)
 
 - Integrated the current main-ca landing-page action and tutorial with
