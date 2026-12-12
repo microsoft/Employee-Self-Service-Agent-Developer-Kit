@@ -1,22 +1,25 @@
 # Starter package upgrades: how sign-in and API calls are authenticated
 
 This describes what the plugin does today. It does not use on-behalf-of (OBO),
-and it never calls Dataverse. Paths below are relative to
-`solutions/ess-maker-plugins/starter-package-upgrades/server/starter_package_upgrades/`.
+and it never calls Dataverse. File names such as `client.py` are in
+`solutions/ess-maker-plugins/starter-package-upgrades/server/starter_package_upgrades/`;
+other paths start at the repository root.
 
 ## Summary
 
 - **Host to MCP server: no authentication.** The Copilot Cowork package sets the
-  connector's `authorization` to `{"type": "None"}` (`build.py`, `cowork_manifest`).
-  Cowork never holds or forwards an Entra token.
+  connector's `authorization` to `{"type": "None"}`
+  (`solutions/ess-maker-plugins/build.py`, `cowork_manifest`), so Cowork sends the
+  server no token.
 - **MCP server to Microsoft: the server signs the maker in itself.** It runs an
   OAuth 2.0 authorization code flow with PKCE as an Entra **public client**, using
   the ADK AgentBuilder app ID `417219b4-3a7d-42a2-bdb1-972bd8281a02`
-  (`client.py`, `CLIENT_ID`). There is no client secret and no token exchange.
+  (`client.py`, `CLIENT_ID`). There is no client secret and no on-behalf-of exchange.
 - **The maker signs in in their own browser.** The server hands Cowork a sign-in
   link. Cowork shows it, and the maker opens it.
 - **MCP server to Power Platform API: the maker's own delegated token**, sent as
-  `Authorization: Bearer <token>`. The service applies the maker's own permissions.
+  `Authorization: Bearer <token>`. The token carries the maker's identity, and the
+  plugin adds no permissions of its own.
 - **Dataverse: not called.** The plugin has no Dataverse code. The ADK scripts use
   a different public client for Dataverse (`solutions/ess-maker-skills/scripts/auth.py`).
 
@@ -63,7 +66,7 @@ sequenceDiagram
     S->>S: store tokens in this sign-in's cache only
     U->>C: "done"
     C->>S: connect_upgrade_account again, same arguments
-    S->>S: check tenant, account and allowlist, then adopt the cache
+    S->>S: check tenant, account and allowlist (if set), then adopt the cache
     S-->>C: signed in, with account and tenant
     C->>S: list environments, list agents, open the upgrade
     S->>S: acquire_token_silent (refreshes if needed)
@@ -76,9 +79,11 @@ sequenceDiagram
 
 ### 1. Start (`remote/connections.py`: `ConnectionRegistry._start`)
 
-Cowork calls `connect_upgrade_account`. If this connection is already signed in as
-the requested account and the token still works silently, the server returns the
-current status and stops. Otherwise it:
+Cowork calls `connect_upgrade_account`. The server skips a new sign-in in two cases: this
+connection already has a sign-in on the same ring that fits the tenant and account the
+call names (if any), still works silently, and `switchAccount` isn't set, so it returns
+the current status; or a sign-in for the same ring (and tenant, when one is named) is
+already waiting, so the call waits on that one (step 5). Otherwise it starts a new sign-in:
 
 1. Creates an empty in-memory `msal.SerializableTokenCache` for this sign-in.
 2. Builds an MSAL `PublicClientApplication` for the app above. The authority is
@@ -89,7 +94,8 @@ current status and stops. Otherwise it:
      `CopilotStudio.MakerOperations.Read` on the ring's audience (`https://api.powerplatform.com`
      for `prod`), plus `offline_access`, `openid` and `profile`
      (`authentication.py`, `scopes_for`);
-   - `redirect_uri=http://localhost:8766` and `response_mode=form_post`;
+   - `redirect_uri=http://localhost:8766` (the default sign-in port; `--sign-in-port` or
+     `ESS_UPGRADE_SIGN_IN_PORT` changes it) and `response_mode=form_post`;
    - `prompt=select_account`, and `login_hint` when an account was named.
 
 MSAL generates four values:
@@ -103,14 +109,14 @@ MSAL generates four values:
 
 The server returns only the link (plus its expiry and the sign-in port) to Cowork.
 
-Limits: a link works for 10 minutes, at most 10 sign-ins may start per minute, at
-most 5 may wait at once, and each connection has one waiting sign-in.
+Limits: a link works for 10 minutes. Server-wide, at most 10 sign-ins may start per
+minute and at most 5 may wait at once. Each connection has one waiting sign-in.
 
 ### 2. The maker signs in
 
 The maker opens the link in their own browser, picks the account (`prompt=select_account`)
 and consents. The skill tells Cowork to show the link exactly as returned and never open
-it itself (`skills/connect/SKILL.md`).
+it itself (`solutions/ess-maker-plugins/starter-package-upgrades/skills/connect/SKILL.md`).
 
 ### 3. Return through the sign-in port (`remote/sign_in_port.py`)
 
@@ -149,11 +155,19 @@ deliver the result, then checks:
 - the signed-in account is identified by MSAL's home account ID (`uid.utid` from the
   response's `client_info`), and exactly one cached account must match;
 - the username matches `login_hint`, when one was given;
-- the account or tenant is on the server's allowlist (`--allow-account`, `--allow-tenant`,
-  or the `ESS_UPGRADE_ALLOWED_ACCOUNTS` and `ESS_UPGRADE_ALLOWED_TENANTS` variables).
+- the server's allowlist, when it has one. Each list that is set must match, and a list
+  that isn't set restricts nothing (`ConnectionRegistry._allowed`):
+  - accounts (`--allow-account` and `ESS_UPGRADE_ALLOWED_ACCOUNTS`, combined into one
+    list): the signed-in username must be on the list;
+  - tenants (`--allow-tenant` and `ESS_UPGRADE_ALLOWED_TENANTS`, combined into one list):
+    the token's tenant must be on the list;
+  - both lists set: the account **and** the tenant must match;
+  - neither list set: any Microsoft account can sign in.
 
-If any check fails, the server discards the sign-in and returns an error. Otherwise the
-connection adopts the cache and records the account, tenant and home account ID.
+If any check fails, the server discards the sign-in and returns an error:
+`identity_mismatch` for the tenant, account and username checks, and `account_not_allowed`
+for the allowlist. Otherwise the connection adopts the cache and records the account,
+tenant and home account ID.
 
 ### 6. Call the APIs (`connection.py`, `client.py`, `api.py`)
 
@@ -165,7 +179,7 @@ maker needs a new link.
 The token goes out as `Authorization: Bearer <token>` with `x-ms-client-name: CopilotStudio`.
 Before sending it, the server checks that the environment host is
 `https://*.environment.api.powerplatform.com` for the ring (`client.py`, `validate_environment_host`).
-All three scopes share one audience, so one token covers every call below.
+All three scopes are on one audience, so each call uses a single access token (refreshed as needed).
 
 | Operation | Route |
 |---|---|
@@ -186,8 +200,8 @@ allows at most 10 connections.
 
 The same app ID, authority and scopes, but MSAL's `acquire_token_interactive` opens the
 browser and listens on its own localhost port (`authentication.py`, `Authenticator.acquire`).
-Tokens are cached in the OS credential store, in an owner-only (`0600`) file in GitHub
-Codespaces, or otherwise in memory only.
+Tokens go to the OS credential store when one is available; otherwise to an owner-only
+(`0600`) file in GitHub Codespaces, or to memory only elsewhere.
 
 ## What this is not
 
@@ -210,7 +224,8 @@ Verified by running the real server locally with no `Authorization` header: the 
 carries the client ID, `response_type=code`, `redirect_uri=http://localhost:<sign-in port>`,
 `response_mode=form_post`, the three scopes, `code_challenge_method=S256`, `login_hint` and
 `prompt=select_account`, and has no client secret. The sign-in port refused a foreign `Host`
-header with 421 and an unknown `state` with 400.
+header with 421 and an unknown `state` with 400. That check stopped at the link: no sign-in
+was completed.
 
 Not verified:
 
