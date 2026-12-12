@@ -8,6 +8,8 @@ one plugin, listed in this repository's marketplace catalogs
 |---|---|
 | [`starter-package-upgrades`](starter-package-upgrades/) | Upgrade a Dev agent to the latest starter package, resolving conflicts in a side-by-side review |
 
+Design notes: [how `starter-package-upgrades` signs in and calls the APIs](docs/starter-package-upgrades-authentication.md).
+
 ## Build
 
 ```text

@@ -1,0 +1,220 @@
+# Starter package upgrades: how sign-in and API calls are authenticated
+
+This describes what the plugin does today. It does not use on-behalf-of (OBO),
+and it never calls Dataverse. Paths below are relative to
+`solutions/ess-maker-plugins/starter-package-upgrades/server/starter_package_upgrades/`.
+
+## Summary
+
+- **Host to MCP server: no authentication.** The Copilot Cowork package sets the
+  connector's `authorization` to `{"type": "None"}` (`build.py`, `cowork_manifest`).
+  Cowork never holds or forwards an Entra token.
+- **MCP server to Microsoft: the server signs the maker in itself.** It runs an
+  OAuth 2.0 authorization code flow with PKCE as an Entra **public client**, using
+  the ADK AgentBuilder app ID `417219b4-3a7d-42a2-bdb1-972bd8281a02`
+  (`client.py`, `CLIENT_ID`). There is no client secret and no token exchange.
+- **The maker signs in in their own browser.** The server hands Cowork a sign-in
+  link. Cowork shows it, and the maker opens it.
+- **MCP server to Power Platform API: the maker's own delegated token**, sent as
+  `Authorization: Bearer <token>`. The service applies the maker's own permissions.
+- **Dataverse: not called.** The plugin has no Dataverse code. The ADK scripts use
+  a different public client for Dataverse (`solutions/ess-maker-skills/scripts/auth.py`).
+
+## Who talks to whom
+
+```mermaid
+flowchart LR
+    U([Maker]) --- C[Copilot Cowork<br/>skill and connector]
+    C -- "MCP over HTTPS<br/>no Authorization header" --> S[MCP server<br/>maker's codespace<br/>public client 417219b4]
+    U -- "opens the sign-in link" --> B[Maker's browser]
+    B <-- "sign in and consent" --> E[Microsoft Entra ID]
+    B -- "form_post code and state<br/>to http://localhost:8766" --> S
+    S -- "code plus PKCE verifier" --> E
+    S -- "Bearer: maker's delegated token" --> P[Power Platform API<br/>api.powerplatform.com and<br/>environment host]
+```
+
+## Sequence: remote mode (Cowork)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Maker
+    participant C as Cowork (skill)
+    participant S as MCP server (codespace)
+    participant B as Maker's browser
+    participant E as Entra ID
+    participant P as Power Platform API
+
+    C->>S: connect_upgrade_account (no Authorization header)
+    S->>S: new MSAL public client and empty in-memory cache
+    S->>S: initiate_auth_code_flow, make verifier, challenge, state, nonce
+    S->>S: keep the flow, keyed by state, for 10 minutes
+    S-->>C: sign_in_pending with the sign-in link
+    C-->>U: show the link, ask the maker to open it
+    U->>B: open the link
+    B->>E: authorize request with code_challenge (S256), redirect_uri localhost:8766
+    E-->>B: sign-in and consent prompts
+    B->>E: maker signs in
+    E-->>B: page that POSTs code and state to http://localhost:8766
+    B->>S: POST code and state through the forwarded port 8766
+    S->>S: look up the flow by state, reject if unknown, used or expired
+    S->>E: redeem code plus code_verifier (no client secret)
+    E-->>S: access, refresh and ID tokens for the maker
+    S->>S: store tokens in this sign-in's cache only
+    U->>C: "done"
+    C->>S: connect_upgrade_account again, same arguments
+    S->>S: check tenant, account and allowlist, then adopt the cache
+    S-->>C: signed in, with account and tenant
+    C->>S: list environments, list agents, open the upgrade
+    S->>S: acquire_token_silent (refreshes if needed)
+    S->>P: HTTPS request with Authorization Bearer token
+    P-->>S: response
+    S-->>C: result
+```
+
+## Step by step
+
+### 1. Start (`remote/connections.py`: `ConnectionRegistry._start`)
+
+Cowork calls `connect_upgrade_account`. If this connection is already signed in as
+the requested account and the token still works silently, the server returns the
+current status and stops. Otherwise it:
+
+1. Creates an empty in-memory `msal.SerializableTokenCache` for this sign-in.
+2. Builds an MSAL `PublicClientApplication` for the app above. The authority is
+   `https://login.microsoftonline.com/organizations`, or the tenant if the caller
+   gave one (`authentication.py`, `Authenticator.public_app`).
+3. Calls `initiate_auth_code_flow` with:
+   - scopes `CopilotStudio.MinimalBot.Read`, `CopilotStudio.MinimalBot.ReadWrite` and
+     `CopilotStudio.MakerOperations.Read` on the ring's audience (`https://api.powerplatform.com`
+     for `prod`), plus `offline_access`, `openid` and `profile`
+     (`authentication.py`, `scopes_for`);
+   - `redirect_uri=http://localhost:8766` and `response_mode=form_post`;
+   - `prompt=select_account`, and `login_hint` when an account was named.
+
+MSAL generates four values:
+
+| Value | Where it goes | Purpose |
+|---|---|---|
+| Code verifier | Server memory only | Proves the redeemer started the flow |
+| Code challenge (SHA-256 of the verifier) | In the link | Entra stores it with the code it issues |
+| `state` | In the link and in the server's waiting-sign-in table | Ties the returned code to this connection |
+| `nonce` | In the link | Ties the ID token to this request |
+
+The server returns only the link (plus its expiry and the sign-in port) to Cowork.
+
+Limits: a link works for 10 minutes, at most 10 sign-ins may start per minute, at
+most 5 may wait at once, and each connection has one waiting sign-in.
+
+### 2. The maker signs in
+
+The maker opens the link in their own browser, picks the account (`prompt=select_account`)
+and consents. The skill tells Cowork to show the link exactly as returned and never open
+it itself (`skills/connect/SKILL.md`).
+
+### 3. Return through the sign-in port (`remote/sign_in_port.py`)
+
+Entra makes the browser POST `code` and `state` to `http://localhost:8766` on the
+maker's computer. That reaches the codespace only if the port is forwarded: VS Code
+desktop does it while connected, or the maker runs
+`gh codespace ports forward 8766:8766 -c <codespace-name>`.
+
+The listener binds to `127.0.0.1` and accepts a request only when:
+
+- the `Host` header is `localhost:<port>` or `127.0.0.1:<port>` (anything else gets 421);
+- it is a form POST of at most 16 KB and 32 fields;
+- it has `state` plus either `code` or `error`.
+
+It never logs codes, tokens or state.
+
+### 4. Redeem the code (`ConnectionRegistry.complete`, `BrowserSignIn.finish`)
+
+The registry removes the waiting sign-in for that `state`, so a link works once. An
+unknown or already-used `state` gets a 400, and an expired link is refused. Otherwise it calls
+MSAL's `acquire_token_by_auth_code_flow(flow, response)`, which checks that the returned
+`state` matches and sends the code and the **code verifier** to Entra's token endpoint.
+Entra hashes the verifier and compares it with the stored challenge, so a stolen code is
+useless without the verifier. Entra returns the access, refresh and ID tokens into this
+sign-in's private cache.
+
+### 5. Check who signed in (`ConnectionRegistry._finish`, `authentication.py`: `identity_from_result`)
+
+Cowork's next `connect_upgrade_account` call waits up to 20 seconds for the listener to
+deliver the result, then checks:
+
+- an access token came back (errors map to `sign_in_unavailable` when Microsoft refused
+  the app, and to `sign_in_required` when the maker cancelled or the sign-in failed
+  for another reason);
+- the token's `tid` equals the requested tenant, when one was requested;
+- the signed-in account is identified by MSAL's home account ID (`uid.utid` from the
+  response's `client_info`), and exactly one cached account must match;
+- the username matches `login_hint`, when one was given;
+- the account or tenant is on the server's allowlist (`--allow-account`, `--allow-tenant`,
+  or the `ESS_UPGRADE_ALLOWED_ACCOUNTS` and `ESS_UPGRADE_ALLOWED_TENANTS` variables).
+
+If any check fails, the server discards the sign-in and returns an error. Otherwise the
+connection adopts the cache and records the account, tenant and home account ID.
+
+### 6. Call the APIs (`connection.py`, `client.py`, `api.py`)
+
+Each later tool call asks MSAL for a token with `acquire_token_silent` from the connection's
+cache, which refreshes it with the refresh token when needed. In remote mode the server
+never opens a prompt: if silent acquisition fails it returns `sign_in_required`, and the
+maker needs a new link.
+
+The token goes out as `Authorization: Bearer <token>` with `x-ms-client-name: CopilotStudio`.
+Before sending it, the server checks that the environment host is
+`https://*.environment.api.powerplatform.com` for the ring (`client.py`, `validate_environment_host`).
+All three scopes share one audience, so one token covers every call below.
+
+| Operation | Route |
+|---|---|
+| List environments | `GET {audience}/environmentmanagement/environments` |
+| List agents | `GET {environment host}/copilotstudio/minimalBots/api` |
+| Get agent | `GET .../minimalBots/api/{agentId}` |
+| Components | `POST .../minimalBots/api/{agentId}/components` |
+| Preview | `POST .../minimalBots/{agentId}/starterPackageUpgrade/preview` |
+| Apply (off in this release) | `POST .../minimalBots/{agentId}/starterPackageUpgrade/apply` |
+
+### 7. Lifetime
+
+Tokens live in memory only. A connection ends after 30 minutes idle, 8 hours in total, or
+when the server stops or the MCP session closes, and its cache is dropped. A server
+allows at most 10 connections.
+
+## Local mode (Copilot CLI and app, VS Code, Claude)
+
+The same app ID, authority and scopes, but MSAL's `acquire_token_interactive` opens the
+browser and listens on its own localhost port (`authentication.py`, `Authenticator.acquire`).
+Tokens are cached in the OS credential store, in an owner-only (`0600`) file in GitHub
+Codespaces, or otherwise in memory only.
+
+## What this is not
+
+| | Today | OBO |
+|---|---|---|
+| What the host sends the server | Nothing (`None`) | The user's token for the server's own API |
+| The server's Entra role | Public client; the user signs in to it directly | Confidential client that exchanges the incoming token |
+| Who proves the user's identity | The maker's browser, through the forwarded port | The host, through the Microsoft Enterprise token store |
+| Server credential | None | Certificate, secret or managed identity |
+
+Getting there would need an Entra app that exposes a delegated scope, an SSO registration
+with `OAuthPluginVault` in the Cowork manifest, token validation in the server (issuer, audience,
+`azp`, `scp`), `acquire_token_on_behalf_of` for the Power Platform scope, consent in each customer
+tenant, and a hosted server. See Microsoft's
+[Cowork line-of-business API guide](https://learn.microsoft.com/copilot/cowork/cowork-connect-lob-api).
+
+## Verified and not verified
+
+Verified by running the real server locally with no `Authorization` header: the sign-in link
+carries the client ID, `response_type=code`, `redirect_uri=http://localhost:<sign-in port>`,
+`response_mode=form_post`, the three scopes, `code_challenge_method=S256`, `login_hint` and
+`prompt=select_account`, and has no client secret. The sign-in port refused a foreign `Host`
+header with 421 and an unknown `state` with 400.
+
+Not verified:
+
+- which of the three scopes each route needs (the plugin requests all three);
+- whether the Power Platform scopes can be granted to another app or used through OBO;
+- whether Cowork's `OAuthPluginVault` works end to end for this case;
+- whether this app ID can obtain a Dataverse token silently, if Dataverse is ever needed.
