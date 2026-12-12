@@ -56,12 +56,20 @@ except ImportError:  # pragma: no cover - dependency guard mirrors siblings
     )
 
 from agentbuilder import RING_CONFIG, ring_from_environment_host
+from alm_enrollment import _extract_request_id, _redact_evidence
 from evaluation_method_policy import (
     EvaluationMethodError,
     document_kind,
     validate_evaluation_documents,
     validate_evaluation_folder,
 )
+from evaluation_review import (
+    REVIEW_REQUESTED,
+    metadata_description,
+    metadata_from_description,
+    parse_review_marker,
+)
+from workspace_state import _atomic_write_text
 
 
 # Shared public client ID used across the ADK's MSAL flows (matches auth.py).
@@ -76,10 +84,6 @@ PPAPI_BASE = str(RING_CONFIG[DEFAULT_RING]["audience"])
 COMPONENTS_API_VERSION = "2022-03-01-preview"
 MAKEREVAL_API_VERSION = "2024-10-01"
 MCS_CONNECTOR = "shared_microsoftcopilotstudio"
-NATIVE_REVIEW_LOCAL_ONLY_WARNING = (
-    "Existing native Push uploads evaluation YAML only. review.json stays local "
-    "and is not published as shared review state."
-)
 _TOKEN_CACHE_PATH = os.path.join(".local", ".token_cache.bin")
 _EVAL_KINDS = {"EvaluationSet", "EvaluationData"}
 _REVIEWED_WORKDAY_TOPIC_SUFFIXES = {
@@ -100,7 +104,6 @@ _REVIEWED_WORKDAY_TOPIC_SUFFIXES = {
             "WorkdayGetVisas",
             "WorkdayManagerCheck",
             "WorkdayOnError",
-            "WorkdaySystemAccessCheck",
             "WorkdaySystemGetCommonExecution",
             "WorkdaySystemGetRESTExecution",
             "WorkdaySystemGetUserContextV2",
@@ -113,10 +116,19 @@ _REVIEWED_WORKDAY_TOPIC_SUFFIXES = {
 }
 
 
-def reviewed_workday_topic_schemas(agent_schema: str) -> frozenset[str]:
+def reviewed_workday_topic_schemas(
+    agent_schema: str, *, realm: str = "",
+) -> frozenset[str]:
     """Return the reviewed OOB Workday topic schemas for one agent."""
     schema = str(agent_schema or "").strip()
     suffixes = _REVIEWED_WORKDAY_TOPIC_SUFFIXES.get(schema.casefold())
+    normalized_realm = str(realm).strip().casefold()
+    if suffixes is None and normalized_realm in {"test", "prod"}:
+        suffix = f"_{normalized_realm}"
+        if schema.casefold().endswith(suffix):
+            suffixes = _REVIEWED_WORKDAY_TOPIC_SUFFIXES.get(
+                schema[:-len(suffix)].casefold()
+            )
     if suffixes is None:
         return frozenset()
     return frozenset(
@@ -127,8 +139,8 @@ def reviewed_workday_topic_schemas(agent_schema: str) -> frozenset[str]:
 # Shared session with bounded retry-with-backoff, mirroring auth.py /
 # powerplatform_client.py. Unlike those read-only clients this path also issues
 # mutating PUT (component insert) and POST (run) verbs, so retry safety matters:
-#   * status retries (429/5xx) are safe for every verb — the server returned a
-#     definitive "did not act" response, so replaying can't duplicate work.
+#   * status retries are limited to read-only requests: a 5xx response does not
+#     guarantee a mutation failed before committing.
 #   * connect retries are safe — the request never reached the server.
 #   * read retries are DISABLED (read=0): once a request is on the wire we must
 #     not replay it, because a lost response after a successful insert/run would
@@ -141,8 +153,9 @@ _RETRY = Retry(
     status=3,
     backoff_factor=1,
     status_forcelist=(429, 500, 502, 503, 504),
-    allowed_methods=None,  # apply the above to every verb, incl. POST/PUT
+    allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
     respect_retry_after_header=True,
+    raise_on_status=False,
 )
 _SESSION = requests.Session()
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
@@ -150,6 +163,84 @@ _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 
 class MinimalBotEvaluationError(RuntimeError):
     """Raised when a MinimalBot evaluation operation cannot be completed."""
+
+
+class ComponentEditError(MinimalBotEvaluationError):
+    """A component operation with redacted evidence and its original cause."""
+
+    def __init__(self, message: str, evidence: dict[str, Any]) -> None:
+        self.evidence = _redact_evidence(evidence)
+        super().__init__(message)
+
+
+class AgentInstructionEditError(ComponentEditError):
+    """An attempted instruction write with retained outcome evidence."""
+
+
+def _instruction_segments(component: dict[str, Any]) -> list[Any]:
+    metadata = component.get("metadata")
+    instructions = metadata.get("instructions") if isinstance(metadata, dict) else None
+    if (
+        component.get("$kind") != "GptComponent"
+        or not isinstance(instructions, dict)
+        or instructions.get("$kind") != "TemplateLine"
+        or not isinstance(instructions.get("segments"), list)
+    ):
+        raise MinimalBotEvaluationError(
+            "Instruction editing requires GptComponent TemplateLine instructions."
+        )
+    return instructions["segments"]
+
+
+def build_agent_instruction_update(
+    component: dict[str, Any], edits: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Replace unique literals in text segments without altering other component fields."""
+    segments = _instruction_segments(component)
+    if not isinstance(edits, list) or not edits:
+        raise MinimalBotEvaluationError("Provide at least one explicit instruction text edit.")
+    replacements: dict[int, list[tuple[int, int, str]]] = {}
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"segmentIndex", "oldText", "newText"}:
+            raise MinimalBotEvaluationError(
+                "Each instruction edit requires only segmentIndex, oldText, and newText."
+            )
+        index, old, new = edit["segmentIndex"], edit["oldText"], edit["newText"]
+        if (
+            type(index) is not int or not 0 <= index < len(segments)
+            or not isinstance(old, str) or not old or not isinstance(new, str)
+        ):
+            raise MinimalBotEvaluationError(
+                "Instruction edits require a valid segment index, nonempty oldText, "
+                "and string newText."
+            )
+        segment = segments[index]
+        if (
+            not isinstance(segment, dict) or segment.get("$kind") != "TextSegment"
+            or not isinstance(segment.get("value"), str)
+        ):
+            raise MinimalBotEvaluationError(f"Instruction segment {index} is not editable text.")
+        text = segment["value"]
+        start = text.find(old)
+        if start < 0 or text.find(old, start + 1) != -1:
+            raise MinimalBotEvaluationError(
+                f"oldText must occur exactly once in instruction segment {index}."
+            )
+        end = start + len(old)
+        ranges = replacements.setdefault(index, [])
+        if any(start < stop and begin < end for begin, stop, _ in ranges):
+            raise MinimalBotEvaluationError(
+                f"Instruction edits overlap in segment {index}; combine them explicitly."
+            )
+        ranges.append((start, end, new))
+    desired = copy.deepcopy(component)
+    desired_segments = _instruction_segments(desired)
+    for index, ranges in replacements.items():
+        text = segments[index]["value"]
+        for start, end, new in sorted(ranges, reverse=True):
+            text = text[:start] + new + text[end:]
+        desired_segments[index]["value"] = text
+    return desired
 
 
 def is_minimalbot(config: dict[str, Any]) -> bool:
@@ -717,7 +808,7 @@ def resolve_workday_dialogs(
                 )
             raise MinimalBotEvaluationError(
                 "The active ESS HR component map does not match the reviewed "
-                "23-topic Workday inventory ("
+                f"{len(reviewed_schemas)}-topic Workday inventory ("
                 + "; ".join(details)
                 + "). Refresh the workspace before activation."
             )
@@ -746,11 +837,6 @@ def _folder_matches_globs(folder: Path, root: Path, only_globs: list[str]) -> bo
         if any(fnmatch.fnmatch(rel, glob) for glob in only_globs):
             return True
     return False
-
-
-def _safe_name(value: str, fallback: str) -> str:
-    name = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
-    return name or fallback
 
 
 def _schema_name(stem: str, component_id: str) -> str:
@@ -882,6 +968,8 @@ class MinimalBotEvaluationClient:
         api_base: str | None = None,
         scope: str | None = None,
         agent_backend: str | None = None,
+        access_token: str | None = None,
+        session: requests.Session | None = None,
     ):
         if not environment_id:
             raise MinimalBotEvaluationError(
@@ -902,7 +990,8 @@ class MinimalBotEvaluationClient:
             agent_backend if agent_backend is not None
             else _agent_backend_for_ring(ring)
         )
-        self._token: str | None = None
+        self._token = access_token
+        self._session = session or _SESSION
         self.signed_in_username: str | None = None
 
     @classmethod
@@ -949,7 +1038,7 @@ class MinimalBotEvaluationClient:
     ) -> tuple[requests.Response, Any]:
         auth_value = " ".join(("Bearer", self._require_token()))
         try:
-            response = _SESSION.request(
+            response = self._session.request(
                 method,
                 url,
                 headers={
@@ -986,7 +1075,9 @@ class MinimalBotEvaluationClient:
             "POST", self._components_url, body={}, operation="component read")
         if response.status_code != 200:
             raise MinimalBotEvaluationError(
-                f"MinimalBot component read failed (HTTP {response.status_code})."
+                f"MinimalBot component read failed (HTTP {response.status_code}); "
+                f"requestId={response.headers.get('x-ms-request-id')}; "
+                f"response={json.dumps(_redact_evidence(body), ensure_ascii=False)}"
             )
         if not isinstance(body, dict):
             raise MinimalBotEvaluationError(
@@ -994,13 +1085,393 @@ class MinimalBotEvaluationClient:
             )
         return body
 
+    def _instruction_components(
+        self, payload: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        components = self._remote_components(payload)
+        matches = [c for c in components.values() if c.get("$kind") == "GptComponent"]
+        bot = payload.get("bot")
+        if (
+            not isinstance(bot, dict) or bot.get("cdsBotId") != self.bot_id
+            or len(matches) != 1 or matches[0].get("parentBotId") != self.bot_id
+            or not isinstance(matches[0].get("schemaName"), str)
+            or not matches[0]["schemaName"].strip()
+        ):
+            raise MinimalBotEvaluationError(
+                "Instruction read requires one identified GPT component "
+                f"belonging to the selected agent; selectedAgentId={self.bot_id}; "
+                f"nativeAgentId={bot.get('cdsBotId') if isinstance(bot, dict) else None}; "
+                "gptCandidates=" + json.dumps([
+                    {key: c.get(key) for key in ("id", "schemaName", "parentBotId")}
+                    for c in matches
+                ])
+            )
+        if not isinstance(payload.get("changeToken"), str) or not payload["changeToken"]:
+            raise MinimalBotEvaluationError("The instruction read omitted the changeToken.")
+        _instruction_segments(matches[0])
+        return components, matches[0]
+
+    def read_agent_instructions(self) -> dict[str, Any]:
+        """Return the current saved GPT component, not the extracted agent file."""
+        payload = self.read_components()
+        components, component = self._instruction_components(payload)
+        return {
+            "component": copy.deepcopy(component),
+            "changeToken": payload["changeToken"],
+            "componentCount": len(components),
+        }
+
+    def _submit_component_edit(
+        self, payload: dict[str, Any], operation: str,
+        component_ids: list[str],
+    ) -> dict[str, Any]:
+        evidence = {
+            "componentIds": component_ids, "writeAttempted": True, "verified": False,
+        }
+        try:
+            response, body = self._request(
+                "PUT", self._components_url, body=payload, operation=operation,
+            )
+        except MinimalBotEvaluationError as exc:
+            raise ComponentEditError(
+                f"{operation} outcome is unknown. Read saved state before another write.",
+                evidence,
+            ) from exc
+        evidence.update({
+            "httpStatus": response.status_code, "requestId": _extract_request_id(response),
+            "response": body, "writeAccepted": response.status_code == 200,
+        })
+        if response.status_code != 200:
+            raise ComponentEditError(
+                f"{operation} failed (HTTP {response.status_code}). "
+                "Inspect saved state before deciding whether to retry.",
+                evidence,
+            )
+        return evidence
+
+    def update_agent_instructions(
+        self, expected_component: dict[str, Any], edits: list[dict[str, Any]] | None = None,
+        *, desired_instructions: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update only instructions against expected instructions and target identity.
+
+        ``desired_instructions`` is a TemplateLine Object Model, including mixed
+        text/expression segments. The text-edit argument remains compatible with
+        existing programmatic callers. No conflict retry or workspace writes.
+        """
+        _instruction_segments(expected_component)
+        if (edits is None) == (desired_instructions is None):
+            raise MinimalBotEvaluationError(
+                "Supply either desired instructions or explicit text edits."
+            )
+        before = self.read_components()
+        components, current = self._instruction_components(before)
+        identity = ("$kind", "id", "schemaName", "parentBotId")
+        if (
+            any(current.get(key) != expected_component.get(key) for key in identity)
+            or current["metadata"]["instructions"]
+            != expected_component["metadata"]["instructions"]
+        ):
+            raise MinimalBotEvaluationError(
+                "Saved instructions changed since the expected snapshot. No write was sent."
+            )
+        if desired_instructions is None:
+            desired_instructions = build_agent_instruction_update(current, edits)[
+                "metadata"
+            ]["instructions"]
+        desired = copy.deepcopy(current)
+        desired["metadata"]["instructions"] = copy.deepcopy(desired_instructions)
+        _instruction_segments(desired)
+        if desired["metadata"]["instructions"] == current["metadata"]["instructions"]:
+            return {
+                "updatedComponents": 0, "verifiedComponents": 1,
+                "component": copy.deepcopy(current),
+                "changeToken": before["changeToken"],
+                "writeAttempted": False, "verified": True,
+            }
+        payload = {
+            "changeToken": before["changeToken"],
+            "botComponentChanges": [{"$kind": "BotComponentUpdate", "component": desired}],
+            "cloudFlowDefinitionChanges": [],
+            "connectionReferenceChanges": [],
+            "connectorDefinitionChanges": [],
+            "environmentVariableChanges": [],
+            "aIPluginOperationChanges": [],
+            "componentCollectionChanges": [],
+            "dataverseTableSearchChanges": [],
+            "connectedAgentDefinitionChanges": [],
+        }
+        evidence = {
+            "componentId": current["id"], "schemaName": current["schemaName"],
+            "writeAttempted": True, "verified": False,
+        }
+        try:
+            response, body = self._request(
+                "PUT", self._components_url, body=payload, operation="agent instruction update"
+            )
+        except MinimalBotEvaluationError as exc:
+            raise AgentInstructionEditError(
+                "Instruction write outcome is unknown. Read remote state before "
+                "deciding what to do next", evidence,
+            ) from exc
+        evidence.update({
+            "httpStatus": response.status_code,
+            "requestId": _extract_request_id(response), "response": body,
+            "writeAccepted": response.status_code == 200,
+        })
+        if response.status_code != 200:
+            raise AgentInstructionEditError(
+                "Instruction update returned an unsuccessful HTTP response. "
+                "Inspect remote state before deciding what to do next", evidence,
+            )
+
+        try:
+            after = self.read_components()
+            actual, saved = self._instruction_components(after)
+            evidence["readbackComponent"] = saved
+            if (
+                any(saved.get(key) != current.get(key) for key in identity)
+                or saved["metadata"]["instructions"] != desired["metadata"]["instructions"]
+            ):
+                raise MinimalBotEvaluationError(
+                    "Saved GPT component differs from the requested instruction-only update."
+                )
+        except Exception as exc:
+            raise AgentInstructionEditError(
+                "Instruction PUT returned HTTP 200, but saved-state verification failed. "
+                "Inspect remote state; no rollback was attempted", evidence,
+            ) from exc
+        return {
+            "updatedComponents": 1, "verifiedComponents": 1, "component": saved,
+            "changeToken": after["changeToken"],
+            "writeAttempted": True, "verified": True,
+            "requestId": evidence["requestId"], "response": _redact_evidence(body),
+        }
+
+    def create_dialog_component(
+        self,
+        component: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Insert one inactive dialog and verify its saved identity and content."""
+        component = copy.deepcopy(component)
+        if (
+            component.get("$kind") != "DialogComponent"
+            or component.get("parentBotId") != self.bot_id
+            or not component.get("id")
+            or not str(component.get("displayName") or "").strip()
+            or not isinstance(component.get("dialog"), dict)
+            or component.get("state") != "Inactive"
+            or component.get("status") != "Inactive"
+        ):
+            raise MinimalBotEvaluationError(
+                "Creation requires one named inactive dialog for the selected agent."
+            )
+        before = self.read_components()
+        bot = before.get("bot") or {}
+        schema_prefix = str(bot.get("schemaName") or "") + ".topic."
+        if (
+            bot.get("cdsBotId") != self.bot_id
+            or not bot.get("schemaName")
+            or not str(component.get("schemaName") or "").startswith(schema_prefix)
+        ):
+            raise MinimalBotEvaluationError("The dialog does not belong to this agent.")
+        if not before.get("changeToken"):
+            raise MinimalBotEvaluationError("The component read omitted the changeToken.")
+        payload = {
+            "changeToken": before["changeToken"],
+            "botComponentChanges": [
+                {"$kind": "BotComponentInsert", "component": component}
+            ],
+            "cloudFlowDefinitionChanges": [],
+            "connectionReferenceChanges": [],
+            "connectorDefinitionChanges": [],
+            "environmentVariableChanges": [],
+            "aIPluginOperationChanges": [],
+            "componentCollectionChanges": [],
+            "dataverseTableSearchChanges": [],
+            "connectedAgentDefinitionChanges": [],
+        }
+        evidence = self._submit_component_edit(payload, "dialog create", [component["id"]])
+        expectation = {
+            "componentId": component["id"],
+            "schemaName": component["schemaName"],
+            "dialog": component["dialog"],
+            "state": "Inactive",
+            "status": "Inactive",
+            "requireCleanDiagnostics": True,
+        }
+        try:
+            verified = self.read_components()
+            evidence["readback"] = verified
+            verification = self._verify_dialog_components_payload([expectation], verified)
+            saved = next(
+                change["component"]
+                for change in verified["botComponentChanges"]
+                if str(change.get("component", {}).get("id") or "").casefold()
+                == str(component["id"]).casefold()
+            )
+            if saved.get("displayName") != component["displayName"]:
+                raise MinimalBotEvaluationError(
+                    f"Saved topic name did not match; componentId={component['id']}."
+                )
+        except Exception as exc:
+            raise ComponentEditError(
+                "Dialog create returned HTTP 200, but saved-state verification failed. "
+                "Inspect saved state; do not repeat creation.",
+                {**evidence, **getattr(exc, "evidence", {})},
+            ) from exc
+        return {
+            "createdComponents": 1, "component": saved, **verification,
+            "verified": True, "writeAttempted": True,
+            "requestId": evidence["requestId"], "response": _redact_evidence(evidence["response"]),
+        }
+
+    def _deletion_inventory(self, payload: dict[str, Any]) -> dict[str, Any]:
+        bot = payload.get("bot")
+        if (
+            not isinstance(bot, dict)
+            or str(bot.get("cdsBotId") or "").casefold() != self.bot_id.casefold()
+            or not isinstance(payload.get("changeToken"), str)
+            or not payload["changeToken"]
+        ):
+            raise MinimalBotEvaluationError(
+                "Deletion requires a full component read for the selected agent."
+            )
+        components = self._remote_components(payload)
+        normalized = {key.casefold(): value for key, value in components.items()}
+        if len(normalized) != len(components):
+            raise MinimalBotEvaluationError("Duplicate component identity in deletion read.")
+        return normalized
+
+    def dialog_deletion_scope(
+        self, payload: dict[str, Any], component_id: str,
+    ) -> list[dict[str, Any]]:
+        """Return the topic and all contained components from a full read."""
+        components = self._deletion_inventory(payload)
+        root_id = component_id.casefold()
+        root = components.get(root_id)
+        if (
+            root is None or root.get("$kind") != "DialogComponent"
+            or str(root.get("parentBotId") or "").casefold() != self.bot_id.casefold()
+        ):
+            raise MinimalBotEvaluationError(
+                "Deletion requires one identified topic belonging to the selected agent."
+            )
+        selected = {root_id}
+        while True:
+            children = {
+                key for key, component in components.items()
+                if str(component.get("parentBotComponentId") or "").casefold() in selected
+            }
+            if children <= selected:
+                break
+            selected.update(children)
+        return [
+            copy.deepcopy(components[key])
+            for key in [root_id, *sorted(selected - {root_id})]
+        ]
+
+    def delete_dialog_component(
+        self, expected_components: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Delete one reviewed topic subtree, accepting HTTP success without retry."""
+        if not isinstance(expected_components, list) or not expected_components or any(
+            not isinstance(component, dict)
+            or not isinstance(component.get("id"), str) or not component["id"]
+            for component in expected_components
+        ):
+            raise MinimalBotEvaluationError("Deletion requires a reviewed component scope.")
+        expected = {
+            str(component["id"]).casefold(): component for component in expected_components
+        }
+        root = expected_components[0]
+        if (
+            len(expected) != len(expected_components)
+            or root.get("$kind") != "DialogComponent"
+            or str(root.get("parentBotId") or "").casefold() != self.bot_id.casefold()
+        ):
+            raise MinimalBotEvaluationError("Invalid reviewed topic deletion scope.")
+        root_id = str(root["id"]).casefold()
+        evidence = {
+            "componentIds": [component["id"] for component in expected_components],
+            "writeAttempted": False, "verified": False,
+        }
+        try:
+            before = self.read_components()
+            components = self._deletion_inventory(before)
+        except Exception as exc:
+            raise ComponentEditError(
+                "The deletion pre-write read could not be verified. No write was sent.",
+                evidence,
+            ) from exc
+        schema_names = {
+            str(component["schemaName"]).casefold()
+            for component in expected_components if component.get("schemaName")
+        }
+        if root_id not in components:
+            remaining = [
+                component for key, component in components.items()
+                if key in expected
+                or str(component.get("schemaName") or "").casefold() in schema_names
+                or str(component.get("parentBotComponentId") or "").casefold() in expected
+            ]
+            if remaining:
+                raise ComponentEditError(
+                    "The topic is absent, but related or replacement content remains. "
+                    "Inspect it before local reconciliation.",
+                    {**evidence, "currentComponents": remaining},
+                )
+            return {
+                **evidence, "verified": True, "alreadyAbsent": True,
+                "deletedComponents": 0, "absentComponentIds": evidence["componentIds"],
+            }
+        current = self.dialog_deletion_scope(before, root["id"])
+        if {str(component["id"]).casefold(): component for component in current} != expected:
+            raise ComponentEditError(
+                "The topic or its contained content changed since review. "
+                "Review the new scope before deleting. No write was sent.",
+                {**evidence, "currentComponents": current},
+            )
+        if any(
+            not isinstance(component.get("version"), int)
+            or isinstance(component["version"], bool)
+            for component in current
+        ):
+            raise ComponentEditError("Deletion read omitted component versions.", evidence)
+        payload = {
+            "changeToken": before["changeToken"],
+            "botComponentChanges": [
+                {
+                    "$kind": "BotComponentDelete",
+                    "botComponentId": component["id"],
+                    "versionNumber": component["version"],
+                }
+                for component in current
+            ],
+            "cloudFlowDefinitionChanges": [],
+            "connectionReferenceChanges": [],
+            "connectorDefinitionChanges": [],
+            "environmentVariableChanges": [],
+            "aIPluginOperationChanges": [],
+            "componentCollectionChanges": [],
+            "dataverseTableSearchChanges": [],
+            "connectedAgentDefinitionChanges": [],
+        }
+        evidence = self._submit_component_edit(
+            payload, "topic deletion", evidence["componentIds"],
+        )
+        return {
+            **_redact_evidence(evidence), "alreadyAbsent": False,
+            "deletedComponents": len(current),
+        }
+
     def update_dialog_components(
         self,
         updates: list[dict[str, Any]],
         *,
         _retry_on_conflict: bool = True,
     ) -> dict[str, Any]:
-        """Update existing dialog components with drift and identity checks."""
+        """Update existing dialogs; requireExpectedDialog pins a reviewed snapshot."""
         if not updates:
             raise MinimalBotEvaluationError(
                 "No MinimalBot dialog updates were requested."
@@ -1047,6 +1518,20 @@ class MinimalBotEvaluationClient:
                     "The selected MinimalBot dialog identity changed after "
                     "local extraction."
                 )
+            expected_component = update.get("expectedComponent")
+            if expected_component is not None:
+                # State-only consent must not activate content edited after inspection,
+                # including between the caller's read and this changeToken-bound read.
+                if not isinstance(expected_component, dict) or any(
+                    component.get(key) != expected_component.get(key)
+                    for key in (
+                        "$kind", "id", "schemaName", "parentBotId", "dialog", "state", "status",
+                    )
+                ):
+                    raise MinimalBotEvaluationError(
+                        "The inspected MinimalBot topic changed. Inspect and approve it "
+                        "again. No write was sent."
+                    )
             has_dialog_update = "dialog" in update
             desired_dialog = update.get("dialog")
             expected_dialog = update.get("expectedDialog")
@@ -1080,6 +1565,15 @@ class MinimalBotEvaluationClient:
                 desired_clean = _without_server_generated_fields(
                     desired_dialog
                 )
+                if update.get("requireExpectedDialog") and remote_dialog != expected_clean:
+                    raise ComponentEditError(
+                        "The topic changed after the reviewed snapshot. No write was sent.",
+                        {
+                            "componentId": component_id, "schemaName": schema_name,
+                            "expectedDialog": expected_clean, "remoteDialog": remote_dialog,
+                            "desiredDialog": desired_clean, "writeAttempted": False,
+                        },
+                    )
                 if remote_dialog not in (expected_clean, desired_clean):
                     try:
                         effective_dialog = _reconcile_dialog_update(
@@ -1099,6 +1593,8 @@ class MinimalBotEvaluationClient:
             effective_update = dict(update)
             if has_dialog_update:
                 effective_update["dialog"] = effective_dialog
+            elif expected_component is not None:
+                effective_update["dialog"] = copy.deepcopy(component.get("dialog"))
             verification_updates.append(effective_update)
             dialog_is_desired = (
                 not has_dialog_update
@@ -1129,6 +1625,10 @@ class MinimalBotEvaluationClient:
                 }
             )
 
+        evidence = {
+            "componentIds": [str(update["componentId"]) for update in updates],
+            "writeAttempted": bool(changes), "verified": False,
+        }
         if changes:
             payload = {
                 "changeToken": change_token,
@@ -1142,39 +1642,40 @@ class MinimalBotEvaluationClient:
                 "dataverseTableSearchChanges": [],
                 "connectedAgentDefinitionChanges": [],
             }
-            response, _ = self._request(
-                "PUT",
-                self._components_url,
-                body=payload,
-                operation="dialog update",
-            )
-            if (
-                response.status_code in {409, 412}
-                and _retry_on_conflict
-            ):
-                # The live change token advanced after the read. Re-read once:
-                # if another attempt already applied this exact mapping the
-                # idempotent reconciliation returns success without another
-                # PUT; otherwise it reapplies the same scoped delta to the
-                # newer live topic.
-                return self.update_dialog_components(
-                    updates,
-                    _retry_on_conflict=False,
+            try:
+                evidence = self._submit_component_edit(
+                    payload, "dialog update", evidence["componentIds"],
                 )
-            if response.status_code != 200:
-                raise MinimalBotEvaluationError(
-                    "MinimalBot dialog update failed "
-                    f"(HTTP {response.status_code})."
-                )
+            except ComponentEditError as exc:
+                if _retry_on_conflict and exc.evidence.get("httpStatus") in {409, 412}:
+                    return self.update_dialog_components(updates, _retry_on_conflict=False)
+                raise
 
-        verified = self.read_components()
-        verification = self._verify_dialog_components_payload(
-            verification_updates,
-            verified,
-        )
+        try:
+            verified = self.read_components()
+            evidence["readback"] = verified
+            verification = self._verify_dialog_components_payload(
+                verification_updates, verified,
+            )
+        except Exception as exc:
+            raise ComponentEditError(
+                "Dialog update saved-state verification failed. Inspect saved state "
+                "before deciding whether another write is needed.",
+                {**evidence, **getattr(exc, "evidence", {})},
+            ) from exc
         return {
             "updatedComponents": len(changes),
             "reconciledComponents": reconciled_components,
+            "components": [
+                change["component"] for change in verified["botComponentChanges"]
+                if isinstance(change, dict)
+                and isinstance(change.get("component"), dict)
+                and str(change["component"].get("id") or "").casefold()
+                in {str(update["componentId"]).casefold() for update in updates}
+            ],
+            "verified": True, "writeAttempted": bool(changes),
+            **{key: _redact_evidence(evidence[key])
+               for key in ("requestId", "response") if key in evidence},
             **verification,
         }
 
@@ -1253,20 +1754,22 @@ class MinimalBotEvaluationClient:
                         "schemaName": str(update.get("schemaName") or ""),
                     }
                 )
+            if not verified_update:
+                raise MinimalBotEvaluationError(
+                    "MinimalBot dialog verification failed for component "
+                    f"{component_id}."
+                )
             if (
                 diagnostics
                 and update.get("requireCleanDiagnostics") is True
             ):
                 first = diagnostics[0]
                 detail = first["errorCode"] or first["kind"] or "error"
-                raise MinimalBotEvaluationError(
+                raise ComponentEditError(
                     "MinimalBot dialog has blocking diagnostics after "
-                    f"verification ({update.get('schemaName')}): {detail}."
-                )
-            if not verified_update:
-                raise MinimalBotEvaluationError(
-                    "MinimalBot dialog verification failed for component "
-                    f"{component_id}."
+                    f"verification ({update.get('schemaName')}): {detail}.",
+                    {"component": component, "contentVerified": True,
+                     "blockingDiagnostics": all_diagnostics},
                 )
         return {
             "verifiedComponents": len(updates),
@@ -1292,8 +1795,8 @@ class MinimalBotEvaluationClient:
         """Push ``evaluations/<set>/`` folders under ``agent_folder``.
 
         New or changed sets use the existing fresh-copy insert contract.
-        Confirmed unchanged sets reuse their IDs. Review sidecars are retained
-        locally; this API uploads evaluation YAML, not shared review metadata.
+        Confirmed unchanged sets reuse their IDs. Review-only changes update
+        the existing parent's description without replacing the set or cases.
         """
         root = Path(agent_folder)
         eval_root = root / "evaluations"
@@ -1342,10 +1845,6 @@ class MinimalBotEvaluationClient:
                 files[f"evaluations/{folder.name}/{path.name}"] = path.read_text(
                     encoding="utf-8"
                 )
-        review_outcome: dict[str, Any] = {"reviewMetadataPersisted": False}
-        if any(path.endswith("/review.json") for path in files):
-            review_outcome["reviewWarning"] = NATIVE_REVIEW_LOCAL_ONLY_WARNING
-
         target = {
             "environmentId": self.environment_id,
             "botId": self.bot_id,
@@ -1389,6 +1888,7 @@ class MinimalBotEvaluationClient:
             )
         if plan is None:
             changes = []
+            review_changes = []
             entries = {}
             pushed_sets = []
             for folder in set_folders:
@@ -1422,7 +1922,7 @@ class MinimalBotEvaluationClient:
                             "parentBotComponentId": entry.get("parentbotcomponentid"),
                             "definition": entry["nativeDefinition"],
                         }})
-                        entries[relative] = entry
+                        entries[relative] = dict(entry)
                     parents = [
                         entry for entry in (component_map[path] for path in relative_paths)
                         if not entry.get("parentbotcomponentid")
@@ -1431,6 +1931,21 @@ class MinimalBotEvaluationClient:
                         raise MinimalBotEvaluationError("Native parent identity is ambiguous.")
                     parent_id = parents[0]["botcomponentid"]
                     display_name = parents[0]["name"]
+                    review_path = f"evaluations/{folder.name}/review.json"
+                    if review_path in files:
+                        description = metadata_description(files[review_path])
+                        parent_relative = next(
+                            path for path in relative_paths
+                            if component_map[path]["botcomponentid"] == parent_id
+                        )
+                        if description != (parents[0].get("description") or ""):
+                            review_changes.append({
+                                "componentId": parent_id,
+                                "schemaName": parents[0]["schemaname"],
+                                "expectedDescription": parents[0].get("description") or "",
+                                "description": description,
+                            })
+                        entries[parent_relative]["description"] = description
                 else:
                     folder_changes, parent_id, display_name = self._folder_changes(folder)
                     parents = [
@@ -1449,7 +1964,7 @@ class MinimalBotEvaluationClient:
                             "componenttype": 19,
                             "schemaname": component["schemaName"],
                             "name": display_name if path in parents else path.stem,
-                            "description": "",
+                            "description": component.get("description") or "",
                             "nativeDefinition": component["definition"],
                             "nativeTarget": target,
                         }
@@ -1463,20 +1978,44 @@ class MinimalBotEvaluationClient:
             plan = {
                 "target": target, "fingerprint": fingerprint, "files": files,
                 "changes": changes, "entries": entries, "sets": pushed_sets,
-                "componentCount": len(changes),
+                "reviewChanges": review_changes,
+                "componentCount": len(changes) + len(review_changes),
                 "tracking": tracking,
             }
         if set(plan.get("files", {})) != set(files) or plan.get("files") != files:
             raise MinimalBotEvaluationError("The native plan does not match selected files.")
         if dry_run:
-            return {**plan, "dryRun": True, "status": "ready", **review_outcome}
+            return {**plan, "dryRun": True, "status": "ready",
+                    "reviewMetadataPersisted": False}
 
         before = self.read_components()
         expected = self._expected_components(plan)
         inserted_ids = {_component_id(change) for change in plan["changes"]}
         actual = self._remote_components(before)
         existing_ids = set(expected) - inserted_ids
-        self._verify_components(expected, actual, existing_ids)
+        review_changes = plan.get("reviewChanges", [])
+        before_expected = copy.deepcopy(expected)
+        updates = []
+        for change in review_changes:
+            component_id = change["componentId"]
+            component = actual.get(component_id)
+            if (
+                component is None
+                or component.get("$kind") != "TestCaseComponent"
+                or component.get("schemaName") != change["schemaName"]
+            ):
+                raise MinimalBotEvaluationError("Native review parent identity changed.")
+            description = component.get("description") or ""
+            if description not in (change["expectedDescription"], change["description"]):
+                raise MinimalBotEvaluationError(
+                    "Remote review description changed. Refresh/reconcile before pushing."
+                )
+            before_expected[component_id]["description"] = description
+            if description != change["description"]:
+                updated = copy.deepcopy(component)
+                updated["description"] = change["description"]
+                updates.append({"$kind": "BotComponentUpdate", "component": updated})
+        self._verify_components(before_expected, actual, existing_ids)
         present_new = inserted_ids & set(actual)
         if present_new:
             self._verify_components(expected, actual, inserted_ids)
@@ -1485,7 +2024,13 @@ class MinimalBotEvaluationClient:
                 "The prior native write has an uncertain outcome and its IDs "
                 "are not visible. No automatic replay was performed."
             )
-        if inserted_ids and not present_new:
+        if pending and updates:
+            raise MinimalBotEvaluationError(
+                "The prior native review write has an uncertain outcome. "
+                "No automatic replay was performed; reconcile its description first."
+            )
+        writes = ([] if present_new else plan["changes"]) + updates
+        if writes:
             change_token = str(before.get("changeToken") or "")
             if not change_token:
                 raise MinimalBotEvaluationError(
@@ -1496,7 +2041,7 @@ class MinimalBotEvaluationClient:
                 "PUT", self._components_url,
                 body={
                     "changeToken": change_token,
-                    "botComponentChanges": plan["changes"],
+                    "botComponentChanges": writes,
                     "connectionReferenceChanges": [],
                     "connectorDefinitionChanges": [],
                 },
@@ -1509,41 +2054,51 @@ class MinimalBotEvaluationClient:
                 )
             actual = self._remote_components(self.read_components())
         self._verify_components(expected, actual, set(expected))
-        current = {}
-        for folder in set_folders:
-            for path in folder.rglob("*.mcs.yml"):
-                if path.parent != folder:
-                    raise MinimalBotEvaluationError(
-                        "Source changed during deployment: nested evaluation document added."
-                    )
-                current[f"evaluations/{folder.name}/{path.name}"] = path.read_text(
-                    encoding="utf-8"
-                )
-            if (folder / "review.json").is_file():
-                current[f"evaluations/{folder.name}/review.json"] = (
-                    (folder / "review.json").read_text(encoding="utf-8")
-                )
-        if current != plan["files"]:
-            raise MinimalBotEvaluationError(
-                "Source changed during native deployment. Remote state may be "
-                "committed; local synchronization was not recorded."
-            )
-        self._commit_tracking(root, plan)
-        if inserted_ids and pending_path.exists():
-            saved_pending = self._read_tracking(pending_path)
-            if saved_pending.get("fingerprint") != fingerprint or saved_pending.get("target") != target:
-                raise MinimalBotEvaluationError(
-                    "Pending deployment ownership changed; refusing to clear another deployment."
-                )
-            pending_path.unlink()
-        return {
+        result = {
             "dryRun": False,
-            "status": "pushed" if inserted_ids else "up_to_date",
+            "status": "pushed" if inserted_ids or review_changes else "up_to_date",
             "sets": plan["sets"],
-            "componentCount": len(plan["changes"]),
+            "componentCount": len(plan["changes"]) + len(review_changes),
             "verifiedComponents": len(expected),
-            **review_outcome,
+            "reviewMetadataPersisted": True,
         }
+        try:
+            current = {}
+            for folder in set_folders:
+                for path in folder.rglob("*.mcs.yml"):
+                    if path.parent != folder:
+                        raise MinimalBotEvaluationError(
+                            "Source changed during deployment: nested evaluation document added."
+                        )
+                    current[f"evaluations/{folder.name}/{path.name}"] = path.read_text(
+                        encoding="utf-8"
+                    )
+                if (folder / "review.json").is_file():
+                    current[f"evaluations/{folder.name}/review.json"] = (
+                        (folder / "review.json").read_text(encoding="utf-8")
+                    )
+            if current != plan["files"]:
+                raise MinimalBotEvaluationError(
+                    "Source changed during AgentBuilder deployment; local synchronization "
+                    "was not recorded."
+                )
+            self._commit_tracking(root, plan)
+            if (inserted_ids or review_changes) and pending_path.exists():
+                saved_pending = self._read_tracking(pending_path)
+                if (
+                    saved_pending.get("fingerprint") != fingerprint
+                    or saved_pending.get("target") != target
+                ):
+                    raise MinimalBotEvaluationError(
+                        "Pending deployment ownership changed; refusing to clear another deployment."
+                    )
+                pending_path.unlink()
+        except Exception as exc:
+            raise ComponentEditError(
+                "AgentBuilder deployment was verified, but local synchronization failed.",
+                {"remoteResult": result, "acknowledgementComplete": False},
+            ) from exc
+        return result
 
     @staticmethod
     def _read_tracking(path: Path) -> dict[str, Any]:
@@ -1561,7 +2116,6 @@ class MinimalBotEvaluationClient:
     def _write_tracking(
         path: Path, value: dict[str, Any], *, exclusive: bool = False,
     ) -> None:
-        from push import _atomic_write_text
         try:
             content = json.dumps(value, indent=2)
             if exclusive:
@@ -1598,6 +2152,8 @@ class MinimalBotEvaluationClient:
             entry["botcomponentid"]: {
                 "definition": entry["nativeDefinition"],
                 "parentBotComponentId": entry.get("parentbotcomponentid"),
+                **({"description": entry.get("description") or ""}
+                   if not entry.get("parentbotcomponentid") else {}),
             }
             for entry in entries.values()
         }
@@ -1630,10 +2186,12 @@ class MinimalBotEvaluationClient:
                 remote is None
                 or remote.get("definition") != wanted["definition"]
                 or remote.get("parentBotComponentId") != wanted.get("parentBotComponentId")
+                or ("description" in wanted and (remote.get("description") or "")
+                    != wanted["description"])
             ):
                 raise MinimalBotEvaluationError(
                     f"Native verification failed for component {component_id}: "
-                    "missing component, different definition, or parent mismatch."
+                    "missing component, different definition/description, or parent mismatch."
                 )
         for parent_id in ids:
             if expected[parent_id].get("parentBotComponentId"):
@@ -1652,7 +2210,6 @@ class MinimalBotEvaluationClient:
                 )
 
     def _commit_tracking(self, root: Path, plan: dict[str, Any]) -> None:
-        from push import _atomic_write_text
         prefixes = tuple(f"evaluations/{item['folder']}/" for item in plan["sets"])
         component_map = {
             path: entry
@@ -1667,19 +2224,20 @@ class MinimalBotEvaluationClient:
                     if (
                         path.is_file()
                         and (path.name.endswith(".mcs.yml") or path.name == "review.json")
-                        and (
-                            path.name == "review.json"
-                            or path.relative_to(root / ".baseline").as_posix() not in plan["files"]
-                        )
+                        and path.relative_to(root / ".baseline").as_posix() not in plan["files"]
                     ):
                         path.unlink()
-            # Only uploaded YAML belongs in the deployed baseline; sidecars stay local.
             for relative, content in plan["files"].items():
-                if relative.endswith("/review.json"):
-                    continue
                 path = root / ".baseline" / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 _atomic_write_text(str(path), content)
+            for relative, entry in plan["entries"].items():
+                if entry.get("parentbotcomponentid"):
+                    continue
+                metadata = metadata_from_description(entry.get("description"))
+                review_path = root / ".baseline" / Path(relative).parent / "review.json"
+                if metadata and not review_path.exists():
+                    _atomic_write_text(str(review_path), json.dumps(metadata, indent=2) + "\n")
             self._write_tracking(root / ".component-map.json", component_map)
         except OSError as exc:
             raise MinimalBotEvaluationError(
@@ -1769,6 +2327,11 @@ class MinimalBotEvaluationClient:
                 "extensionData": {"UseProvidedBotComponentId": True},
             },
         }]
+        review_path = folder / "review.json"
+        if review_path.is_file():
+            changes[0]["component"]["description"] = metadata_description(
+                review_path.read_text(encoding="utf-8")
+            )
 
         for case_path, case_document in cases:
             case_id = str(uuid.uuid4())
@@ -1813,6 +2376,7 @@ class MinimalBotEvaluationClient:
                 "id": str(component.get("id") or ""),
                 "displayName": _component_name(component),
                 "schemaName": str(component.get("schemaName") or ""),
+                "description": component.get("description") or "",
                 "runnable": True,
             })
         return sets
@@ -1909,6 +2473,11 @@ class MinimalBotEvaluationClient:
             raise MinimalBotEvaluationError(
                 "The selected deployed evaluation parent was not found on this agent."
             )
+        if (parse_review_marker(parent.get("description")) or {}).get("status") == REVIEW_REQUESTED:
+            raise MinimalBotEvaluationError(
+                "This test set is tagged for review and cannot run until "
+                "the review is explicitly completed and pushed."
+            )
         children = [
             component.get("definition")
             for component in deployed.values()
@@ -1950,10 +2519,14 @@ class MinimalBotEvaluationClient:
             response.headers.get("x-ms-service-request-id")
             or response.headers.get("x-ms-request-id")
         )
+        correlation_id = response.headers.get("x-ms-correlation-id")
         if response.status_code != 202:
             raise MinimalBotEvaluationError(
                 f"MinimalBot evaluation run failed (HTTP {response.status_code}): "
-                f"{result}"
+                f"{result}. Service request ID: {service_request_id or 'unavailable'}; "
+                f"correlation ID: {correlation_id or 'unavailable'}. "
+                "Check run history before retrying; the request may have reached "
+                "the service. Do not repeat the run blindly."
             )
         run_id = ""
         if isinstance(result, dict):
@@ -1973,7 +2546,7 @@ class MinimalBotEvaluationClient:
             "runName": body["evaluationRunName"],
             "status": response.status_code,
             "serviceRequestId": service_request_id,
-            "correlationId": response.headers.get("x-ms-correlation-id"),
+            "correlationId": correlation_id,
             "startedAt": now.isoformat(),
             "response": result,
         }

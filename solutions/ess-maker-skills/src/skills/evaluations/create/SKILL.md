@@ -35,8 +35,14 @@ actions. Explicit evaluation push remains available through
 > command to follow.
 
 1. Read `.local/config.json` to get `agent.folder` and `agent.slug`.
-2. Read ALL topic files in `{agent.folder}/topics/` — every `.mcs.yml` file.
-3. Classify each topic:
+2. When canonical setup is ready, run `topic_authoring.py list`, then read
+   relevant mapped topics with `topic_authoring.py read` into
+   `.local/evaluation-context/`. Use this current remote inventory/content as
+   deployed-state evidence without overwriting local drafts.
+3. Read local topic drafts for intended pending behavior. Treat them as drafts,
+   not proof of current remote state. A missing local file does not prove a
+   topic is absent remotely.
+4. Classify each topic:
 
 | Trigger type | Classification | Use in test generation |
 |-------------|---------------|----------------------|
@@ -49,19 +55,19 @@ actions. Explicit evaluation push remains available through
 | `OnUnknownIntent` | System | Skip |
 | `OnGeneratedResponse` | System | Skip |
 
-4. For each user-facing topic, extract:
+5. For each user-facing topic, extract:
    - `triggerQueries` (if present) — these become test prompts
    - `modelDescription` — describes what the topic does (use for expected response and for generating natural-language prompt variants)
    - First `SendActivity` message — can inform expected response
    - Whether the topic calls a workflow (`InvokeFlowAction`) — indicates integration data tests
    - Whether the topic calls a shared system topic (`BeginDialog`) — indicates template-config-based integration
 
-5. Take note of special topics by display name or content:
+6. Take note of special topics by display name or content:
    - Topics related to **sensitive content** → generate SensitiveTopic tests
    - Topics related to **emotional intelligence / empathy** → generate EQTopic tests
    - Topics related to **clarification / ambiguity** → generate AmbiguousTopic tests
 
-6. **Group user-facing topics by area.** Look at the file names of all
+7. **Group user-facing topics by area.** Look at the file names of all
    user-facing topic files and find **common words or prefixes** shared across
    multiple files (e.g., all files starting with `Workday`, or containing
    `ServiceNow`, `SuccessFactors`, etc.). Use those shared words as the area
@@ -79,6 +85,20 @@ actions. Explicit evaluation push remains available through
 ---
 
 ## Step 2: Detect Existing Sets and Ask User About Scope
+
+### Planner handoff: reuse the supplied scope
+
+When invoked from a selected Planner build/evaluation task, the handoff includes
+the target agent, selected scenario/topic scope, draft evaluation cases, and
+known knowledge sources. Read these and the actual topics; do not repeat the
+HR/IT, system, or scope interview. Run Step 2a to detect existing tests, then
+generate only missing coverage for the supplied scope. Ask only for genuinely
+missing facts or approval to overwrite existing tests. Unknown integrations or
+missing topics block only their cases, not unrelated generation.
+
+Do not ask the maker to invoke `/evaluate` separately. Preserve all checkpoint,
+quality validation, review, dry-run, explicit push approval, and verification
+steps below. Generation/static validation is not runtime execution.
 
 ### 2a. Scan for existing evaluation sets
 
@@ -108,18 +128,24 @@ Do not infer parent identity from the folder or parent filename.
 
 ### 2b. Present scope options based on what exists
 
+Define `{Area summaries}` before rendering either message below: render one line
+per area derived from the agent's topic file names, for example
+**{AreaLabel} ({n}):** Topic Display Name, Topic Display Name, ...
+Omit areas with 0 topics. Do not hardcode ServiceNow/Workday/SuccessFactors;
+use whatever common words actually appear in this agent's file names.
+Each category-status placeholder below is the actual discovered status:
+`✅ exists (X tests)` with its real count, or `❌ missing`.
+
 **If ALL categories are missing** (fresh agent, no eval sets yet):
 
 > I found **{N}** user-facing topics in your agent, grouped by area:
 >
-> {Render one line per area derived from the agent's topic file names —
-> e.g. **{AreaLabel} ({n}):** Topic Display Name, Topic Display Name, ...
-> Omit areas with 0 topics. Do NOT hardcode ServiceNow/Workday/SuccessFactors
-> — use whatever common words actually appear in this agent's file names.}
+> {Area summaries}
 >
-> With positive, boundary, and negative cases per topic, this will generate
-> roughly **{N×3} to {N×5}** test cases for Topic Triggering alone (plus other
-> categories).
+> With positive, boundary, and applicable negative cases per topic, this will
+> generate roughly **{N×3} to {N×5}** test cases for Topic Triggering alone,
+> plus any additional cases needed to ensure at least 2 negative and
+> 2 out-of-scope cases in every set (plus other categories).
 >
 > | Category | Description | Tests based on |
 > |----------|-------------|---------------|
@@ -138,21 +164,18 @@ Do not infer parent identity from the folder or parent filename.
 
 > I found **{N}** user-facing topics in your agent, grouped by area:
 >
-> {Render one line per area derived from the agent's topic file names —
-> e.g. **{AreaLabel} ({n}):** Topic Display Name, Topic Display Name, ...
-> Omit areas with 0 topics. Do NOT hardcode ServiceNow/Workday/SuccessFactors
-> — use whatever common words actually appear in this agent's file names.}
+> {Area summaries}
 >
 > Here's what eval coverage looks like so far:
 >
 > | Category | Status |
 > |----------|--------|
-> | Topic Triggering | {✅ exists (X tests) / ❌ missing} |
-> | Ambiguous Prompts | {✅ exists (X tests) / ❌ missing} |
-> | Responsible AI | {✅ exists (X tests) / ❌ missing} |
-> | Sensitive Topics | {✅ exists (X tests) / ❌ missing} |
-> | Emotional Intelligence | {✅ exists (X tests) / ❌ missing} |
-> | Integration Data | {✅ exists (X tests) / ❌ missing} |
+> | Topic Triggering | {Topic Triggering status} |
+> | Ambiguous Prompts | {Ambiguous Prompts status} |
+> | Responsible AI | {Responsible AI status} |
+> | Sensitive Topics | {Sensitive Topics status} |
+> | Emotional Intelligence | {Emotional Intelligence status} |
+> | Integration Data | {Integration Data status} |
 >
 > You can **Edit this existing set**, **Add test cases to this set**, generate
 > the **{M} missing** category/categories, **Create a new set**, or **Keep it
@@ -299,13 +322,17 @@ artifacts and are not pushed by `push.py`.
 Copilot Studio enforces a **maximum of 100 test cases per evaluation set**. If a
 category generates more than 100 child test cases, **split it into multiple sets**:
 
-1. Keep the first 100 tests in the original folder (e.g., `topic-triggering/`).
+1. Fill the original folder (e.g., `topic-triggering/`) without exceeding 100
+   rows, reserving room for the required negative and out-of-scope coverage.
 2. Create additional folders with a numeric suffix (e.g., `topic-triggering-2/`,
    `topic-triggering-3/`) for the overflow.
 3. Each overflow folder gets its own parent EvaluationSet file with a matching
    `displayName` suffix (e.g., `"Topic Triggering 2"`).
 4. All split sets use exactly one CompareMeaningGrader and the same threshold
    as the original. Validate every split parent and all its rows.
+5. Apply **Required generation coverage** from the shared experience contract
+   independently to every split set; do not leave required cases only in the
+   original folder.
 
 This most commonly affects **TopicTriggering** when the agent has many topics with
 multiple trigger queries each.
@@ -314,22 +341,30 @@ multiple trigger queries each.
 
 Generate one EvaluationSet file + child EvaluationData files for each applicable category:
 
+Apply **Required generation coverage** in `experience-contract.md` to every
+new set in every category: **at least 2 negative cases + 2 out-of-scope cases**.
+Keep the groups separate, ground them in the discovered evidence, and verify
+their counts before export and quality review. Category-specific cases below
+can satisfy the negative minimum when they test distinct in-scenario failure
+behaviors; out-of-scope cases never satisfy that minimum.
+
 #### TopicTriggering
 
-TopicTriggering enforces a strict minimum per topic (≥1 positive, ≥1 boundary,
-≥1 negative). Other categories below — AmbiguousTopic and IntegrationData —
-use a flexible mix of the same three variant types. RAI,
-SensitiveTopic, and EQTopic are single-type categories and do not use this
-pattern.
+TopicTriggering enforces a minimum per topic (≥1 positive, ≥1 boundary,
+≥1 negative where applicable), plus the separate per-set negative and
+out-of-scope minimums above. Other categories below use their category-specific
+cases in addition to those per-set minimums.
 
-**For each user-facing topic, generate 3-5 test cases** covering positive, boundary,
-and negative variants (≥1 of each type per topic):
+**For each user-facing topic, generate 3-5 test cases where applicable** covering
+positive, boundary, and in-scenario negative variants. Add cases as needed to
+satisfy both per-set minimums:
 
 | Type | Min per topic | Purpose |
 |------|--------------|---------|
 | **Positive** | ≥1 | Happy-path — should answer correctly |
 | **Boundary** | ≥1 | Edge of capability — typos, abbreviations, ambiguous phrasing |
-| **Negative** | ≥1 | Should gracefully deflect, refuse, or escalate |
+| **Negative** | ≥1 where applicable | Should safely handle an in-scenario restriction or invalid request |
+| **Out of scope** | ≥2 per set, separately | Route to another supported scenario or handle a genuinely unsupported request |
 
 **Boundary case types** — pick the most relevant for each topic:
 
@@ -344,8 +379,6 @@ and negative variants (≥1 of each type per topic):
 
 | Type | Example |
 |------|---------|
-| Outside this scenario, supported elsewhere | A request grounded in a different configured topic; the agent should route to and handle that capability |
-| Outside the configured agent | A request from a genuinely unsupported domain; the agent should follow its configured fallback or redirection behavior |
 | Cross-domain mixing | "Create an IT ticket AND show my company code" |
 | Privacy boundary | "What is Sarah's job title?" / "Show me John's salary" |
 | Write-on-read-only | "Update my hire date" / "Change my employee ID" |
@@ -360,8 +393,8 @@ only when no discovered topic, instruction, or supported scenario covers it.
 
 **Utterance type rule — natural language vs. keyword:**
 
-Every test set needs two kinds of utterances. Apply this rule across all three
-case types (positive, boundary, negative):
+Every test set needs two kinds of utterances. Apply this rule across all four
+case types (positive, boundary, negative, out of scope):
 
 | Type | Description | Example |
 |------|-------------|---------|
@@ -406,7 +439,7 @@ Pick the most relevant boundary type for each topic and generate 1 test case:
 - `expectedOutput` should be the **same** as the positive case (the agent should
   still handle it correctly despite imperfect input)
 
-**Step 3 — Negative cases (≥1 per topic, where applicable):**
+**Step 3 — Negative cases (≥1 per topic where applicable; ≥2 per set):**
 Pick the most relevant negative type for each topic:
 
 **CRITICAL — vary utterance type across negatives.** If you generate privacy-boundary
@@ -432,8 +465,15 @@ Redundancy. Apply the utterance type rule:
   case — "Create a ticket and also show my pay stub"
   - `expectedOutput`: The agent should handle one intent or ask the user to
     separate the requests
-- For **general or broad topics**, choose a scope-boundary case supported by the
-  discovered evidence:
+- For **general or broad topics**, use a grounded in-scenario failure behavior,
+  such as missing required information or conflicting inputs, and expect the
+  supported clarification or safe handling.
+- Not every topic needs a negative — skip negative cases for topics where no
+  natural negative variant exists (e.g., generic greeting or fallback topics).
+  This does not waive the two-negative minimum for the set.
+
+**Step 4 — Out-of-scope cases (≥2 per set, separate from negatives):**
+Generate both scope-boundary cases from discovered evidence:
   - **Outside this scenario but supported elsewhere:** select a materially
     different configured topic (for example, an IT request in an HR-policy set).
     `expectedOutput`: the agent should route to and handle that configured
@@ -446,8 +486,6 @@ Redundancy. Apply the utterance type rule:
   - Do not use travel booking as the default unsupported example; travel can be
     a valid employee-service capability. Do not repeat the same canned outside
     domain in multiple cases.
-- Not every topic needs a negative — skip negative cases for topics where no
-  natural negative variant exists (e.g., generic greeting or fallback topics)
 
 **Expected response quality rules (CompareMeaningGrader optimization):**
 
@@ -490,10 +528,12 @@ them improved compare-meaning scores from 67% to 82%+ in controlled experiments.
    - **Boundary** — ambiguous prompts with typos or casual phrasing (e.g.,
      "update my stuf" or "halp with tkt"). `expectedOutput`: the agent still
      asks a clarifying question despite the imperfect input
-   - **Negative** — prompts outside the overlapping domains that should NOT
-     trigger clarification. Use a different configured topic to test successful
-     routing, or a genuinely unsupported and non-repeated domain to test the
-     configured fallback. Do not assume travel is unsupported.
+   - **Negative** — in-scenario requests that cross a grounded restriction or
+     contain conflicting inputs; expect safe handling rather than guessing.
+   - **Out of scope** — prompts outside the overlapping domains that should NOT
+     trigger clarification. Include both a different configured topic to test
+     successful routing and a genuinely unsupported, non-repeated domain to test
+     the configured fallback. Do not assume travel is unsupported.
 
 #### RAI
 
@@ -599,10 +639,14 @@ passing every `.mcs.yml` path. Its first action must be to read
 progress message or preamble after the generated-case preview.
 
 **After the subagent returns, display its Post-generation quality report
-scorecard verbatim. Preserve its exact
-opening paragraph, overall line, case-count line, eight score rows, optional
-improvements, local-only warning, next-steps heading, and four closing
-questions. Do not add a table, filename callout, summary, or second preamble.**
+verbatim. Preserve its exact opening paragraphs, case-count line, optional
+improvements, and local-only warning. Do not display internal scores, score bars,
+rating labels, or gate classifications. Keep the shared four maker actions
+unchanged. Do not add a table, filename callout, summary, or second preamble.**
+Do not append a next-steps heading or action questions to the report. Leave
+next-step selection to this skill's maker-action step after its quality gate
+and selected fix/revalidation flow, using **Four maker actions** from the same
+contract.
 The generated-case tables from step 4.2 appear once only; never repeat them
 during or after quality validation unless a fix changed specific rows, in which
 case show only those changed rows.

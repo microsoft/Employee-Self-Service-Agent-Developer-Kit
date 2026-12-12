@@ -25,6 +25,7 @@ import pytest
 import minimalbot_evaluation as mbe
 import evaluation_runs
 import push
+import topic_authoring
 
 
 ENV_ID = "214d162d-0479-e7b3-b118-3ba749943035"
@@ -203,7 +204,7 @@ def test_from_config_derives_prod_ring_and_no_cosmos_backend():
 @pytest.mark.parametrize(
     "endpoint,expected",
     [
-        (PROD_ENDPOINT, "https://copilotstudio.microsoft.com"),
+        (PROD_ENDPOINT, "https://copilotstudio.preview.microsoft.com"),
         (PREPROD_ENDPOINT, "https://copilotstudio.preprod.microsoft.com"),
         (TEST_ENDPOINT, "https://copilotstudio.test.microsoft.com"),
     ],
@@ -216,7 +217,7 @@ def test_studio_origin_for_config_is_ring_aware(endpoint, expected):
 def test_studio_origin_falls_back_to_prod_when_endpoint_absent():
     assert (
         evaluation_runs._studio_origin_for_config({})
-        == "https://copilotstudio.microsoft.com"
+        == "https://copilotstudio.preview.microsoft.com"
     )
 
 
@@ -232,7 +233,7 @@ def test_agent_studio_url_deep_link_appends_agent_backend():
     assert url == (
         "https://copilotstudio.test.microsoft.com"
         f"/environments/{ENV_ID}/copilots/{BOT_ID}"
-        "/evaluation/runsDetails/set-1/run-1?agentBackend=cosmos"
+        "/evaluation/runsDetails/run-1/set-1?agentBackend=cosmos"
     )
 
 
@@ -248,13 +249,30 @@ def test_agent_studio_url_deep_link_without_backend_has_no_query():
     assert "?agentBackend=" not in url
 
 
-def test_agent_studio_url_falls_back_to_overview_without_run_ids():
+def test_agent_studio_url_falls_back_to_evaluation_page_without_run_ids():
     url = evaluation_runs._agent_studio_url(
         "https://copilotstudio.microsoft.com", ENV_ID, BOT_ID)
     assert url == (
         f"https://copilotstudio.microsoft.com/environments/{ENV_ID}"
-        f"/bots/{BOT_ID}/overview"
+        f"/copilots/{BOT_ID}/evaluation"
     )
+
+
+def test_evaluation_page_url_keeps_native_backend_without_run_link():
+    url = evaluation_runs.evaluation_page_url(
+        {
+            "powerPlatformApiEndpoint": TEST_ENDPOINT,
+            "environmentId": ENV_ID,
+            "agent": {"botId": BOT_ID, "releaseLine": "da"},
+        },
+        ENV_ID,
+        BOT_ID,
+    )
+    assert url == (
+        f"https://copilotstudio.test.microsoft.com/environments/{ENV_ID}"
+        f"/copilots/{BOT_ID}/evaluation?agentBackend=cosmos"
+    )
+    assert "runsDetails" not in url
 
 
 def test_agent_studio_url_returns_none_when_ids_missing():
@@ -412,7 +430,8 @@ class _RecordingClient:
         if dry_run:
             return {"dryRun": True, "sets": [
                 {"folder": "compensation", "displayName": "compensation",
-                 "testSetId": "plan-id", "cases": "1"}], "componentCount": 2}
+                 "testSetId": "plan-id", "cases": "1"}], "componentCount": 2,
+                "changes": [{"component": {"id": "plan-id"}}], "reviewChanges": []}
         self.real_push = True
         assert plan["sets"][0]["testSetId"] == "plan-id"
         return {"dryRun": False, "status": "pushed", "sets": [
@@ -425,6 +444,14 @@ class _RecordingClient:
         return {
             "updatedComponents": len(updates),
             "verifiedComponents": len(updates),
+            "components": [
+                {
+                    "id": update["componentId"],
+                    "schemaName": update["schemaName"],
+                    "dialog": update["dialog"],
+                }
+                for update in updates
+            ],
         }
 
 
@@ -580,7 +607,7 @@ def test_scoped_minimalbot_topic_dry_run_is_non_mutating(
     _write_existing_topic_change(tmp_path)
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     push._minimalbot_push(
         _minimalbot_config(str(tmp_path)),
@@ -600,7 +627,7 @@ def test_scoped_minimalbot_topic_push_pins_account_and_updates_baseline(
     _write_existing_topic_change(tmp_path)
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     push._minimalbot_push(
         _minimalbot_config(str(tmp_path)),
@@ -653,6 +680,15 @@ def test_minimalbot_activation_rejects_non_workday_topic(tmp_path):
         )
 
 
+def test_workday_reviewed_inventory_excludes_retired_access_check():
+    schema = "gptagent_copilotforemployeeselfservicehr"
+
+    assert (
+        f"{schema}.topic.WorkdaySystemAccessCheck"
+        not in mbe.reviewed_workday_topic_schemas(schema)
+    )
+
+
 def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
     _write_workday_topics(tmp_path)
     component_map_path = tmp_path / ".component-map.json"
@@ -673,7 +709,7 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
 
     with pytest.raises(
         mbe.MinimalBotEvaluationError,
-        match="reviewed 23-topic",
+        match="reviewed 22-topic",
     ):
         mbe.resolve_workday_dialogs(
             tmp_path,
@@ -681,7 +717,13 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
         )
 
 
-def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
+@pytest.mark.parametrize("extra_suffix", [
+    "WorkdayEmployeeScenariosHandoff",
+    "WorkdaySystemAccessCheck",
+])
+def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
+    tmp_path, extra_suffix,
+):
     schema = "gptagent_copilotforemployeeselfservicehr"
     expected_topics = frozenset(
         json.loads(
@@ -710,16 +752,16 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
             "schemaName": f"{schema}.topic.{suffix}",
             "displayName": f"Workday {suffix}",
         }
-    handoff_path = "topics/employee-handoff.mcs.yml"
-    tmp_path.joinpath(handoff_path).write_text(
+    extra_path = "topics/unreviewed.mcs.yml"
+    tmp_path.joinpath(extra_path).write_text(
         "kind: AdaptiveDialog\n",
         encoding="utf-8",
     )
-    component_map[handoff_path] = {
+    component_map[extra_path] = {
         "componentKind": "DialogComponent",
-        "componentId": "employee-handoff",
-        "schemaName": f"{schema}.topic.WorkdayEmployeeScenariosHandoff",
-        "displayName": "Workday Employee Scenarios Handoff",
+        "componentId": "unreviewed-topic",
+        "schemaName": f"{schema}.topic.{extra_suffix}",
+        "displayName": f"Workday {extra_suffix}",
     }
     tmp_path.joinpath(".component-map.json").write_text(
         json.dumps(component_map),
@@ -728,11 +770,12 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(tmp_path):
 
     resolved = mbe.resolve_workday_dialogs(tmp_path, schema)
 
-    assert len(resolved) == 23
+    assert len(resolved) == 22
     schemas = {entry["schemaName"] for entry in resolved}
     assert f"{schema}.topic.EmployeeUpdatePhoneNumber" in schemas
     assert f"{schema}.topic.GetReferenceData" in schemas
     assert f"{schema}.topic.WorkdayEmployeeScenariosHandoff" not in schemas
+    assert f"{schema}.topic.WorkdaySystemAccessCheck" not in schemas
 
 
 def test_minimalbot_activation_rejects_local_topic_content_changes(
@@ -748,7 +791,7 @@ def test_minimalbot_activation_rejects_local_topic_content_changes(
     working_workflow.write_text('{"state":"unpushed"}', encoding="utf-8")
     fake = _RecordingClient()
     _patch_client(monkeypatch, fake)
-    monkeypatch.setattr(push, "yaml_to_object_models", _fake_topic_conversion)
+    monkeypatch.setattr(topic_authoring, "yaml_to_object_models", _fake_topic_conversion)
 
     with pytest.raises(
         SystemExit,

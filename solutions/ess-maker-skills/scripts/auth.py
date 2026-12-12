@@ -14,7 +14,7 @@ import re
 import sys
 import stat
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 try:
     import msal
@@ -36,25 +36,24 @@ except ImportError:
     sys.exit(1)
 
 from http_errors import APIError, raise_api_error  # noqa: E402
+from auth_telemetry import observe_auth, record_auth_result  # noqa: E402
 
 
 # ESS-owned public client for Dataverse delegated access.
 DATAVERSE_CLIENT_ID = "417219b4-3a7d-42a2-bdb1-972bd8281a02"
 
-# Microsoft public client ID retained for Flow delegated access.
-# Source: https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2
-FLOW_CLIENT_ID = "51f81489-12ee-4a9e-aaae-a2591f45987d"
-
 # Preserve the legacy import value; auth paths select their resource explicitly.
-CLIENT_ID = FLOW_CLIENT_ID
+# Source: https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2
+CLIENT_ID = "51f81489-12ee-4a9e-aaae-a2591f45987d"
 
-# Delegated scope for the Power Automate Flow Management API
+# ESS-owned public client for the Flow inspector's named delegated permission.
+FLOW_CLIENT_ID = "417219b4-3a7d-42a2-bdb1-972bd8281a02"
+
+# Delegated scope requested by the Flow run-history inspector
 # (https://api.flow.microsoft.com). The double slash is required — the resource
-# URI ends in "/" and the scope name is appended, yielding a token whose `aud`
-# claim is `https://service.flow.microsoft.com/`. The Flow public client above is
-# broadly consented for Power Platform, so no separate app registration is
-# needed. Used by the flow run-history inspection tooling.
-FLOW_API_SCOPE = "https://service.flow.microsoft.com//user_impersonation"
+# URI https://service.flow.microsoft.com/ ends in "/" before the scope name.
+# The named delegated permission must be available to the public client above.
+FLOW_API_SCOPE = "https://service.flow.microsoft.com//Flows.Read.All"
 
 # Kit-internal state directory (token cache, component maps, config).
 # Renamed from "my/" -> ".local/" in PR #2 to separate kit-internal state
@@ -201,6 +200,7 @@ def _dataverse_accepts_token(env_url, token):
     return resp.status_code != 401
 
 
+@observe_auth("dataverse")
 def authenticate(
     env_url,
     preferred_username=None,
@@ -241,7 +241,9 @@ def authenticate(
     result = None
     authenticated_account = None
     if selected_account:
+        record_auth_result(None, "silent", tenant_id=tenant)
         result = app.acquire_token_silent([scope], account=selected_account)
+        record_auth_result(result, "silent", tenant_id=tenant)
         if result and "access_token" in result:
             authenticated_account = selected_account
 
@@ -271,7 +273,9 @@ def authenticate(
             if preferred_username
             else {"prompt": "select_account"}
         )
+        record_auth_result(None, "interactive", tenant_id=tenant)
         result = app.acquire_token_interactive([scope], **interactive_options)
+        record_auth_result(result, "interactive", tenant_id=tenant)
         authenticated_account = None
 
     if "access_token" not in result:
@@ -335,7 +339,7 @@ def _persist_token_cache(cache, cache_path):
     to other users on shared dev VMs. No-op when the cache is unchanged. Shared
     by ``authenticate`` (Dataverse scope) and ``get_flow_token`` (Flow scope),
     which write the same cache file. MSAL keys access tokens by client ID,
-    account, tenant, and scope, so the two clients' tokens coexist.
+    account, tenant, and scope, so Dataverse and Flow tokens coexist.
     """
     if not cache.has_state_changed:
         return
@@ -402,16 +406,18 @@ def clear_token_cache(env_url=None, *, cache=None, app=None, account=None):
     _persist_token_cache(cache, cache_path)
 
 
+@observe_auth("flow")
 def get_flow_token(env_url):
     """Get a Flow Management API access token via MSAL interactive browser auth.
 
     The kit's ``authenticate`` acquires a *Dataverse*-scoped token; the Flow
     Management API (https://api.flow.microsoft.com) needs a different audience,
     so this acquires a Flow-scoped token (``FLOW_API_SCOPE``) using
-    ``FLOW_CLIENT_ID``, distinct from ``DATAVERSE_CLIENT_ID``. The tenant and
-    on-disk token cache are shared, but MSAL selects access tokens by client ID,
-    account, tenant, and scope. Dataverse sign-in alone does not guarantee a
-    silent Flow acquisition.
+    ``FLOW_CLIENT_ID``. Dataverse and Flow use the same ESS-owned public client,
+    tenant, and on-disk token cache, but request different resource scopes.
+    MSAL selects access tokens by client ID, account, tenant, and scope.
+    Silent acquisition is attempted first; Dataverse sign-in alone does not
+    guarantee silent Flow acquisition.
 
     ``env_url`` is used only to discover the tenant to sign into; the Flow scope
     itself is tenant-global.
@@ -433,14 +439,18 @@ def get_flow_token(env_url):
     accounts = app.get_accounts()
     result = None
     if accounts:
+        record_auth_result(None, "silent", tenant_id=tenant)
         result = app.acquire_token_silent([FLOW_API_SCOPE], account=accounts[0])
+        record_auth_result(result, "silent", tenant_id=tenant)
 
     if not result or "access_token" not in result:
         print(f"Opening browser for sign-in (tenant: {tenant})...")
         print("Please select the account that has access to the flows.")
+        record_auth_result(None, "interactive", tenant_id=tenant)
         result = app.acquire_token_interactive(
             [FLOW_API_SCOPE], prompt="select_account"
         )
+        record_auth_result(result, "interactive", tenant_id=tenant)
 
     if "access_token" not in result:
         # Don't echo error_description - it can include tenant IDs (CWE-209).
@@ -453,10 +463,12 @@ def get_flow_token(env_url):
     return result["access_token"]
 
 
-def query_all(env_url, token, entity_set, select, filter_expr=None):
+def query_all(env_url, token, entity_set, select, filter_expr=None, *, strict_collection=False):
     """Query a Dataverse table with automatic @odata.nextLink pagination.
 
-    Returns all records across all pages.
+    Returns all records across all pages. With strict_collection, malformed
+    records, continuations and repeated pages raise ValueError rather than
+    admitting an incomplete inventory.
     """
     _validate_https_url(env_url)
     headers = {**HEADERS_BASE, "Authorization": f"Bearer {token}"}
@@ -465,6 +477,8 @@ def query_all(env_url, token, entity_set, select, filter_expr=None):
         url += f"&$filter={quote(filter_expr, safe='')}"
 
     all_records = []
+    collection_url = urlsplit(url)
+    seen_urls = set()
     page = 0
     _start = time.perf_counter()
     while url:
@@ -478,7 +492,33 @@ def query_all(env_url, token, entity_set, select, filter_expr=None):
             # api-error metrics alongside create/update/delete/get failures.
             _emit_api_call(entity_set, "read", _start, status=resp.status_code)
         raise_api_error(resp, resource_name=entity_set, operation="read")
-        data = resp.json()
+        try:
+            data = resp.json()
+            if strict_collection:
+                if (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("value"), list)
+                    or any(not isinstance(record, dict) for record in data["value"])
+                ):
+                    raise ValueError(f"{entity_set} returned an invalid collection.")
+                seen_urls.add(url)
+                next_link = data.get("@odata.nextLink")
+                if next_link is not None:
+                    if not isinstance(next_link, str) or not next_link.strip():
+                        raise ValueError(f"{entity_set} returned an invalid continuation.")
+                    continuation = urlsplit(next_link)
+                    if (
+                        continuation.scheme != "https"
+                        or continuation.netloc.casefold() != collection_url.netloc.casefold()
+                        or continuation.path != collection_url.path
+                        or continuation.fragment
+                    ):
+                        raise ValueError(f"{entity_set} returned an invalid continuation.")
+                    if next_link in seen_urls:
+                        raise ValueError(f"{entity_set} returned a repeated continuation.")
+        except ValueError as exc:
+            _emit_api_call(entity_set, "read", _start, error=exc)
+            raise
         records = data.get("value", [])
         all_records.extend(records)
         url = data.get("@odata.nextLink")

@@ -1,11 +1,13 @@
 <#
 .SYNOPSIS
-    One-liner bootstrap for FlightCheck-only installation.
+    One-liner bootstrap for Declarative Agent FlightCheck installation.
 
 .DESCRIPTION
     Downloads the installer script into a temp folder and runs it with
     -FlightCheckOnly. Installs only Python + Git, pip dependencies, and
-    walks through interactive environment/agent discovery.
+    selects a native Declarative Agent and runs shared maker setup diagnostics.
+    Legacy/custom-engine agents and environment-only runs are not supported
+    by this standalone entry point.
 
     Designed to be invoked from a single command:
 
@@ -18,7 +20,14 @@
     Forwarded to Install-EssAdk.ps1. See that script for details.
 
 .PARAMETER Branch
-    Forwarded to Install-EssAdk.ps1. Defaults to "main".
+    Defaults to "main". Other branches or tags require -AllowCustomRef.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to download and install a custom branch or tag.
+
+.PARAMETER Checkpoint
+    Run only this checkpoint ID or family (for example WD-RUN-001).
+    When omitted, runs the full DA setup diagnostics.
 
 .PARAMETER SourceBaseUrl
     Where to fetch the installer files from. Defaults to the raw GitHub URL of
@@ -29,10 +38,17 @@
 param(
     [string] $InstallRoot,
     [string] $Branch = 'main',
+    [switch] $AllowCustomRef,
     [ValidateSet('prod', 'preprod', 'test')]
     [string] $Ring = 'prod',
-    [string] $SourceBaseUrl
+    [string] $SourceBaseUrl,
+    [ValidateNotNullOrEmpty()]
+    [string] $Checkpoint
 )
+
+if ($Branch -cne 'main' -and -not $AllowCustomRef) {
+    throw "Customer installs use 'main'. Testing another branch or tag requires -AllowCustomRef."
+}
 
 # Derive SourceBaseUrl from $Branch so that passing -Branch also fetches the
 # installer files from that branch. If we hardcoded the default to `main` the
@@ -89,6 +105,8 @@ $scriptContent = [System.IO.File]::ReadAllText($installer, [System.Text.Encoding
 $scriptBlock = [ScriptBlock]::Create($scriptContent)
 
 $installerArgs = @{ Branch = $Branch; FlightCheckOnly = $true; Ring = $Ring }
+if ($AllowCustomRef) { $installerArgs.AllowCustomRef = $true }
 if ($InstallRoot) { $installerArgs.InstallRoot = $InstallRoot }
+if ($Checkpoint) { $installerArgs.Checkpoint = $Checkpoint }
 
 & $scriptBlock @installerArgs

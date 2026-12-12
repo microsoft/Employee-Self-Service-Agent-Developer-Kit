@@ -1,11 +1,7 @@
 ---
 name: landing-page-config
 description: >-
-  View or configure an ESS landing page through the AgentConfiguration MCP server.
-  Use for viewing current or default accent colors, branding, quick links, starter prompts, Stay Up
-  to Date, Quick Access, reading the agent name or icon, deleting all landing
-  page configuration, suggesting context-grounded landing-page changes, and
-  any call to the ess-landing-page-config MCP server.
+  View or configure an ESS landing page through the AgentConfiguration MCP server. Use for viewing current or default accent colors, branding, quick links, starter prompts, Stay up to date, inspecting explicitly requested landing-page-service metadata, deleting all landing-page configuration, suggesting context-grounded landing-page changes, and any call to the ess-landing-page-config MCP server. Current native agent name/logo reads and edits belong to Agent Basics.
 ---
 
 # Landing Page Configuration
@@ -13,6 +9,19 @@ description: >-
 Orchestrate landing-page configuration through the AgentConfiguration MCP
 server. Guide the maker through complete, safe section updates without relying
 only on individual tool descriptions.
+
+For a current agent name, icon or logo **read or edit**, hand off immediately to
+`src/skills/agent-basics/SKILL.md`, preserving the requested target and values.
+Agent Basics requires completed canonical setup; this handoff does not bypass
+the shared setup gate. Do not require landing-page `titleId` or MCP availability
+for those native authoring reads or edits. Agent Basics owns that path;
+do not add confirmation dialogs to the handoff. This server's name/icon fields
+remain read-only service metadata, not a fallback
+for current native authoring values. In particular, "Show my agent name and logo"
+must not use `view_agent_icon` or reuse a setup name after a failed icon lookup.
+Only explicitly requested AgentConfiguration metadata inspection uses this
+server's name/icon tools. For mixed requests, complete each
+owning skill's separate review/save flow; do not claim they save atomically.
 
 ## Setup-state check
 
@@ -86,14 +95,13 @@ unavailable, tell the maker to reload the VS Code window, rerun
    skill.
 2. Use AgentConfiguration MCP tools for server access. Do not call the backing
    REST/OData API directly.
-3. Use a `titleId` supplied by the maker when available. Otherwise, use the
-   target agent's `titleId` from `.local/config.json`. Never substitute its
-   Dataverse `botId`.
-4. When `titleId` is absent from the target agent's local entry, resolve it
-   through `list_agent_configs` or `search_agents`, then persist the verified
-   value in `.local/config.json` before continuing. A match from
-   `list_agent_configs` already has a configuration. A match found only through
-   `search_agents` must be initialized through `create_agent_config`.
+3. Follow `src/skills/shared/agent-title-resolution.md` with MCP provider
+   `ess-landing-page-config` for explicit/cached-ID precedence and regular/LOB
+   selection. Never substitute a `botId` for the chosen title.
+4. When discovery is needed, use this provider's read-only
+   `resolve_agent_title_id`, not name search. Complete the shared GUID-bound
+   persistence gate before continuing. Discovery does not establish that a
+   landing-page configuration exists and never initializes it.
 5. When `titleId` is available from `.local/config.json`, do not call `list_agent_configs` or `search_agents`. Any successful `get_agent_config`, `create_agent_config`, `open_*`, or `update_agent_config` call establishes configuration existence for the conversation. Existence and data freshness are separate: follow **Read current canonical values** whenever current saved values are needed, and **Fresh read-modify-write** for each partial update. Once existence is established, invoke a requested `open_*` tool directly; its server read supplies the widget's baseline.
 6. Classify every widget-supported request into one of three flows:
    - For accent-color lookups, exploration, or editing with an open value, call the matching `open_*` tool with `titleId` only. Accent-color lookups always follow **View accent colors**, including when no custom color is configured. Example: "Update my starter prompts" opens `open_starter_prompts` with the current server baseline so the maker can choose the changes in the widget.
@@ -141,10 +149,9 @@ unavailable, tell the maker to reload the VS Code window, rerun
     display the icon, but never include either in an update payload or imply
     that the AgentConfiguration server can edit them.
 18. Treat a 404 from the initial `get_agent_config` as an uninitialized landing-page configuration, and a later 404 as a configuration deleted elsewhere. Follow the creation flow without rediscovering `titleId`. If the 404 occurs during the required final read for a partial update, withhold that update and report the missing configuration; initialization is a separate recovery operation.
-19. After `list_agent_configs` or `search_agents` returns an unambiguous local
-   match, do not respond to the maker or continue to another MCP call until
-   the resolved `titleId` is persisted and verified in `.local/config.json`
-   according to **Persist a discovered title ID**.
+19. After discovery, complete **Persist a discovered title ID** before another
+    configuration tool call. Verify the registration pair before a required
+    choice question, then verify the selected scalar before proceeding.
 20. When `open_starter_prompts` is called with `draft` omitted and an empty baseline, tell the maker that the widget opened with localized default draft suggestions. A supplied non-empty draft opens those suggestions over either an empty or populated baseline. An explicit `draft: { "pivots": [] }` previews an empty list and suppresses default suggestions. Exact clear requests use `update_agent_config` directly after the required confirmation.
 21. `delete_agent_config` removes every landing-page configuration section and
     restores the default landing-page experience. It is destructive. Always
@@ -158,6 +165,7 @@ unavailable, tell the maker to reload the VS Code window, rerun
     skill can suggest changes, follow **Describe landing-page capabilities**.
     Include context-grounded suggested drafts as a first-class capability.
 24. After every successful `open_*` call, follow **Widget supporting guidance** to explain the setting, Publish timing, and the actual opening state. Use "end users" in maker-facing guidance.
+25. Insight-card configuration supports only **Stay up to date** (`insightCardsConfig.isStayUpToDateEnabled`). Follow **Insight cards** for all reads, drafts, updates, and maker-facing replies.
 
 ## Resolve the target
 
@@ -165,32 +173,18 @@ For a request to remove all landing-page configuration, follow **Delete all
 landing-page configuration**. That flow does not create or read a configuration
 before deleting it.
 
-1. Use the `.local/config.json` loaded by **Setup-state check** to identify the
-   local target:
-   - For the active agent, use the backward-compatible `agent` object.
-   - For another locally configured agent, match its `agents` entry by `slug`,
-     `botId`, or unambiguous `name`.
-2. Use a `titleId` supplied explicitly by the maker. Otherwise, use the target
-   entry's `titleId` when present.
-3. When `titleId` was supplied or already stored and existence is unknown, call `get_agent_config` once with that value. Do not call `list_agent_configs` or `search_agents`.
+1. Read and follow `src/skills/shared/agent-title-resolution.md` with provider
+   `ess-landing-page-config`. Reuse its chosen `titleId`; announcements does not
+   need to be running. Complete its persistence gate before configuration tools.
+2. When configuration existence is unknown for that selected scope, call
+   `get_agent_config` once with the chosen ID. Do not call `list_agent_configs`
+   or `search_agents`.
    - On success, treat the configuration as existing. This result can answer the current read request; partial updates still require their own final read after all prerequisites are complete.
    - On 404, follow **Create or recreate missing configuration**.
-4. When `titleId` is still unknown, call `list_agent_configs` and match
-   its configured agents against the target agent name.
-5. When `list_agent_configs` returns an unambiguous match:
-   - Persist its `titleId` according to **Persist a discovered title ID**.
-   - Treat the configuration as existing. Do not call `get_agent_config` merely
-     to verify it before opening a widget.
-6. When there is no configured match, call `search_agents` with a distinctive
-   substring of the target agent name. The server does not require a
-   three-character minimum.
-7. Use an unambiguous search result's `titleId`. When multiple candidates
-   match, ask the maker to choose. When none match, follow **Target unavailable
-   to AgentConfiguration** and stop.
-8. Persist the search result's `titleId` according to
-   **Persist a discovered title ID**, then follow
-   **Create or recreate missing configuration**. Do not call
-   `get_agent_config` between search and creation.
+3. `RegistrationRequired` means neither registration ID is available; follow
+   **Target unavailable to AgentConfiguration** and stop. Authentication,
+   malformed-response, and other discovery failures are errors, not an empty
+   list or an uninitialized landing-page configuration.
 
 Do not guess the identifier from the agent name, schema name, `botId`, Teams
 app ID, or manifest ID.
@@ -235,7 +229,7 @@ Use this sequence for every model-driven update that modifies existing content, 
 
 1. Resolve the target, the requested edits, and any widget-draft association. Complete other lookups, missing-input questions, color validation, and required confirmations first. Preliminary reads may help resolve these prerequisites, but do not serve as the final baseline.
 2. Call a fresh `get_agent_config` for the affected `titleId` immediately before constructing and issuing the update. Each update needs its own fresh get, including two successive updates in one turn. Neither a snapshot baseline nor the previous update's result can replace this read. Complete **Consume tool results** for that get before constructing the payload.
-3. Apply only the requested changes to that parsed fresh result and preserve unrelated current values in the complete affected section. Saved membership, ordering, and untouched field values come exclusively from this parsed server baseline. Historical widget content can supply the requested edit values only. For "add a quick link", retain every link returned by the fresh get, including links absent from the widget snapshot. Preserve untouched themes, prompt categories, and insight-card toggles in their respective sections.
+3. Apply only the requested changes to that parsed fresh result and preserve unrelated current values in the complete affected section. Saved membership, ordering, and untouched field values come exclusively from this parsed server baseline. Historical widget content can supply the requested edit values only. For "add a quick link", retain every link returned by the fresh get, including links absent from the widget snapshot. Preserve untouched themes and prompt categories in their respective sections. For insight-card changes, send only the supported field listed in **Insight cards**.
 4. Check the complete merged payload against the section schema and limits. Compare the outgoing section with the parsed baseline: only the requested additions, removals, field edits, or reorderings are permitted. For an addition, every existing entry's values and relative order must remain unchanged. Any unrelated difference blocks the update until the payload is corrected and checked.
 5. After consuming the result and checking the payload, call `update_agent_config` as the next server operation. File/continuation reads and local parsing or validation that consume or check this response are allowed between get and update. If an unrelated lookup, a new approval, a target change, or a conflict requires more work, resolve it and restart from a fresh get. Response consumption alone does not require another get.
 6. If the required read fails, the target cannot be established, or the response cannot supply the affected section's baseline, surface the problem and withhold the dependent update. Do not fall back to cached data or assume an empty baseline. An absent section in a successful complete configuration can represent an unconfigured section according to its schema.
@@ -246,15 +240,14 @@ An explicitly requested wholesale section replacement can use the intended compl
 
 ## Target unavailable to AgentConfiguration
 
-When `list_agent_configs` has no configured match and `search_agents` returns no
-matching tenant-visible agent:
+When the shared resolver returns `RegistrationRequired` because neither
+Microsoft 365 registration title ID is available:
 
 1. Do not guess a `titleId` or call `create_agent_config`.
 2. Tell the maker:
 
-   > I couldn't find **{agent name}** among your tenant's available Employee
-   > Self-Service agents. Confirm the agent name. If it is correct, publish the
-   > agent from Copilot Studio, submit it for admin approval, and have an
+   > I couldn't find a Microsoft 365 registration title ID for **{agent name}**.
+   > Publish the agent from Copilot Studio, submit it for admin approval, and have an
    > administrator deploy it to your organization. Then return to
    > `/landing-page`.
 
@@ -267,45 +260,12 @@ matching tenant-visible agent:
 
 ## Persist a discovered title ID
 
-Treat `titleId` as an optional field on the existing local agent object. A
-configured agent retains its established fields:
-
-```json
-{
-  "name": "Employee Self-Service HR",
-  "botId": "<Dataverse bot ID>",
-  "titleId": "<MetaOS title ID>",
-  "schemaName": "msdyn_copilotforemployeeselfservicehr",
-  "isManaged": true,
-  "slug": "employee-self-service-hr",
-  "folder": "workspace/agents/employee-self-service-hr"
-}
-```
-
-After `list_agent_configs` or `search_agents` returns an unambiguous match:
-
-1. Read the complete `.local/config.json`.
-2. Find the target entry in `agents`. Match the already-selected local target by
-   `botId` when available, then by `slug`. Use `name` only when it is
-   unambiguous. When the active target exists only in the backward-compatible
-   `agent` object, copy that complete object into `agents` before adding
-   `titleId`; this migrates the legacy shape without inventing agent fields.
-3. Add or replace only that entry's `titleId`.
-4. When the target is active, also add or replace `agent.titleId`. Treat the
-   target as active when its `slug` equals `activeAgent` or its `botId`/`slug`
-   matches the backward-compatible `agent` object.
-5. Preserve the `agents` array, the complete `agent` object, every other agent
-   field, and every top-level config field.
-6. Write valid JSON back to `.local/config.json`.
-
-**Completion gate:** Reread `.local/config.json` after writing it. When a local
-target exists, do not respond or continue until the matching `agents` entry
-contains the resolved `titleId` and, for the active target, `agent.titleId`
-contains the same value.
-
-Do not create a partial `agents` entry from an MCP result. When no matching local
-entry exists, use the resolved `titleId` for the current request, but do not
-invent `botId`, `schemaName`, `isManaged`, `slug`, or `folder`.
+Use the persistence gate in `src/skills/shared/agent-title-resolution.md`.
+Match the returned bot GUID exactly after normalization, require one local
+match, reject conflicting active markers, preserve every unrelated field,
+and reread the selected entry and active mirror before another tool call.
+Never persist by name or slug alone. Explicit titles without a local entry
+remain request-only; never fabricate a partial agent.
 
 ## Explain landing-page settings
 
@@ -317,7 +277,6 @@ only these sections:
 - **Configure accent colors**
 - **Configure quick links**
 - **Configure Stay up to date**
-- **Configure Quick Access**
 
 The page describes another administration surface. Do not use or repeat its
 navigation, upload, save, role, or configuration instructions. This skill and
@@ -329,7 +288,6 @@ the MCP tool contracts define how configuration is performed here.
 | Accent colors | Customize the agent's look and feel in light and dark themes. Default Copilot colors apply when unset. |
 | Quick links | Surface important tenant resources directly on the landing page. No quick links appear when the list is empty. |
 | Stay up to date | Show a personalized carousel of actionable cards for in-progress ticket status, required follow-ups, and time-sensitive tasks. End users can select a card to start a related conversation. Cards come from configured ticket-related sources and do not create or modify tickets. |
-| Quick Access | Show personalized, high-frequency information cards, such as time-off balance/status, upcoming paid holidays, and service anniversaries. End users can select a card to start a conversation. |
 
 ## Describe landing-page capabilities
 
@@ -360,7 +318,7 @@ Use this flow for a bare `/landing-page` invocation and whole-page requests such
 
 1. Resolve the target and establish that its configuration exists.
 2. Obtain the complete current configuration with a fresh `get_agent_config` for this request, following **Read current canonical values**. A successful get just performed during target resolution for this request can be used; snapshots and results from earlier requests cannot supply the overview.
-3. Introduce the overview with "Here's the current landing-page configuration for **{agent name}**:", then render exactly these three columns and five settings in this order. Replace each state placeholder using **Current-state labels** below. Keep the purpose descriptions concise and grounded in **Explain landing-page settings**:
+3. Introduce the overview with "Here's the current landing-page configuration for **{agent name}**:", then render exactly these three columns and four settings in this order. Replace each state placeholder using **Current-state labels** below. Keep the purpose descriptions concise and grounded in **Explain landing-page settings**:
 
    | Setting | Current state | Purpose |
    |---|---|---|
@@ -368,14 +326,13 @@ Use this flow for a bare `/landing-page` invocation and whole-page requests such
    | Quick links | {quick links state} | Gives end users direct access to important resources. |
    | Starter prompts | {starter prompts state} | Shows common ways to engage with the agent and guides end users into supported scenarios. |
    | Stay up to date | {stay up to date state} | Shows personalized ticket updates, follow-ups, and time-sensitive tasks. |
-   | Quick Access | {quick access state} | Shows personal information, such as time-off balances, upcoming holidays, and service anniversaries. |
 
 4. After the table, include this brief summary grounded in **Describe landing-page capabilities**:
 
-   > I can help you choose accent colors, organize quick links, and suggest starter prompts based on what your agent can do. I can also help you configure Stay up to date and Quick Access, or suggest changes for you to review before publishing.
+   > I can help you choose accent colors, organize quick links, and suggest starter prompts based on what your agent can do. I can also help you configure Stay up to date or suggest changes for you to review before publishing.
 
 5. Add this sentence outside the table: "You can also view the agent icon (read-only)."
-6. Ask "What would you like to customize?" using the five settings above as the choices.
+6. Ask "What would you like to customize?" using the four settings above as the choices.
 7. Complete one setting at a time. Open a widget only after the maker chooses a widget-supported setting or specifically requests it. Do not repeat `get_agent_config` before opening each selected widget. Accent-color lookups follow **View accent colors**.
 
 ### Current-state labels
@@ -386,15 +343,14 @@ Derive every state from the saved server configuration. Unpublished drafts and l
 - **Quick links:** Count saved entries in `quickLinksConfig.quickLinks`. An absent, null, or empty list is `Not configured`. Otherwise use `1 link configured` or `{N} links configured`, for example `3 links configured`.
 - **Starter prompts:** Count saved `pivots` categories that contain at least one `conversationStarterPrompts` item. If there are none, use `Not configured`. For exactly one non-empty category, count its prompts and use `1 prompt configured` or `{N} prompts configured`, for example `3 prompts configured`. For multiple non-empty categories, use `{N} categories configured`, for example `2 categories configured`. Empty categories and unpublished suggestions do not contribute to these counts.
 - **Stay up to date:** Read `insightCardsConfig.isStayUpToDateEnabled`. Use `Enabled` for `true`, `Disabled` for `false`, and `Not configured` when the field is absent or null.
-- **Quick Access:** Read `insightCardsConfig.isQuickAccessEnabled`. Use `Enabled` for `true`, `Disabled` for `false`, and `Not configured` when the field is absent or null.
 
 ## Route the request
 
 | Intent | Tool flow |
 |---|---|
 | Open `/landing-page`, customize the whole landing page, or summarize overall configuration | Follow **Start a guided configuration** for the standard overview and setting selection |
-| View the agent name | Resolve the target and establish existence -> fresh `get_agent_config` for this request -> report the read-only name |
-| Show the agent icon | Resolve `titleId` -> `view_agent_icon`; the tool displays the read-only PNG |
+| View the current agent name, icon or logo | Hand off to `src/skills/agent-basics/SKILL.md`; use a fresh native view, not AgentConfiguration metadata |
+| Inspect explicitly requested landing-page-service name/icon metadata | Resolve `titleId` -> fresh `get_agent_config` or `view_agent_icon`; label the result as read-only service metadata |
 | View current or default accent colors | Follow **View accent colors** -> `open_accent_color` with `titleId` only; the widget shows saved colors or the defaults |
 | Apply exact branding/accent values | Resolve the target and establish existence -> validate changed colors and obtain required confirmation -> for partial changes, fresh `get_agent_config` -> merge and validate -> `update_agent_config` -> report success |
 | Preview a synthesized branding/accent proposal | Resolve the target and establish existence -> build the complete branding section -> validate changed colors -> `open_accent_color` with `titleId` and `draft`; the widget reviews and publishes |
@@ -407,9 +363,9 @@ Derive every state from the saved server configuration. Unpublished drafts and l
 | Explore or edit starter prompts with an open value | Resolve the target and establish existence -> `open_starter_prompts` with `titleId` only; the widget opens existing values, or localized default draft suggestions when the saved baseline is empty, then validates and publishes |
 | Submit values entered in a widget | Follow **Use widget context** -> map the matching draft to the intended update scope -> follow **Route exact changes directly** |
 | Ask about current saved links, prompts, or settings | Follow **Read current canonical values** -> answer from the fresh server result |
-| Update insight cards or another surface without an editor | Resolve the target and establish existence -> follow **Fresh read-modify-write** for partial changes -> `update_agent_config` |
+| Update Stay up to date | Resolve the target and establish existence -> follow **Fresh read-modify-write** -> send only `insightCardsConfig.isStayUpToDateEnabled` through `update_agent_config` |
 | Remove all landing-page configuration | Follow **Delete all landing-page configuration** |
-| Update the agent name or icon | Explain that the field is read-only and do not call an update tool |
+| Update the agent name or icon | Hand off to `src/skills/agent-basics/SKILL.md`; do not call an AgentConfiguration update tool |
 
 The maker does not need to name a tool explicitly. "Show me my accent color", "What accent color do I have configured?", and "What is my accent color?" follow **View accent colors**. "Change my accent color" opens the editor with its server baseline. "Set my accent color to blue" synthesizes complete light and dark six-digit colors and opens them as a draft. "Change my light accent color to `#CCAA00`" supplies an exact change and uses `update_agent_config` directly.
 
@@ -654,13 +610,10 @@ entry or its stored `titleId`.
 1. Use the `.local/config.json` loaded by **Setup-state check** to identify the
    local target.
 2. Resolve `titleId` without creating or reading a configuration:
-   - Use a maker-supplied `titleId` or the target entry's stored `titleId`.
-   - When `titleId` is absent, call `list_agent_configs` and match the target
-     agent. Persist an unambiguous match according to
-     **Persist a discovered title ID**.
-   - When `list_agent_configs` has no matching configured agent, tell the maker
-     that the default landing-page experience is already active. Do not call
-     `search_agents`, `create_agent_config`, or `delete_agent_config`.
+   - Follow the shared title-resolution reference with this provider.
+   - Complete any regular/LOB choice and the verified persistence gate.
+   - Do not use landing-page configuration discovery or creation to resolve
+     identity. Missing registration is not evidence that defaults are active.
 3. Explain that deletion removes branding, quick links, starter prompts, and
    insight-card settings and restores their defaults.
 4. Obtain explicit confirmation immediately before the delete call. The
@@ -673,14 +626,13 @@ entry or its stored `titleId`.
 
 ## Create or recreate missing configuration
 
-Use this flow after `search_agents` resolves an agent absent from
-`list_agent_configs`, when the initial `get_agent_config` returns 404, or when a
+Use this flow when the initial `get_agent_config` returns 404, or when a
 later `get_agent_config` or `open_*` call returns 404:
 
 1. Keep the known `titleId`. Do not repeat `list_agent_configs` or
    `search_agents`.
 2. Explain the applicable state:
-   - After search or the initial stored-ID read, the landing page has not been
+   - After the initial selected-ID read, the landing page has not been
      configured yet.
    - After a prior successful read, creation, or widget open, the configuration
      was deleted elsewhere and can be recreated.
@@ -808,31 +760,31 @@ Add, remove, and reorder operations follow **Fresh read-modify-write** for direc
 
 ## Insight cards
 
-The insight-card section contains both settings:
+The insight-card section contains only **Stay up to date** (`insightCardsConfig.isStayUpToDateEnabled`). It surfaces personalized, actionable cards for in-progress ticket status, required follow-ups, and time-sensitive tasks. End users can select a card to start a related conversation. The cards use configured ticket-related sources and do not create or modify tickets.
 
-- **Stay up to date** surfaces personalized, actionable cards for in-progress
-  ticket status, required follow-ups, and time-sensitive tasks. End users can
-  select a card to start a related conversation. The cards use configured
-  ticket-related sources and do not create or modify tickets.
-- **Quick Access** surfaces high-frequency personal information, such as
-  time-off balance/status, upcoming paid holidays, and service anniversaries.
-  End users can select a card to start a conversation.
+Backend responses can include `insightCardsConfig.isQuickAccessEnabled`. Ignore Quick Access completely regardless of its value. Do not display, describe, summarize, offer, or modify it. Do not mention its presence, value, or omission to the maker, including in explanations, current-state summaries, choices, drafts, or success messages. Exclude it from update payloads, including when applying the section-preservation rules. Do not reproduce raw configuration that exposes it. This applies to every tool response and reference source.
 
-For a partial toggle change, follow **Fresh read-modify-write** and preserve the other toggle from that fresh result. Submit both values together:
+If a request concerns only unsupported insight-card settings, offer the supported landing-page settings without naming the unsupported setting or performing a write.
+
+For a Stay up to date toggle change, follow **Fresh read-modify-write** and submit only `isStayUpToDateEnabled`. Apply preservation and difference checks only to this supported field. Omit `insightCardsConfig` entirely when updating another section. For example, enabling Stay up to date sends:
 
 ```json
 {
   "titleId": "<titleId>",
   "config": {
     "insightCardsConfig": {
-      "isStayUpToDateEnabled": true,
-      "isQuickAccessEnabled": false
+      "isStayUpToDateEnabled": true
     }
   }
 }
 ```
 
 ## Display the read-only agent icon
+
+For a maker's current agent-logo request, hand off to
+`src/skills/agent-basics/SKILL.md` before this flow. This flow is only for
+explicitly requested landing-page-service icon inspection, not the current
+native authoring logo. Label that distinction in the result.
 
 1. Resolve `titleId`.
 2. Call `view_agent_icon`. The tool returns text plus MCP `image` content so the

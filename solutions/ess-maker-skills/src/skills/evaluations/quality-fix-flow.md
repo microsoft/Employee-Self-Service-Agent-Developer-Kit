@@ -9,7 +9,8 @@ Do not duplicate this logic in any of those files.
 
 **If the gate returns Review (3/5) or Fail (1–2/5)**, the subagent returns
 detailed flagged-case evidence to the parent while keeping it out of the compact
-scorecard. Number those findings for this fix interaction, show the user this
+report. Keep gate classifications, scores, bars, and rating labels internal;
+show only the actionable findings. Number those findings for this fix interaction, show the user this
 prompt, and wait for their response:
 
 > What would you like to do?
@@ -41,8 +42,8 @@ When the user responds:
 
 4. Re-invoke the validate subagent, passing the agent slug, category, and the
    list of edited file paths. The subagent will determine the appropriate
-   scoring scope and path (script or fallback). Display the updated scores
-   before proceeding.
+   scoring scope and path (script or fallback). Display the updated score-free
+   quality report before proceeding; never show the internal scores.
 
 **If the gate passes (4–5/5)** with some dimensions at 3/5 or below, the
 subagent will note them as optional improvements but will not block. Proceed

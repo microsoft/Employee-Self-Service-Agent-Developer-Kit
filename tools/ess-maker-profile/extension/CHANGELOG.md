@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.40 (POC)
+
+- Fetch and fast-forward only the distribution release branch during updates, including in older all-branch clones.
+- Recheck the branch before updating, preserve local edits and commits, and distinguish missing Git objects from ordinary update failures.
+
+## 0.4.39 (POC)
+
+- Enable Create and Update topic entry points and align their labels and walkthroughs with native DA Dev authoring. Saving does not activate or publish topics.
+
+## 0.4.38 (POC)
+
+- Added **Post an announcement** to the guided Customization rail. The action
+  opens a guided Copilot chat for announcements in the selected deployed ESS
+  agent, with setup enforced by the skill.
+- Current and archived announcement limits apply per tenant and agent, not
+  across every agent in the organization. Audience targeting is optional.
+- Retained the guided layout, topic availability gates, and the landing-page
+  action and tutorial from the current upstream extension.
+
+## 0.4.37 (POC)
+
+- The landing-page tutorial presents accent colors, categorized starter prompts, quick links, and Stay up to date. ([PR 392 - Stay up to date-only configuration](https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/pull/392))
+
+## 0.4.36 (POC)
+
+- Start the Maker guided experience earlier during VS Code startup and retain
+  first-run state only after the essential rail, walkthrough, and Chat commands
+  succeed.
+
+## 0.4.35 (POC)
+
+- **Topic actions stop at the DA capability gate.** **Create a topic** and
+  **Update a topic** now send explicit topic intent so direct and legacy
+  commands show the applicable "not yet available" message instead of entering
+  retained legacy authoring flows. Their extension labels include **(Coming
+  Soon)** so availability is clear before the maker selects either action.
+
+## 0.4.34 (POC)
+
+- **Customize landing page** opens `/landing-page` and appears immediately after **Push to Copilot Studio** at the bottom of the **Customization** tree. Customization actions are always clickable; the Getting started walkthrough asks users to complete setup first. The detailed tutorial follows the same action order. ([PR 311 - Align landing-page quick action](https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/pull/311))
+
 ## 0.4.33 (POC)
 
 - **Honor the current installer mode on every activation.** The extension now

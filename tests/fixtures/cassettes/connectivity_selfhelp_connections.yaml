@@ -1,0 +1,69 @@
+interactions:
+  - request:
+      body: null
+      headers:
+        Accept:
+          - application/json
+        Accept-Encoding:
+          - gzip, deflate
+        Connection:
+          - keep-alive
+        User-Agent:
+          - python-requests/2.34.2
+        x-ms-client-name:
+          - CopilotStudio
+      method: GET
+      uri: https://mockenv.00.environment.api.powerplatform.com/connectivity/connectors/shared_alchemy/connections?api-version=1&%24filter=environment+eq+%2700000000-0000-0000-0000-000000001111%27
+    response:
+      body:
+        string:
+          '{"value":[{"name":"mock-self-help-connection","id":"/providers/Microsoft.PowerApps/apis/shared_alchemy/connections/mock-self-help-connection","type":"Microsoft.PowerApps/apis/connections","properties":{"apiId":"/providers/Microsoft.PowerApps/apis/shared_alchemy","displayName":"Mock
+          Display Name","iconUri":"https://static.powerapps.com/resource/ppcr/releases/v1.0.1819/1.0.1819.4795/alchemy/icon.png","statuses":[{"status":"Connected"}],"connectionParameters":{"sku":"Enterprise"},"keywordsRemaining":78,"isSsoConnection":false,"createdBy":{"id":"00000000-0000-0000-0000-000000001111","displayName":"Mock
+          Display Name","email":"mock.user@contoso.com","type":"User","userType":"NotSpecified","tenantId":"00000000-0000-0000-0000-000000001111","userPrincipalName":"mock.user@contoso.com"},"createdTime":"2026-12-01T21:52:10.6576334Z","lastModifiedTime":"2026-12-01T21:52:14.9749932Z","expirationTime":"2026-12-01T22:57:40.5070218Z","environment":{"id":"/providers/Microsoft.PowerApps/environments/00000000-0000-0000-0000-000000001111","name":"00000000-0000-0000-0000-000000001111"},"accountName":"mock.user@contoso.com","allowSharing":false}}]}'
+      headers:
+        Cache-Control:
+          - no-store, no-cache
+        Content-Type:
+          - application/json; charset=utf-8
+        Date:
+          - Wed, 02 Dec 2026 01:31:53 GMT
+        Referrer-Policy:
+          - strict-origin
+        Server-Timing:
+          - x-ms-igw-upstream-headers;dur=63.4,x-ms-igw-req-overhead;dur=0.5
+        Strict-Transport-Security:
+          - max-age=31536000; includeSubDomains
+        Transfer-Encoding:
+          - chunked
+        Vary:
+          - Accept-Encoding
+        X-Content-Type-Options:
+          - nosniff
+        api-supported-versions:
+          - "1"
+        content-length:
+          - "1213"
+        x-ms-activity-vector:
+          - REDACTED
+        x-ms-correlation-id:
+          - REDACTED
+        x-ms-correlation-request-id:
+          - REDACTED
+        x-ms-gateway-clusters:
+          - REDACTED
+        x-ms-igw-tracking-id:
+          - REDACTED
+        x-ms-islandgateway:
+          - REDACTED
+        x-ms-ppapigateway:
+          - REDACTED
+        x-ms-request-id:
+          - REDACTED
+        x-ms-service-request-id:
+          - REDACTED
+        x-servicefabric:
+          - REDACTED
+      status:
+        code: 200
+        message: OK
+version: 1

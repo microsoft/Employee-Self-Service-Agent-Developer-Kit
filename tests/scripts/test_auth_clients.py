@@ -1,11 +1,10 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Offline regression tests for shared Dataverse/Flow client isolation."""
+"""Offline regression tests for Dataverse/Flow resource and client selection."""
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 import socket
@@ -25,9 +24,10 @@ from tests.mocks import dataverse as dv
 require_validated_mock(dv)
 
 DATAVERSE_CLIENT = "417219b4-3a7d-42a2-bdb1-972bd8281a02"
-FLOW_CLIENT = "51f81489-12ee-4a9e-aaae-a2591f45987d"
+FLOW_CLIENT = "417219b4-3a7d-42a2-bdb1-972bd8281a02"
+LEGACY_CLIENT = "51f81489-12ee-4a9e-aaae-a2591f45987d"
 DATAVERSE_SCOPE = f"{FAKE_DATAVERSE_URL}/user_impersonation"
-FLOW_SCOPE = "https://service.flow.microsoft.com//user_impersonation"
+FLOW_SCOPE = "https://service.flow.microsoft.com//Flows.Read.All"
 AUTHORITY = f"https://login.microsoftonline.com/{FAKE_TENANT_ID}"
 ACCOUNT = {
     "home_account_id": "mock-user.mock-tenant",
@@ -93,7 +93,8 @@ def assert_client(factory: Mock, expected_client: str) -> None:
 def test_legacy_client_id_import_keeps_its_value() -> None:
     from auth import CLIENT_ID, DATAVERSE_CLIENT_ID, FLOW_CLIENT_ID
 
-    assert CLIENT_ID == FLOW_CLIENT_ID == FLOW_CLIENT
+    assert CLIENT_ID == LEGACY_CLIENT
+    assert FLOW_CLIENT_ID == FLOW_CLIENT
     assert DATAVERSE_CLIENT_ID == DATAVERSE_CLIENT
     assert auth.FLOW_API_SCOPE == FLOW_SCOPE
 
@@ -192,7 +193,7 @@ def test_clear_cache_without_file_does_not_construct_client(msal_factory: Mock) 
 
 
 @pytest.mark.parametrize("silent", [False, True])
-def test_flow_uses_original_client_scope_and_first_account(
+def test_flow_preserves_owned_client_named_scope_and_first_account(
     msal_factory: Mock, silent: bool,
 ) -> None:
     app = msal_factory.return_value
@@ -246,7 +247,7 @@ def test_msal_cache_never_returns_another_clients_access_token(
         (DATAVERSE_CLIENT, DATAVERSE_SCOPE) if resource == "dataverse"
         else (FLOW_CLIENT, FLOW_SCOPE)
     )
-    other_client = FLOW_CLIENT if resource == "dataverse" else DATAVERSE_CLIENT
+    other_client = LEGACY_CLIENT
     cache = msal.SerializableTokenCache()
     cache.modify(msal.TokenCache.CredentialType.ACCOUNT, ACCOUNT, ACCOUNT)
     now = int(time.time())
@@ -268,7 +269,7 @@ def test_msal_cache_never_returns_another_clients_access_token(
 
     add_token(other_client, scope, "wrong-client-token", now + 3600)
     add_token(
-        other_client, FLOW_SCOPE if resource == "dataverse" else DATAVERSE_SCOPE,
+        client, FLOW_SCOPE if resource == "dataverse" else DATAVERSE_SCOPE,
         "other-resource-token", now + 3600,
     )
     if cached_state != "missing":
@@ -348,11 +349,11 @@ def test_reconciliation_passes_owned_client_token_to_dataverse(
     )
 
 
-@pytest.mark.parametrize("module_name", ["push", "restore_template_configs"])
-def test_dataverse_callers_refresh_through_owned_client(
-    msal_factory: Mock, module_name: str,
+def test_restore_template_configs_refreshes_through_owned_client(
+    msal_factory: Mock,
 ) -> None:
-    module = importlib.import_module(module_name)
+    import restore_template_configs as module
+
     holder = module._AuthHolder(FAKE_DATAVERSE_URL)
     holder.token = "expired-token"
     operation = Mock(side_effect=[auth.AuthExpiredError(), {"ok": True}])
