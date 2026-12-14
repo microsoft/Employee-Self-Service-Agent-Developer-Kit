@@ -19,11 +19,16 @@ immediately follow its entry point; do not first probe setup metadata, show the
 setup-required Message block, or finish the request because metadata is absent.
 The selected entry point owns any metadata checks and missing-state handling.
 
-- Starter-package upgrades use `src/skills/starter-package-upgrades/SKILL.md`
-  without the ordinary setup gate. The standalone plugin owns Microsoft sign-in,
-  environment discovery, and explicit Dev-agent selection. Its connect skill is
-  not the ADK Workday/ServiceNow `/connect` flow. A configured ADK workspace is
-  checked by the optional adapter; the plugin itself never requires `/setup`.
+- Starter-package upgrades come from the standalone ESS starter package
+  upgrades plugin, contributed by the current Maker Profile extension after its
+  trust and plugin-settings check. The marketplace copy stays disabled to avoid
+  a second provider. Use its `/ess-starter-package-upgrades:starter-package-upgrades`
+  skill without the ordinary setup gate. The plugin owns Microsoft sign-in,
+  environment discovery, and explicit Dev-agent selection, and never requires
+  `/setup`. Its connect skill is not the ADK Workday/ServiceNow `/connect` flow.
+  If that skill isn't available, do not assume installation succeeded: point to
+  **Starter package upgrades** in `README.md`. Don't load plugin files from
+  another folder or start its server yourself.
 - If the user typed `/connect` or `/connect-workday`, or explicitly asked to
   **connect Workday**, proceed with `src/skills/connect/SKILL.md` even when
   setup is missing. For `/connect workday`, retain `workday` as the selected
@@ -521,7 +526,7 @@ Order of grounding sources (highest to lowest):
 3. `src/skills/` - kit-shipped skill instructions for /create, /update,
    /delete, /test, /scan, /evaluate, /push, /flightcheck,
    /backup-template-configs, /restore-template-configs, /org-announcements,
-   /starter-package-upgrades, and landing-page configuration.
+   and landing-page configuration.
 4. `src/reference/` (other subfolders) - additional kit-shipped guidance.
 5. Web fetch / general knowledge - only when none of the above answer the
    question and only after telling the user you're falling back.
@@ -725,8 +730,8 @@ the normal supported publication path and its separate approval.
 | Invoke any tool from the `ess-landing-page-config` MCP server                                           | `src/skills/landing-page-config/SKILL.md`                                               |
 | Create, edit, republish, archive, or manage organization announcements or bulletins                     | `src/skills/org-announcements/SKILL.md`                                                 |
 | Invoke any tool from the `ess-org-announcements` MCP server                                             | `src/skills/org-announcements/SKILL.md`                                                 |
-| Review or apply a starter package (template) upgrade, or resolve its conflicts                          | `src/skills/starter-package-upgrades/SKILL.md`                                          |
-| Invoke any tool from the `ess-starter-package-upgrades` MCP server                                      | `src/skills/starter-package-upgrades/SKILL.md`                                          |
+| Review a starter package (template) upgrade, or resolve its conflicts                                   | Plugin skill `/ess-starter-package-upgrades:starter-package-upgrades`                   |
+| Invoke any tool from the `ess-starter-package-upgrades` MCP server                                      | Plugin skill `/ess-starter-package-upgrades:starter-package-upgrades`                   |
 
 **Trigger phrases for connect:** "connect Workday", "set up Workday".
 
@@ -779,9 +784,11 @@ and selected deployed agent's required `titleId`. The tenant is token-derived;
 the title is not an audience group or author permission. Do not call an Org
 Announcements MCP tool from a generic flow.
 
-**Starter package upgrades invocation:** Before invoking ANY tool from the
-`ess-starter-package-upgrades` MCP server, or its command-line fallback, read
-and follow `src/skills/starter-package-upgrades/SKILL.md`. This applies when
+**Starter package upgrades invocation:** The standalone plugin provides the
+`ess-starter-package-upgrades` MCP server and the
+`/ess-starter-package-upgrades:starter-package-upgrades` skill. Before invoking
+ANY tool from that server, or its command-line fallback, follow that skill.
+This applies when
 the user asks whether a starter package or template update is available, asks
 to upgrade to the latest starter package, or asks to resolve upgrade conflicts.
 An upgrade changes the selected Dev agent's draft only and needs the maker's

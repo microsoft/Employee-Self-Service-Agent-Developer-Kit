@@ -162,9 +162,3 @@ def load_starter_package_upgrades_modules() -> dict[str, ModuleType]:
         STARTER_PACKAGE_UPGRADES_MODULES,
         "ess_mcp_starter_package_upgrades",
     )
-
-
-def load_starter_package_upgrades_adapter_modules() -> dict[str, ModuleType]:
-    return load_mcp_modules(
-        MCP_ROOT / "starter_package_upgrades", ("server",), "ess_mcp_upgrade_workspace",
-    )

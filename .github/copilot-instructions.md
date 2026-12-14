@@ -3,9 +3,12 @@
 ## Standalone starter-package upgrade plugin
 
 Repository development requests are not maker operations and must not trigger
-folder-selection recovery. For `/starter-package-upgrades` or an explicit request
-to review or apply a starter-package upgrade, use
-`solutions/ess-maker-plugins/starter-package-upgrades/skills/starter-package-upgrades/SKILL.md`.
+folder-selection recovery. For `/ess-starter-package-upgrades:starter-package-upgrades`
+or an explicit request
+to review or apply a starter-package upgrade, use the installed plugin's skill.
+If it is unavailable, use the installation guidance in
+`solutions/ess-maker-plugins/starter-package-upgrades/README.md`; do not load
+the skill from another folder or launch its server to bypass host enablement.
 That plugin owns sign-in and environment/agent selection; do not require an ADK
 workspace or `/setup`. Its connect flow is not Workday/ServiceNow `/connect`.
 Apply the Maker Kit routing below to other maker operations.

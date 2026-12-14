@@ -29,8 +29,11 @@ command, and nothing changes the agent. Never say the agent was updated.
 | -------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `KeepMaker`    | Keep yours                  | Keeps the maker's current version. The template's change is skipped.                                                               |
 | `TakeTemplate` | Take template, or Remove it | Replaces the maker's version with the template's. When the template removes the item, it's deleted with anything nested under it. |
+| `UseCustom` | Use merged version | Uses the maker-reviewed merged content for a document marked `mergeable`. |
 
-Combining both versions into a custom merge isn't available yet.
+Custom merging supports topics, instructions, connection references and
+environment variables when both versions are available. Template deletions and
+unsupported kinds retain only KeepMaker/TakeTemplate.
 
 ## Setup check
 
@@ -88,8 +91,12 @@ references and environment variables, and text for instructions. **Confirm
 choice** records the maker's version or the template for the item; canceling
 discards the unconfirmed choice. The summary shows **Update agent** turned off
 and says nothing changed. In hosts that offer it, the review opens full screen.
-Closing the dialog only hides it. **Not now** or **Cancel** clears unsubmitted
-choices in the panel.
+**Open merge editor** keeps both sources read-only above an editable merged
+result. The maker can choose each highlighted section or edit the result, then
+select **Use merged version**. Structured instructions remain YAML with expression
+objects intact. Canceling the merge editor discards only its unconfirmed edits.
+Closing the whole dialog with **Not now**, **X**, or **Escape** before applying
+discards all choices and merge drafts. Reopening starts at the introduction.
 
 ## Chat review
 
@@ -105,10 +112,14 @@ didn't appear.
    and `templateContent` hold the two versions as JSON; summarize the
    difference in plain words rather than pasting raw JSON. When it's `false`,
    give `reasonMessage`.
-3. Ask for one choice per conflict: keep your version or use the template
-   version. Never write merged content.
+3. Ask for one choice per conflict: keep your version, use the template
+   version, or (only when `mergeable` is true) use merged content the maker
+   has reviewed explicitly. Never silently generate or approve a custom merge.
 4. Call `review_starter_package_upgrade` with exactly one decision per
-   conflict: `{selectionId, resolution}`. If it fails, explain the error, fix
+   conflict: `{selectionId, resolution}`. Only `UseCustom` also includes
+   `mergedContent`: the reviewed document's JSON object or plain instruction
+   text, never component IDs or an API change set. Preserve `$kind` and identity
+   fields; do not flatten structured instructions. If it fails, explain the error, fix
    that decision with the maker, and review again.
 5. Show the returned summary: version change, automatic changes, each
    conflict's choice, every deletion, and action-required items. When
@@ -159,7 +170,8 @@ Errors come back as `{"error": {"code", "message", "retryable"}}`. Show the
 | `workspace_unavailable`, `workspace_baseline_missing` | An explicitly linked local workspace needs attention. Follow the adapter's message; standalone use has no workspace prerequisite. |
 | `local_changes`                                                | List `details.files`. Push them with `/push` or set them aside first; refreshing after an upgrade replaces local agent files. |
 | `attempt_pending`                                              | An earlier upgrade isn't confirmed. Follow **Uncertain results**.                                                             |
-| `invalid_decision`, `duplicate_selection`, `unknown_selection` | Each decision needs only a `selectionId` and `KeepMaker` or `TakeTemplate`. Fix it, then review again.                         |
+| `invalid_decision`, `duplicate_selection`, `unknown_selection` | Use one selectionId and resolution per conflict. Only UseCustom includes the reviewed mergedContent. Fix it with the maker, then review again. |
+| `invalid_custom`, `custom_unsupported` | Fix the merged content without changing identity fields, or choose the maker/template version. Never bypass validation. |
 | `session_unavailable`, `target_changed`                        | Start a new review for the selected agent.                                                                                    |
 | `permission_denied`                                            | For 403, ask the tenant administrator for environment and agent editor access, or ask a maker with that access to run the upgrade. For 401, use `connect_upgrade_account` again. |
 | `upgrade_unavailable` (405)                                    | Starter package upgrades are disabled. Check availability with the administrator. |
@@ -181,6 +193,9 @@ Each command prints JSON with the same fields as the tools.
 2. Write a decisions JSON list, one entry per conflict:
    `{"selectionId": "...", "resolution": "KeepMaker"}` or
    `{"selectionId": "...", "resolution": "TakeTemplate"}`.
+   For a supported custom merge, use
+   `{"selectionId": "...", "resolution": "UseCustom", "mergedContent": ...}`.
+   Obtain the maker's explicit review of that content before submitting.
 3. `review --session-id <id> --decisions <file>`
    returns the summary. Show it; nothing in the agent changes.
 4. For an uncertain result left by an earlier version, run `reconcile`. Only

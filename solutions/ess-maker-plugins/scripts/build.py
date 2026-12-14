@@ -3,13 +3,13 @@
 
 """Build every ESS maker plugin into dist/.
 
-    python build.py                      every plugin, the marketplace, and SHA256SUMS
-    python build.py --cowork-url URL     also a Microsoft 365 Copilot Cowork package
+    python scripts/build.py                          every plugin, the marketplace, and SHA256SUMS
+    python scripts/build.py --cowork-mcp-url URL     also a Microsoft 365 Copilot Cowork package
 
-A plugin is a direct subfolder with a plugin.json. Its archive holds the host manifests
-and its agents/, commands/, hooks/, server/ and skills/ folders; development folders such
-as app/ never ship. An optional package.py in the plugin declares REQUIRED files, a
-check(root) function, and COWORK package details.
+A plugin is a direct subfolder of solutions/ess-maker-plugins with a plugin.json. Its
+archive holds the host manifests, agents/, commands/, hooks/, server/, skills/ and
+reverse-domain client-extension folders; development folders such as app/ never ship. An optional package.py in the
+plugin declares REQUIRED files, a check(root) function, and COWORK package details.
 
 The marketplace archive holds every plugin with this repository's own catalogs, so it
 matches `marketplace add` of the repository. A Cowork package is a Microsoft 365 app
@@ -29,6 +29,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import tempfile
 from types import ModuleType
 from typing import Any, Callable, Iterable, Sequence
 from urllib.parse import urlsplit, urlunsplit
@@ -36,7 +37,7 @@ import uuid
 import zipfile
 import zlib
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 MARKETPLACE = "ess-maker-plugins"
 MARKETPLACE_ARCHIVE = f"{MARKETPLACE}-marketplace.zip"
@@ -51,6 +52,8 @@ SUFFIXES = frozenset({
 })
 SKIPPED = frozenset({"__pycache__", "bin", "node_modules", "obj"})
 KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+PLUGIN_NAME = re.compile(r"(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?")
+CLIENT_NAMESPACE = re.compile(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+")
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 
 COWORK_MANIFEST_VERSION = "1.29"
@@ -121,8 +124,8 @@ def discover(base: Path = HERE) -> list[Plugin]:
 def check_plugin(plugin: Plugin) -> list[str]:
     problems = []
     label = plugin.folder
-    if not KEBAB.fullmatch(plugin.name):
-        problems.append(f"{label}: plugin.json needs a kebab-case name, not {plugin.name!r}.")
+    if not PLUGIN_NAME.fullmatch(plugin.name):
+        problems.append(f"{label}: plugin.json needs an Agent Plugins 1.0 name, not {plugin.name!r}.")
     if not SEMVER.fullmatch(plugin.version):
         problems.append(f"{label}: plugin.json needs a semantic version, not {plugin.version!r}.")
     for overlay in OVERLAYS:
@@ -187,11 +190,17 @@ def _ships(relative: Path) -> bool:
 
 def plugin_files(plugin: Plugin) -> dict[str, bytes]:
     paths = [plugin.root / name for name in MANIFESTS if (plugin.root / name).is_file()]
-    for folder in CONTENT:
+    folders = [*CONTENT, *(path.name for path in plugin.root.iterdir()
+                          if path.is_dir() and CLIENT_NAMESPACE.fullmatch(path.name))]
+    for folder in folders:
         directory = plugin.root / folder
         if directory.is_dir():
             paths.extend(path for path in directory.rglob("*")
                          if path.is_file() and _ships(path.relative_to(plugin.root)))
+    root = plugin.root.resolve()
+    for path in paths:
+        if not path.resolve().is_relative_to(root):
+            raise BuildError([f"{plugin.folder}: {path.relative_to(plugin.root)} resolves outside the plugin."])
     return {path.relative_to(plugin.root).as_posix(): path.read_bytes() for path in sorted(set(paths))}
 
 
@@ -413,13 +422,13 @@ def _cowork_targets(plugins: Sequence[Plugin], values: Iterable[str], problems: 
         if not separator or "://" in name:
             if len(ready) != 1:
                 names = ", ".join(plugin.name for plugin in ready) or "none"
-                problems.append(f"Name the plugin with --cowork-url PLUGIN=URL. Plugins with a Cowork package: {names}.")
+                problems.append(f"Name the plugin with --cowork-mcp-url PLUGIN=URL. Plugins with a Cowork package: {names}.")
                 continue
             plugin, url = ready[0], value
         else:
             plugin = next((item for item in plugins if name in (item.name, item.folder)), None)
             if plugin is None or not plugin.cowork:
-                problems.append(f"--cowork-url names {name!r}, which has no Cowork package (COWORK in its package.py).")
+                problems.append(f"--cowork-mcp-url names {name!r}, which has no Cowork package (COWORK in its package.py).")
                 continue
         try:
             url = cowork_url(url)
@@ -427,7 +436,7 @@ def _cowork_targets(plugins: Sequence[Plugin], values: Iterable[str], problems: 
             problems.append(f"{plugin.name}: {error}")
             continue
         if plugin.name in targets:
-            problems.append(f"{plugin.name} has more than one --cowork-url.")
+            problems.append(f"{plugin.name} has more than one --cowork-mcp-url.")
             continue
         problems.extend(_cowork_problems(plugin))
         targets[plugin.name] = (plugin, url)
@@ -450,13 +459,14 @@ def _write(archive: Path, files: dict[str, bytes]) -> Path:
     return archive
 
 
-def _clean(out: Path, plugins: Sequence[Plugin]) -> None:
+def _clean(out: Path, plugins: Sequence[Plugin], keep: set[str]) -> None:
     patterns = [f"{MARKETPLACE}-marketplace*.zip", SUMS]
     for plugin in plugins:
         patterns += [f"{plugin.name}-[0-9]*.zip", f"{plugin.name}-cowork-*.zip"]
     for pattern in patterns:
         for path in [*out.glob(pattern), *out.glob(pattern + ".partial")]:
-            path.unlink()
+            if path.name not in keep:
+                path.unlink()
 
 
 def build(
@@ -487,23 +497,27 @@ def build(
     if problems:
         raise BuildError(problems)
     out.mkdir(parents=True, exist_ok=True)
-    _clean(out, plugins)
-    written = [_write(out / name, files) for name, files in archives.items()]
-    sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(written))
-    (out / SUMS).write_bytes(sums.encode("ascii"))
-    return [*written, out / SUMS]
+    with tempfile.TemporaryDirectory(dir=out) as temporary:
+        stage = Path(temporary)
+        written = [_write(stage / name, files) for name, files in archives.items()]
+        sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(written))
+        (stage / SUMS).write_bytes(sums.encode("ascii"))
+        # Publish checksums last; consumers reject a partially promoted distribution.
+        published = [path.replace(out / path.name) for path in [*written, stage / SUMS]]
+    _clean(out, plugins, {path.name for path in published})
+    return published
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="build.py", description="Build every ESS maker plugin into dist/.")
-    parser.add_argument("--out", type=Path, default=HERE / "dist", help="Output folder (default: dist/ here).")
+    parser.add_argument("--out", type=Path, default=HERE / "dist", help="Output folder (default: solutions/ess-maker-plugins/dist/).")
     parser.add_argument(
-        "--cowork-url", action="append", default=[], metavar="[PLUGIN=]URL",
-        help="Also build a Cowork package whose connector points at this server URL. Repeat for more plugins.",
+        "--cowork-mcp-url", action="append", default=[], metavar="[PLUGIN=]URL",
+        help="Also build a Cowork package whose connector points at this MCP server URL. Repeat for more plugins.",
     )
     args = parser.parse_args(argv)
     try:
-        written = build(args.out.resolve(), cowork_urls=args.cowork_url)
+        written = build(args.out.resolve(), cowork_urls=args.cowork_mcp_url)
     except BuildError as error:
         print("Build failed:", file=sys.stderr)
         for problem in error.problems:

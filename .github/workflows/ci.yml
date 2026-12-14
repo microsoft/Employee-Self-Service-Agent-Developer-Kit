@@ -181,31 +181,45 @@ jobs:
       with:
         python-version: '3.11'
 
+    - name: Set up Node
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: '22'
+
     - name: Install Python dependencies
       run: >-
         pip install
         -r requirements-dev.txt
         -r solutions/ess-maker-plugins/starter-package-upgrades/server/requirements.txt
+        playwright==1.64.0
+
+    - name: Install the offline UI test browser
+      run: python -m playwright install --with-deps chromium
+
+    - name: Type-check and rebuild the review app
+      working-directory: solutions/ess-maker-plugins/starter-package-upgrades/app
+      run: |
+        npm ci --no-audit --no-fund
+        npm run typecheck
+        npm run build
+        git diff --exit-code -- ../server/ui
 
     - name: Run server and review app tests
       run: >-
         python -m pytest
         tests/mcp/test_starter_package_upgrades_server.py
-        tests/mcp/test_starter_package_upgrades_adapter.py
+        tests/mcp/test_starter_package_upgrades_remote.py
+        tests/mcp/test_starter_package_upgrades_remote_http.py
         tests/mcp/test_starter_package_upgrades_ui.py
         tests/scripts/test_starter_package_upgrades_plugin_build.py
         tests/scripts/test_starter_package_upgrades_connection.py
         -q
 
-    - name: Rebuild the review app and check for drift
-      working-directory: solutions/ess-maker-plugins/starter-package-upgrades/app
-      run: |
-        npm ci --no-audit --no-fund
-        npm run build
-        git diff --exit-code -- ../server/ui
+    - name: Check the native plugin readiness gate
+      run: node --test tools/ess-maker-profile/extension/starter-package-plugin.test.js
 
     - name: Build plugin archives
-      run: python solutions/ess-maker-plugins/build.py
+      run: python solutions/ess-maker-plugins/scripts/build.py
 
     - name: Upload plugin archives
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

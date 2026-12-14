@@ -21,6 +21,8 @@ def test_standalone_upgrades_and_repository_development_do_not_redirect() -> Non
     assert "Repository development requests are not maker operations" in normalized
     assert "must not trigger folder-selection recovery" in normalized
     assert "do not require an ADK workspace or `/setup`" in normalized
+    assert "use the installed plugin's skill" in normalized
+    assert "do not load the skill from another folder or launch its server to bypass host enablement" in normalized
     path = _REPO_ROOT / "solutions/ess-maker-plugins/starter-package-upgrades/skills/starter-package-upgrades/SKILL.md"
     assert path.is_file()
 

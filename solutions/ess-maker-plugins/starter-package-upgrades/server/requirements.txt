@@ -1,4 +1,7 @@
 # Standalone plugin dependencies; keep in sync with server.py's script metadata.
+# Some cryptography releases ship no wheel for every platform (none for Windows
+# ARM64 from 47 to 50); install the newest published wheel, never a source build.
+--only-binary=cryptography
 mcp==1.30.0
 msal==1.39.0
 msal-extensions==1.3.1

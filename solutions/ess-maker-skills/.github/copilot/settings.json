@@ -1,0 +1,5 @@
+{
+  "enabledPlugins": {
+    "ess-starter-package-upgrades@ess-maker-plugins": false
+  }
+}

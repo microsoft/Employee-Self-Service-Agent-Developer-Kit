@@ -406,6 +406,16 @@ if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
             "NuGet" \
             "$INSTALL_ROOT/$REPO_NAME/.venv/bin/python $OBJECT_MODEL_INSTALLER_PATH"
     fi
+    # The standalone starter package upgrades plugin runs its MCP server with uv.
+    # Optional: setup continues without it; plugin enablement belongs to the host.
+    if command -v uv &>/dev/null; then
+        ok "uv (already installed at $(command -v uv))"
+    elif brew install uv; then
+        ok "uv"
+    else
+        warn "uv was not installed. ESS ADK setup will continue."
+        warn "The starter package upgrades plugin needs it. Install it later with: brew install uv"
+    fi
 fi
 
 ok "Toolchain installed / verified"

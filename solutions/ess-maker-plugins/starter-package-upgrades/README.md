@@ -21,18 +21,20 @@ from `server/server.py` script metadata. Direct dependencies are version-pinned;
 transitive Python dependencies are resolved by uv on the installing machine.
 No global Python environment or ADK virtual environment is used. If your network
 requires a package mirror, set uv's `UV_DEFAULT_INDEX` (and `UV_NATIVE_TLS=1` for
-an organization certificate) before starting the host.
+an organization certificate) before starting the host, or add the mirror as the
+default `[[index]]` in uv's user `uv.toml`. uv doesn't read pip's `pip.ini` or
+`pip.conf`, so a mirror configured only for pip still leaves uv on PyPI.
 
 One plugin serves every supported host. Each host reads its own manifest
 (`plugin.json` + `mcp.json`, `.claude-plugin/plugin.json` + `.mcp.json`, or
-`agency.json`) from the same files. `python build.py` in `solutions/ess-maker-plugins`
+`agency.json`) from the same files. `python scripts/build.py` in `solutions/ess-maker-plugins`
 writes these archives to its `dist/` folder, with a `SHA256SUMS` file:
 
 | Archive | Contents | Use it for |
 |---|---|---|
 | `ess-starter-package-upgrades-<version>.zip` | The plugin | Claude **Upload plugin**, or any host's local plugin folder |
 | `ess-maker-plugins-marketplace.zip` | Every ESS maker plugin under `plugins/` plus the Copilot, Claude, and Codex catalogs | A self-contained local marketplace for any CLI below |
-| `ess-starter-package-upgrades-cowork-<version>.zip` | A Microsoft 365 app package that connects to your own server; built only with `--cowork-url` | Copilot Cowork; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork) |
+| `ess-starter-package-upgrades-cowork-<version>.zip` | A Microsoft 365 app package that connects to your own server; built only with `--cowork-mcp-url` | Copilot Cowork; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork) |
 
 CI builds the first two on every run and uploads them as the `ess-maker-plugins` artifact.
 
@@ -113,15 +115,21 @@ Ask the assistant to connect for a starter package upgrade. The plugin:
 3. Lists agents, shows eligibility, and asks you to choose an ALM-enrolled Dev agent.
 4. Loads Preview and shows the package revision, automatic changes, conflicts,
    removals, and action-required items returned by the service.
-5. Requires a choice for every conflict: **KeepMaker** or **TakeTemplate**.
+5. Requires a choice for every conflict: **KeepMaker**, **TakeTemplate**, or
+   **UseCustom** for supported editable items.
 6. Shows the summary of what the update would do. Applying isn't available yet.
 
 An explicitly empty Preview conflicts array is the only clean-upgrade path. The
 comparison shows both versions read only: YAML for topics, connection
 references and environment variables, and text for instructions. The panel
 converts the service's JSON for display only; no .NET or Object Model packages
-are needed. Combining both versions into a custom merge isn't available yet. The
-panel follows the host's light or dark theme, keeps inline views within the
+are needed. **Open merge editor** shows both read-only sources above an editable
+result, with per-conflict keep/use/both controls and **Use merged version**.
+Structured instructions retain their expression objects as editable YAML.
+Template deletions, unsupported kinds and unavailable content do not offer custom
+merging. The server preserves the previewed row's identity and validates the
+edited content; live custom-apply compatibility remains a release gate.
+The panel follows the host's light or dark theme, keeps inline views within the
 host's height limit, and opens the review full screen where the host offers it.
 
 The tenant must allow the delegated public-client sign-in/scopes, and the maker
@@ -139,7 +147,7 @@ All hosts and the CLI share a stable per-user directory:
 | Windows | `%LOCALAPPDATA%\ess-starter-package-upgrades` |
 | macOS | `~/Library/Application Support/ess-starter-package-upgrades` |
 | Linux | `$XDG_DATA_HOME/ess-starter-package-upgrades`, or `~/.local/share/ess-starter-package-upgrades` |
-| GitHub Codespaces | `/workspaces/.ess-starter-package-upgrades`, which survives stopping and rebuilding the codespace. Older state in the Linux default moves there once and is never merged with existing state. |
+| GitHub Codespaces | `/workspaces/.ess-starter-package-upgrades`, which survives stopping and rebuilding the codespace. Older state in the Linux default moves there once and is never merged with existing state. If both directories already exist, startup stops: preserve both and reconcile pending attempts before retiring either one. |
 
 `ESS_UPGRADE_DATA_DIR` overrides it; CLI `--data-dir` does the same. Use the same
 directory across hosts. Do not switch directories to work around an unsettled
@@ -181,7 +189,10 @@ uv run --python 3.12 --script <plugin-folder>/server/server.py --cli reconcile
 
 `open` returns each conflict's two versions as JSON. The decisions JSON is a
 list of `{"selectionId": "...", "resolution": "KeepMaker"}` or `"TakeTemplate"`
-entries, one per conflict. `review` returns the summary without changing the agent.
+entries, one per conflict. For a `mergeable` document, use
+`{"selectionId": "...", "resolution": "UseCustom", "mergedContent": ...}` with the
+maker-reviewed document content (text or a JSON object), not an API change set.
+`review` returns the summary without changing the agent.
 
 ## Remote mode (preview)
 
@@ -285,20 +296,40 @@ same MCP Apps standard the review app uses, with no app-specific settings. None
 has been tested with this app yet; where the review app doesn't show, the review
 continues in chat.
 
-## Optional ADK integration
+## Enable it for a repository folder
 
-The adapter at
-`solutions/ess-maker-skills/src/mcp/starter_package_upgrades/server.py` consumes
-this plugin. The dependency points **from ADK to plugin**, never the reverse.
-Its existing server registration and forwarding skill remain entry points.
-It uses the plugin's connection flow, checks a configured local workspace before
-upgrading that workspace's target, and directs the maker to refresh afterward.
+A repository can declare a plugin default for compatible Copilot hosts.
+This is not a universal automatic-install mechanism. Copilot reads the declared
+marketplace from the repository's default branch on GitHub, so browsing it fails
+until the catalog is merged there. For a repository without
+another bundled provider, add `.github/copilot/settings.json`:
 
-Before replacing an older ADK-bound server, stop/reload its registration and run
-the updated adapter once. It transfers legacy pending-attempt records into the
-shared user state; conflicting records fail closed. Do not keep an old server
-running or bypass an unresolved old attempt by switching to a fresh state directory.
-Standalone installs do not scan arbitrary ADK folders.
+```json
+{
+  "extraKnownMarketplaces": {
+    "ess-maker-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "microsoft/Employee-Self-Service-Agent-Developer-Kit"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ess-starter-package-upgrades@ess-maker-plugins": true
+  }
+}
+```
+
+Copilot CLI and the Copilot harness interpret this repository-scoped default
+subject to host policy and user overrides; it does not constrain other explicit
+installations of the same plugin. VS Code's Local harness shows an installation
+recommendation instead. The ADK's Maker Profile uses a separate, gated native
+extension contribution: do not enable a marketplace copy alongside it or a
+legacy MCP registration. Preserve and migrate pending attempts before retiring
+an old provider. To turn off this repository default for yourself, set the same
+`enabledPlugins` key to `false` in `.github/copilot/settings.local.json`. The
+plugin reads nothing from the repository that enables it: its sign-in,
+environment and agent selection, and state stay its own.
 
 ## Develop and distribute
 
@@ -310,7 +341,7 @@ cd app
 npm ci --no-audit --no-fund
 npm run build
 cd ../..
-python build.py
+python scripts/build.py
 ```
 
 Node is a development-only dependency. Packaging archives the canonical files
@@ -334,7 +365,7 @@ points to the [remote mode](#remote-mode-preview) server in their own codespace.
    printed:
 
    ```text
-   python solutions/ess-maker-plugins/build.py --cowork-url https://<codespace-name>-8765.app.github.dev/mcp
+   python solutions/ess-maker-plugins/scripts/build.py --cowork-mcp-url https://<codespace-name>-8765.app.github.dev/mcp
    ```
 
 3. In Cowork, select **Plugins** > **Add** > **Upload**, choose

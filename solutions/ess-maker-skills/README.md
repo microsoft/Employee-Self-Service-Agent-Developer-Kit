@@ -660,7 +660,6 @@ first** when setup offers it, or run **`/planner`** directly.
 | `/discover`                 | Inventory tenant environments, agents, and integrations to ground the rollout in actual configuration         |
 | `/landing-page`             | Configure landing-page branding and content                                                                   |
 | `/org-announcements`        | Create and manage announcements for the selected ESS agent                                                    |
-| `/starter-package-upgrades` | Review and apply a starter package upgrade to the Dev agent's draft, resolving conflicts                      |
 | `/connect`                  | Choose an available integration                                                                               |
 | `/connect-workday`          | Connect the ESS HR agent to Workday                                                                           |
 | `/manage-topics`            | List current ISV topic-set states, or review and approve enabling or disabling sets                           |
@@ -680,6 +679,39 @@ first** when setup offers it, or run **`/planner`** directly.
 | `/menu`                     | See all available commands                                                                                    |
 
 You can also describe what you want in plain English — the agent will figure out the right approach.
+
+### Starter package upgrades
+
+Reviewing a starter package upgrade comes from the standalone
+[ESS starter package upgrades plugin](../ess-maker-plugins/starter-package-upgrades/),
+not from a copied skill in this kit. Maker Profile 0.4.42+ includes the separately
+built plugin and contributes it through VS Code's native `chatPlugins` support.
+In VS Code 1.150+, the native contribution is enabled after opening this folder
+in a trusted, single-folder workspace whose `.github/copilot` settings don't
+turn it off. End-to-end discovery in the VS Code Local harness remains a release
+validation gate; packaging and unit checks alone do not establish host rollout.
+Ask whether a starter
+package update is available, or type
+`/ess-starter-package-upgrades:starter-package-upgrades`. It doesn't need
+`/setup`.
+
+- **Requirements:** the current Maker Profile VSIX, VS Code 1.150+, and enabled
+  agent-plugin support. Native plugin
+  controls and enterprise policy still apply. The plugin's server needs
+  [uv](https://docs.astral.sh/uv/), which the installers attempt to provision;
+  repair a reported runtime-installation failure before using its tools.
+- **No second provider:** `.github/copilot/settings.json` doesn't register the
+  plugin marketplace and keeps any marketplace copy turned off, so the bundled
+  copy is the only provider. Repository defaults alone only recommend
+  installation in VS Code's Local harness; they are not this automatic-presence
+  mechanism.
+  A bare clone without Maker Profile does not automatically install the plugin.
+- **Turn it off for yourself:** create `.github/copilot/settings.local.json`
+  (git ignores it) with
+  `{ "enabledPlugins": { "ess-starter-package-upgrades@ess-maker-plugins": false } }`.
+  Changes to these settings take effect after reloading the window. See the
+  **ESS Starter Package Upgrades** output channel for the reason the plugin is
+  unavailable.
 
 ---
 

@@ -815,6 +815,39 @@ if (-not $FlightCheckOnly) {
         }
     }
 }
+if (-not $FlightCheckOnly) {
+    # The standalone starter package upgrades plugin runs its MCP server with uv.
+    # Optional: setup continues without it; plugin enablement belongs to the host.
+    $uvManual = 'winget install --id astral-sh.uv --exact'
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        Write-Ok 'uv (already installed)'
+    } else {
+        $uvCode = $null
+        if ($wingetAvailable) {
+            Start-Spinner 'installing uv (astral-sh.uv)'
+            $wingetOutput = Invoke-Native {
+                & winget install --id astral-sh.uv --source winget --exact --silent `
+                    --accept-package-agreements --accept-source-agreements --disable-interactivity
+            }
+            $uvCode = $LASTEXITCODE
+            Stop-Spinner
+            foreach ($rawLine in $wingetOutput) {
+                $line = "$rawLine".Trim()
+                if ($line -and $line -notmatch '^[\\/\|\-]$' -and $line -notmatch '[^\x20-\x7E]') {
+                    Write-Host "      $line"
+                }
+            }
+            $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+                        [Environment]::GetEnvironmentVariable('Path','User')
+        }
+        if (($uvCode -eq 0 -or $uvCode -eq -1978335189) -and (Get-Command uv -ErrorAction SilentlyContinue)) {
+            Write-Ok 'uv'
+        } else {
+            Write-Warn2 'uv was not installed. ESS ADK setup will continue.'
+            Write-Warn2 "The starter package upgrades plugin needs it. Install it later with: $uvManual"
+        }
+    }
+}
 Write-Ok 'Toolchain installed / verified'
 
 # Refresh PATH in-process so newly-installed tools are callable

@@ -150,7 +150,7 @@ def test_open_shows_documents_without_host_only_fields(service: UpgradeService, 
 
     assert view["target"] == {"environmentId": "env-1", "agentId": AGENT_ID, "agentSchemaName": "ess_agent",
                              "tenantId": "tenant-1", "environmentDisplayName": None, "account": None}
-    assert view["resolutions"] == ["KeepMaker", "TakeTemplate"]
+    assert view["resolutions"] == ["KeepMaker", "TakeTemplate", "UseCustom"]
     assert [document["selectionId"] for document in view["documents"]] == [
         TOPIC_ID, INSTRUCTIONS_ID, CONNECTION_ID, VARIABLE_ID
     ]
@@ -165,6 +165,36 @@ def test_open_without_an_update_says_so(service: UpgradeService, backend: FakeBa
 
     assert view["documents"] == []
     assert "latest starter package" in view["message"]
+
+
+def test_reopened_review_rebuilds_comparisons_from_its_saved_rows_without_reading_the_agent(
+    service: UpgradeService, backend: FakeBackend,
+) -> None:
+    view = service.open()
+    saved = service.store.load_session(view["sessionId"])
+    # Documents saved by a build that couldn't compare these items.
+    refused = [
+        {**document, "kind": "component", "comparable": False, "mergeable": False,
+         "reason": "comparison_unsupported_kind", "reasonMessage": "Not available.",
+         "makerContent": None, "templateContent": None}
+        for document in saved["documents"]
+    ]
+    session_id = service.store.save_session(
+        {"target": saved["target"], "preview": saved["preview"], "documents": refused})
+    backend.connect_error = AssertionError("Reopening must not read the agent.")
+    backend.preview_error = AssertionError("Reopening must not request a preview.")
+
+    reopened = service.get_session(session_id)
+
+    assert reopened["documents"] == view["documents"]
+    instructions = next(doc for doc in reopened["documents"] if doc["selectionId"] == INSTRUCTIONS_ID)
+    assert (instructions["kind"], instructions["comparable"], instructions["mergeable"]) == ("instructions", True, True)
+    merged = copy.deepcopy(instructions["makerContent"])
+    merged["segments"][0]["value"] = "Reviewed instructions for "
+    choices = decisions()
+    choices[1] = {"selectionId": INSTRUCTIONS_ID, "resolution": "UseCustom", "mergedContent": merged}
+    assert service.review(session_id, choices)["summary"]["conflicts"][1]["resolution"] == "UseCustom"
+    assert backend.applied == []
 
 
 @pytest.mark.parametrize(
@@ -199,6 +229,36 @@ def test_review_stages_a_confirmation_when_applying_is_available(service: Upgrad
         (VARIABLE_ID, "KeepMaker"),
     ]
     assert backend.applied == []
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_custom_review_binds_the_merged_payload_and_readback_without_bypassing_release(
+    tmp_path: Path, backend: FakeBackend, enabled: bool,
+) -> None:
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend, apply_available=enabled)
+    view = service.open()
+    document = next(doc for doc in view["documents"] if doc["selectionId"] == VARIABLE_ID)
+    edited = {**document["makerContent"], "defaultValue": OTHER_URL}
+    choices = decisions()
+    choices[-1] = {"selectionId": VARIABLE_ID, "resolution": "UseCustom", "mergedContent": edited}
+    review = service.review(view["sessionId"], choices)
+    assert review["summary"]["conflicts"][-1]["resolution"] == "UseCustom"
+    assert backend.applied == []
+    if not enabled:
+        assert review["applyAvailable"] is False
+        assert "reviewId" not in review
+        assert upgrade_error(service.apply, "unused", confirmed=True).code == "apply_unavailable"
+        return
+    backend.after_apply = lambda: backend.upgrade(
+        topic=None, connection=CONNECTION_TEMPLATE, variable={**VARIABLE_LIVE, "defaultValue": OTHER_URL})
+    result = service.apply(review["reviewId"], confirmed=True)
+    item = backend.applied[0]["selection"]["conflicts"]["items"][-1]
+    assert item["resolution"] == "UseCustom"
+    assert item["customChangeSet"]["environmentVariableChanges"][0]["environmentVariable"] == {
+        **VARIABLE_LIVE, "defaultValue": OTHER_URL}
+    assert next(item for item in result["itemChecks"] if item["selectionId"] == VARIABLE_ID)["check"] == "matches"
+    assert upgrade_error(service.apply, review["reviewId"], confirmed=True).code == "review_unavailable"
+    assert len(backend.applied) == 1
 
 
 def test_without_apply_a_review_only_summarizes_and_nothing_is_sent(

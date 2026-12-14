@@ -18,7 +18,6 @@ Here's what I can help you with:
 | `/agent-basics`             | View or change the selected ESS agent's name and logo in authoring; does not publish                 |
 | `/landing-page`             | Configure the branding and content employees see when they open the ESS agent                        |
 | `/org-announcements`        | Create and manage announcements for the selected deployed ESS agent                                  |
-| `/starter-package-upgrades` | Review and apply a starter package upgrade to the selected agent's draft, resolving conflicts        |
 | `/connect-workday`          | Connect the active ESS HR agent to Workday                                                           |
 | `/connect`                  | Choose an available integration                                                                      |
 | `/create`                   | Draft and approve a topic save, or separately author evaluation sets                                 |
@@ -36,6 +35,8 @@ Here's what I can help you with:
 | `/troubleshoot`             | Show DA-GA integration troubleshooting availability                                                  |
 
 Tip: Switch to **Plan** mode (type `/plan`) if you'd like to brainstorm or discuss changes before making them.
+
+When the ESS starter package upgrades plugin is enabled, ask whether a starter package update is available, or type `/ess-starter-package-upgrades:starter-package-upgrades`. If it isn't available, see **Starter package upgrades** in `README.md` for installation requirements.
 
 Note: `/setup` is intentionally not listed here - it runs once during initial environment setup. To re-run it (which replaces your local agent files), type `/setup` directly.
 

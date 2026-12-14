@@ -10,6 +10,11 @@
 #   "requests==2.34.2",
 #   "cryptography>=46.0.0; sys_platform == 'win32' and platform_machine == 'ARM64'",
 # ]
+#
+# # Some cryptography releases ship no wheel for every platform (none for
+# # Windows ARM64 from 47 to 50); use the newest published wheel, never a Rust build.
+# [tool.uv]
+# no-build-package = ["cryptography"]
 # ///
 
 """Standalone starter package upgrade MCP server and offline review app."""
@@ -28,7 +33,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 try:
     from mcp.server.fastmcp import FastMCP
     from mcp.types import CallToolResult, TextContent, ToolAnnotations
-    from pydantic import BaseModel, ConfigDict, Field
+    from pydantic import BaseModel, ConfigDict, Field, model_validator
 except ModuleNotFoundError as missing:
     sys.exit(
         f"The upgrade server needs '{missing.name}'. Start it with uv run --python 3.12 "
@@ -41,6 +46,7 @@ sys.path.insert(0, str(_HERE))
 from starter_package_upgrades.connection import ConnectionManager  # noqa: E402
 from starter_package_upgrades.paths import data_root  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
+from starter_package_upgrades.contract import maker_resolution  # noqa: E402
 from starter_package_upgrades.release import APPLY_AVAILABLE, APPLY_UNAVAILABLE_MESSAGE  # noqa: E402
 from starter_package_upgrades.client import AgentBuilderError  # noqa: E402
 from requests import RequestException  # noqa: E402
@@ -62,7 +68,8 @@ _MODEL_AND_APP = {"ui": {"visibility": ["model", "app"]}}
 _SELECT_AND_DECIDE = (
     "Sign in with connect_upgrade_account, list environments, select one, list agents, and select one "
     "explicitly before opening a starter package upgrade. No repository or workspace is required. "
-    "Open a review first. Every conflict needs the maker's own choice: KeepMaker or TakeTemplate. "
+    "Open a review first. Every conflict needs the maker's own choice: KeepMaker, TakeTemplate, "
+    "or UseCustom with their reviewed mergedContent when the document is mergeable. "
 )
 APPLY_INSTRUCTIONS = (
     "Clean changes merge as part of the confirmed apply. Stage the choices with review_starter_package_upgrade, "
@@ -94,7 +101,15 @@ class UpgradeDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     selectionId: str = Field(min_length=1, description="The conflict's selectionId from the review.")
-    resolution: Literal["KeepMaker", "TakeTemplate"]
+    resolution: Literal["KeepMaker", "TakeTemplate", "UseCustom"]
+    mergedContent: dict[str, Any] | str | None = Field(
+        default=None, description="UseCustom only: edited document content, never a component row or change set.",
+    )
+
+    @model_validator(mode="after")
+    def validate_choice(self) -> "UpgradeDecision":
+        maker_resolution(self.model_dump(exclude_unset=True))
+        return self
 
 
 def _bind_service() -> UpgradeService:
@@ -289,7 +304,8 @@ def _review_message(review: dict[str, Any]) -> str:
 def merge_review_app() -> str:
     try:
         return APP_PATH.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as error:
+        LOGGER.warning("The upgrade review app could not be loaded (%s).", type(error).__name__)
         return (
             "<!doctype html><html lang=\"en\"><body><p>The upgrade review app isn't available in this install. "
             "Continue the review in chat.</p></body></html>"

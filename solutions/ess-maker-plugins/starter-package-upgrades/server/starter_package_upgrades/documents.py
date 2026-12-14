@@ -5,9 +5,9 @@
 
 Each document carries the JSON the service holds for a conflict: a topic's dialog, the
 agent's instructions template line, or a connection reference's or environment
-variable's fields. The review app shows that JSON side by side, read only, so the maker
-can choose between their version and the template. The live and template rows stay on
-the host to check the result after an upgrade.
+variable's fields. The review app compares those read-only sources and can submit
+maker-reviewed custom content. The host binds edits to the trusted live row,
+preserving its identity, and checks the chosen content after an upgrade.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import hashlib
 import json
 from typing import Any
 
-from starter_package_upgrades.contract import DELETION_CONFLICT_TYPES, Preview, PreviewItem
+from starter_package_upgrades.contract import ComponentType, DELETION_CONFLICT_TYPES, Preview, PreviewItem, UpgradeContractError
 
 REASON_MESSAGES = {
     "projection_failed": (
@@ -41,6 +41,17 @@ SERVER_GENERATED_FIELDS = frozenset({"diagnostics", "structuredCondition"})
 
 _CONNECTION_FIELDS = ("connectorId", "connectionReferenceLogicalName", "displayName")
 _VARIABLE_FIELDS = ("displayName", "schemaName", "defaultValue", "type")
+
+# Selection-id prefixes that can be compared, and the component type each one names.
+# A generic "component" prefix takes its type from the row's $kind. Any other prefix
+# (skills, files, future families) stays choose-a-version only.
+_PREFIX_TYPES: dict[str, ComponentType | None] = {
+    "topic": ComponentType.TOPIC,
+    "instructions": ComponentType.AGENT_INSTRUCTIONS,
+    "component": None,
+    "connection": ComponentType.CONNECTION_REFERENCE,
+    "environmentVariable": ComponentType.ENVIRONMENT_VARIABLE_VALUE,
+}
 
 
 def _family(prefix: str) -> str:
@@ -69,39 +80,60 @@ def _index_rows(change_set: Any) -> dict[tuple[str, str], dict[str, Any]]:
     return index
 
 
-def _kind(family: str, row: dict[str, Any] | None) -> str:
+def _kind(family: str, row: dict[str, Any] | None) -> ComponentType | None:
     if family == "connection":
-        return "connectionReference"
+        return ComponentType.CONNECTION_REFERENCE
     if family == "environmentVariable":
-        return "environmentVariable"
+        return ComponentType.ENVIRONMENT_VARIABLE_VALUE
     component_kind = row.get("$kind") if isinstance(row, dict) else None
     if component_kind == "DialogComponent":
-        return "topic"
+        return ComponentType.TOPIC
     if component_kind == "GptComponent":
-        return "instructions"
-    return "component"
+        return ComponentType.AGENT_INSTRUCTIONS
+    return None
 
 
-def _content(kind: str, row: dict[str, Any]) -> Any:
+def _content(kind: ComponentType, row: dict[str, Any]) -> Any:
     """The JSON the maker compares for this kind of item."""
-    if kind == "topic":
+    if kind is ComponentType.TOPIC:
         if not isinstance(row.get("dialog"), dict):
             raise ValueError("The topic has no dialog.")
         return _without_server_generated_fields(row["dialog"])
-    if kind == "instructions":
+    if kind is ComponentType.AGENT_INSTRUCTIONS:
         metadata = row.get("metadata")
         instructions = metadata.get("instructions") if isinstance(metadata, dict) else None
         if not isinstance(instructions, (str, dict)):
             raise ValueError("The agent has no instructions.")
         return _without_server_generated_fields(instructions)
-    if kind == "connectionReference":
+    if kind is ComponentType.CONNECTION_REFERENCE:
         return {field: row.get(field) for field in _CONNECTION_FIELDS}
-    return {field: row.get(field) for field in _VARIABLE_FIELDS}
+    if kind is ComponentType.ENVIRONMENT_VARIABLE_VALUE:
+        return {field: row.get(field) for field in _VARIABLE_FIELDS}
+    raise ValueError("This component type has no content projection.")
 
 
 def build_documents(preview: Preview, components: dict[str, Any]) -> list[dict[str, Any]]:
     """Build one document per conflict. Keys starting with '_' never leave the host."""
-    live_rows = _index_rows(components)
+    return _build(preview, _index_rows(components))
+
+
+def rebuild_documents(preview: Preview, saved: Any) -> list[dict[str, Any]]:
+    """Build a saved review's documents again from the maker rows captured when it opened.
+
+    The captured rows and the saved preview don't change, so a reopened review follows
+    the current comparison rules without reading the agent again.
+    """
+    live: dict[tuple[str, str], dict[str, Any]] = {}
+    for document in saved if isinstance(saved, list) else []:
+        if not isinstance(document, dict):
+            continue
+        selection_id, schema_name, row = document.get("selectionId"), document.get("schemaName"), document.get("_live")
+        if isinstance(selection_id, str) and isinstance(schema_name, str) and isinstance(row, dict):
+            live[(_family(selection_id.partition(":")[0]), schema_name.casefold())] = row
+    return _build(preview, live)
+
+
+def _build(preview: Preview, live_rows: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     template_rows = _index_rows(preview.conflict_change_set)
     return [_document(item, live_rows, template_rows) for item in preview.conflict_items]
 
@@ -116,10 +148,14 @@ def _document(
     live = live_rows.get(key)
     template_deleted = item.conflict_type in DELETION_CONFLICT_TYPES
     template = None if template_deleted else template_rows.get(key)
-    kind = _kind(family, live or template)
+    kind = _kind(family, live or template) if item.prefix in _PREFIX_TYPES else None
+    if _PREFIX_TYPES.get(item.prefix) not in (None, kind):
+        kind = None
+    if template is not None and _kind(family, template) is not kind:
+        kind = None
     document: dict[str, Any] = {
         "selectionId": item.selection_id,
-        "kind": kind,
+        "kind": kind.value if kind is not None else "component",
         "displayName": item.display_name or (live or {}).get("displayName") or item.schema_name,
         "schemaName": item.schema_name,
         "conflictType": item.conflict_type,
@@ -128,6 +164,7 @@ def _document(
         "templateContent": None,
         "templateDeleted": template_deleted,
         "comparable": False,
+        "mergeable": False,
         "reason": None,
         "_live": copy.deepcopy(live),
         "_template": copy.deepcopy(template),
@@ -139,7 +176,7 @@ def _document(
         )
         return document
 
-    if kind == "component" or item.prefix in ("skill", "fileAttachment", "knowledgeSource"):
+    if kind is None:
         return refuse("comparison_unsupported_kind")
     if live is None:
         return refuse("live_item_unavailable")
@@ -152,7 +189,58 @@ def _document(
     except (ValueError, TypeError, KeyError):
         return refuse("projection_failed")
     document["comparable"] = True
+    document["mergeable"] = not template_deleted
     return document
+
+
+def custom_change_set(document: dict[str, Any], content: Any) -> dict[str, Any]:
+    """Bind edited content to its previewed row; identities never come from the UI."""
+    if not document.get("mergeable") or not isinstance(document.get("_live"), dict):
+        raise UpgradeContractError("custom_unsupported", "Custom merging isn't available for this item. Choose a version.")
+    try:
+        kind = ComponentType(document.get("kind"))
+    except (ValueError, TypeError) as exc:
+        raise UpgradeContractError(
+            "custom_unsupported", "Custom merging isn't available for this item. Choose a version.",
+        ) from exc
+    try:
+        json.dumps(content, allow_nan=False)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise UpgradeContractError("invalid_custom", "Merged content must contain valid JSON values.") from exc
+    if content != _without_server_generated_fields(content):
+        raise UpgradeContractError("invalid_custom", "Remove server-generated diagnostics and structuredCondition fields.")
+    row = copy.deepcopy(document["_live"])
+    if kind is ComponentType.TOPIC:
+        if not isinstance(content, dict) or content.get("$kind") != row["dialog"].get("$kind"):
+            raise UpgradeContractError("invalid_custom", "The merged topic must retain its root $kind.")
+        row["dialog"] = copy.deepcopy(content)
+    elif kind is ComponentType.AGENT_INSTRUCTIONS:
+        if not isinstance(content, str) and not (
+            isinstance(content, dict) and content.get("$kind") == "TemplateLine"
+            and isinstance(content.get("segments"), list)
+            and all(isinstance(segment, dict) and isinstance(segment.get("$kind"), str) for segment in content["segments"])
+        ):
+            raise UpgradeContractError("invalid_custom", "Instructions must be text or a TemplateLine with segments.")
+        row["metadata"]["instructions"] = copy.deepcopy(content)
+    elif kind in (ComponentType.CONNECTION_REFERENCE, ComponentType.ENVIRONMENT_VARIABLE_VALUE):
+        fields = _CONNECTION_FIELDS if kind is ComponentType.CONNECTION_REFERENCE else _VARIABLE_FIELDS
+        editable = {"displayName"} if kind is ComponentType.CONNECTION_REFERENCE else {"displayName", "defaultValue"}
+        if not isinstance(content, dict) or set(content) != set(fields):
+            raise UpgradeContractError("invalid_custom", "Retain the fields shown in the comparison.")
+        for field in set(fields) - editable:
+            if content[field] != row.get(field) or type(content[field]) is not type(row.get(field)):
+                raise UpgradeContractError("invalid_custom", f"The merged item cannot change {field}.")
+        if not isinstance(content["displayName"], str) or isinstance(content.get("defaultValue"), (dict, list)):
+            raise UpgradeContractError("invalid_custom", "Use a text displayName and a scalar defaultValue.")
+        for field in editable:
+            row[field] = copy.deepcopy(content[field])
+    if kind in (ComponentType.TOPIC, ComponentType.AGENT_INSTRUCTIONS):
+        return {"botComponentChanges": [{"$kind": "BotComponentUpdate", "component": row}]}
+    if kind is ComponentType.CONNECTION_REFERENCE:
+        return {"connectionReferenceChanges": [{"$kind": "ConnectionReferenceUpdate", "connectionReference": row}]}
+    if kind is ComponentType.ENVIRONMENT_VARIABLE_VALUE:
+        return {"environmentVariableChanges": [{"$kind": "EnvironmentVariableUpdate", "environmentVariable": row}]}
+    raise UpgradeContractError("custom_unsupported", "Custom merging isn't available for this item. Choose a version.")
 
 
 def public_document(document: dict[str, Any]) -> dict[str, Any]:
@@ -168,13 +256,13 @@ def fingerprint(kind: str, row: dict[str, Any] | None) -> str | None:
     """A digest of the content a decision controls, or None when it isn't checked."""
     if row is None:
         return "absent"
-    if kind == "topic":
+    if kind == ComponentType.TOPIC:
         return _canonical(row.get("dialog"))
-    if kind == "instructions":
+    if kind == ComponentType.AGENT_INSTRUCTIONS:
         return _canonical((row.get("metadata") or {}).get("instructions"))
-    if kind == "connectionReference":
+    if kind == ComponentType.CONNECTION_REFERENCE:
         return _canonical({"displayName": row.get("displayName")})
-    if kind == "environmentVariable":
+    if kind == ComponentType.ENVIRONMENT_VARIABLE_VALUE:
         return _canonical({"displayName": row.get("displayName"), "defaultValue": row.get("defaultValue")})
     return None
 

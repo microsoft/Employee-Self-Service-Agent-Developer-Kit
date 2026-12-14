@@ -31,6 +31,26 @@ The walkthrough has **What ADK does** and **Getting started** steps. Setup is us
 
 ## Layout
 
+### Bundled starter-package upgrade plugin
+
+Version 0.4.42 includes the standalone upgrade plugin as a native `chatPlugins`
+contribution. Automatic presence requires VS Code 1.150+ and opening the
+trusted `solutions/ess-maker-skills` folder directly. Older hosts retain the
+Maker layout but show an actionable plugin-support warning.
+
+The contribution's `when` condition stays false until the extension reads the
+workspace's `.github/copilot/settings*.json`. A local opt-out is honored, and an
+explicitly enabled marketplace copy blocks the bundled one, without changing
+personal settings. A settings change closes the gate until window reload,
+rather than hot-switching between copies.
+The standalone plugin still owns its own uv runtime, auth and private state.
+
+This uses [VS Code's native extension plugin discovery](https://github.com/microsoft/vscode/blob/1.150.0/src/vs/workbench/contrib/chat/common/plugins/agentPluginServiceImpl.ts),
+not an automatic marketplace installation or a machine-scoped plugin setting.
+The existing POC/customer-distribution limitation still applies.
+End-to-end native Local-harness discovery remains a release validation gate;
+the manifest and local unit checks do not by themselves prove host activation.
+
 | Mode      | Layout                                                                                                                                |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Maker     | Agent Developer Kit rail, native walkthrough, and Copilot Chat; normal VS Code chrome remains available.                              |
@@ -65,12 +85,18 @@ Requires Node.js 18+ and VS Code 1.86+.
 Every extension behavior change must include a version increment in `extension/package.json`, an entry in `extension/CHANGELOG.md`, and a rebuilt `extension/ess-maker-profile-<version>.vsix` in the same PR. Run the extension checks, package the current source, and confirm the archive's manifest version and `extension.js` match the working tree. Remove the superseded VSIX so the installers select the current package. Build each mirrored branch's VSIX from that branch's source to preserve its setup behavior.
 
 ```pwsh
+python solutions\ess-maker-plugins\scripts\build.py
 cd tools\ess-maker-profile\extension
-npm test
 npm run validate
 npx @vscode/vsce package --no-dependencies
+npm test
 code --install-extension ess-maker-profile-*.vsix --force
 ```
+
+The plugin build remains separate. The VSIX prepublish step only consumes the
+already-built plugin ZIP, verifies its checksum, complete file set and source parity, and stages
+it under ignored `extension/plugins/`. Missing or stale archives fail packaging;
+the extension never generates a plugin on a maker's machine.
 
 Or press **F5** from `tools/ess-maker-profile/extension` for an Extension Development Host.
 

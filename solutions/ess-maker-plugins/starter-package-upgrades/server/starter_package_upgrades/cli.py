@@ -18,10 +18,11 @@ Usage (from any directory, using this plugin's server.py --cli):
 Remote mode is started with server.py --serve instead; each app connection
 signs in there in the maker's browser.
 
-The decisions file is a JSON list with one KeepMaker or TakeTemplate choice per conflict:
+The decisions file is a JSON list with one maker-reviewed choice per conflict:
 
     [{"selectionId": "...", "resolution": "KeepMaker"},
-     {"selectionId": "...", "resolution": "TakeTemplate"}]
+     {"selectionId": "...", "resolution": "TakeTemplate"},
+     {"selectionId": "...", "resolution": "UseCustom", "mergedContent": "Reviewed instructions"}]
 
 Applying isn't available yet (see release.py), so review only summarizes the choices
 and nothing changes the agent. reconcile and dismiss settle an upgrade an earlier
@@ -51,13 +52,11 @@ from starter_package_upgrades.paths import data_root, using_data_root  # noqa: E
 from starter_package_upgrades.client import AgentBuilderError  # noqa: E402
 from requests import RequestException  # noqa: E402
 from starter_package_upgrades.errors import UpgradeError  # noqa: E402
+from starter_package_upgrades.contract import UpgradeContractError, maker_resolution  # noqa: E402
 from starter_package_upgrades.release import APPLY_AVAILABLE  # noqa: E402
 
 if TYPE_CHECKING:
     from starter_package_upgrades.service import UpgradeService
-
-_CLI_RESOLUTIONS = ("KeepMaker", "TakeTemplate")
-
 
 def _read_decisions(path: Path) -> list[dict[str, Any]]:
     try:
@@ -67,13 +66,10 @@ def _read_decisions(path: Path) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         raise UpgradeError("invalid_decision", "The decisions file must contain a JSON list.")
     for entry in raw:
-        if not isinstance(entry, dict):
-            raise UpgradeError("invalid_decision", "Each decision must be a JSON object.")
-        if entry.get("resolution") not in _CLI_RESOLUTIONS or set(entry) - {"selectionId", "resolution"}:
-            raise UpgradeError(
-                "invalid_decision",
-                "Each decision needs only a selectionId and KeepMaker or TakeTemplate.",
-            )
+        try:
+            maker_resolution(entry)
+        except UpgradeContractError as exc:
+            raise UpgradeError(exc.code, str(exc)) from exc
     return raw
 
 

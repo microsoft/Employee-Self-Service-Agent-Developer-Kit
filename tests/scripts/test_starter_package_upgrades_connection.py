@@ -19,6 +19,7 @@ from starter_package_upgrades import authentication, connection
 from starter_package_upgrades.authentication import Authenticator, Identity
 from starter_package_upgrades.errors import UpgradeError
 from starter_package_upgrades.paths import data_root, using_data_root
+from starter_package_upgrades.review_store import UpgradeStateStore
 
 TENANT = "11111111-1111-4111-8111-111111111111"
 ENV = "22222222-2222-4222-8222-222222222222"
@@ -335,11 +336,21 @@ def test_codespaces_state_moves_once_out_of_the_home_folder(codespace):
     assert codespace.paths.storage_notice() is None
 
 
-def test_codespaces_state_is_never_merged_with_older_home_state(codespace):
-    codespace.legacy.mkdir(parents=True)
-    (codespace.legacy / "old.json").write_text("old")
+@pytest.mark.parametrize("current_pending", [False, True])
+def test_codespaces_coexisting_state_cannot_hide_an_unsettled_attempt(codespace, current_pending):
+    target = {"environment": {"id": ENV}, "agent": {"id": AGENT}}
+    legacy = UpgradeStateStore(codespace.legacy)
+    attempt = legacy.begin_attempt(target, {"targetVersion": "older"})
+    legacy.record_outcome(target, attempt["attemptId"], {"status": "uncertain"})
+    pending = legacy.pending_attempt(target)
     codespace.target.mkdir()
-    assert data_root() == codespace.target.resolve()
-    assert not (codespace.target / "old.json").exists()
-    assert (codespace.legacy / "old.json").exists()
-    assert codespace.paths.storage_notice() == "legacy_state_ignored"
+    current = UpgradeStateStore(codespace.target)
+    newer = current.begin_attempt(target, {"targetVersion": "newer"}) if current_pending else None
+
+    with pytest.raises(UpgradeError) as raised:
+        data_root()
+
+    assert raised.value.code == "storage_unavailable"
+    assert "preserve both" in raised.value.message
+    assert legacy.pending_attempt(target) == pending
+    assert current.pending_attempt(target) == newer

@@ -17,6 +17,10 @@ scripts/.local/
 .vscode/mcp.json
 copilot-worktrees/
 
+# A maker's own Copilot plugin overrides, such as turning off a plugin that
+# Maker Profile contributes for this workspace
+.github/copilot/settings.local.json
+
 # ISV reference docs synced from an internal ESS reference source (never committed)
 src/reference/ess-docs/isv/
 

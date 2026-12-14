@@ -16,7 +16,7 @@ import zlib
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("ess_plugin_builder", ROOT / "solutions" / "ess-maker-plugins" / "build.py")
+spec = importlib.util.spec_from_file_location("ess_plugin_builder", ROOT / "solutions" / "ess-maker-plugins" / "scripts" / "build.py")
 assert spec and spec.loader
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
@@ -129,6 +129,26 @@ def test_a_rebuild_replaces_earlier_outputs_and_leaves_other_files(tmp_path):
     assert set(kept) <= remaining
 
 
+def test_an_archive_write_failure_preserves_the_previous_distribution(tmp_path, monkeypatch):
+    _, base = make_repo(tmp_path)
+    out = tmp_path / "out"
+    builder.build(out, base=base)
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    write(base / "alpha" / "server" / "server.py", "new content\n")
+    original = builder._write
+
+    def fail_marketplace(archive, files):
+        if archive.name == builder.MARKETPLACE_ARCHIVE:
+            raise OSError("simulated disk failure")
+        return original(archive, files)
+
+    monkeypatch.setattr(builder, "_write", fail_marketplace)
+    with pytest.raises(OSError, match="simulated disk failure"):
+        builder.build(out, base=base)
+
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+
+
 def test_drift_is_reported_together_and_nothing_is_written(tmp_path):
     repo, base = make_repo(tmp_path, {"alpha": False, "beta": False})
     write(base / "alpha" / ".claude-plugin" / "plugin.json", json.dumps({"name": "ess-alpha", "version": "1.1.0"}))
@@ -158,6 +178,42 @@ def test_a_plugin_check_can_stop_the_build(tmp_path):
     write(base / "alpha" / "package.py", "def check(root):\n    raise ValueError('Build the review app first.')\n")
 
     assert problems(base, tmp_path / "out") == ["alpha: Build the review app first."]
+
+
+def test_standard_client_extension_folders_ship_without_development_files(tmp_path):
+    _, base = make_repo(tmp_path)
+    write(base / "alpha" / "com.github.copilot" / "agents" / "review.agent.md", "# Review\n")
+    write(base / "alpha" / "com.github.copilot" / ".local" / "settings.json", "{}")
+
+    [archive, *_] = builder.build(tmp_path / "out", base=base)
+
+    files = read(archive)
+    assert files["com.github.copilot/agents/review.agent.md"] == (
+        base / "alpha" / "com.github.copilot" / "agents" / "review.agent.md"
+    ).read_bytes()
+    assert "com.github.copilot/.local/settings.json" not in files
+
+
+def test_standard_plugin_names_allow_periods(tmp_path):
+    _, base = make_repo(tmp_path)
+    plugin = builder.discover(base)[0]
+    plugin.name = "ess.alpha"
+    write(plugin.root / ".claude-plugin" / "plugin.json", json.dumps({"name": plugin.name, "version": plugin.version}))
+
+    assert builder.check_plugin(plugin) == []
+
+
+def test_files_resolving_outside_the_plugin_are_rejected_before_reading(tmp_path, monkeypatch):
+    _, base = make_repo(tmp_path)
+    plugin = builder.discover(base)[0]
+    source = plugin.root / "server" / "server.py"
+    resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda path, *a, **kw: (
+        tmp_path / "outside.py" if path == source else resolve(path, *a, **kw)
+    ))
+
+    with pytest.raises(builder.BuildError, match="outside the plugin"):
+        builder.plugin_files(plugin)
 
 
 def _pixels(png: bytes) -> tuple[int, int, list[bytes]]:
@@ -231,10 +287,10 @@ def test_a_cowork_url_names_its_plugin_when_more_than_one_can_have_a_package(tmp
     _, base = make_repo(tmp_path, {"alpha": True, "beta": True, "gamma": False})
 
     assert problems(base, tmp_path / "out", cowork_urls=[URL]) == [
-        "Name the plugin with --cowork-url PLUGIN=URL. Plugins with a Cowork package: ess-alpha, ess-beta.",
+        "Name the plugin with --cowork-mcp-url PLUGIN=URL. Plugins with a Cowork package: ess-alpha, ess-beta.",
     ]
     assert problems(base, tmp_path / "out", cowork_urls=[f"gamma={URL}"]) == [
-        "--cowork-url names 'gamma', which has no Cowork package (COWORK in its package.py).",
+        "--cowork-mcp-url names 'gamma', which has no Cowork package (COWORK in its package.py).",
     ]
     written = builder.build(tmp_path / "out", base=base, cowork_urls=[f"beta={URL}"])
     assert [path.name for path in written if "-cowork-" in path.name] == ["ess-beta-cowork-1.2.0.zip"]
@@ -255,7 +311,7 @@ def test_cowork_rejects_skills_it_cannot_load(tmp_path):
 
 
 def test_the_command_line_reports_problems_without_writing(tmp_path, capsys):
-    assert builder.main(["--out", str(tmp_path / "out"), "--cowork-url", "http://example.test/mcp"]) == 1
+    assert builder.main(["--out", str(tmp_path / "out"), "--cowork-mcp-url", "http://example.test/mcp"]) == 1
 
     assert "Build failed:" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()

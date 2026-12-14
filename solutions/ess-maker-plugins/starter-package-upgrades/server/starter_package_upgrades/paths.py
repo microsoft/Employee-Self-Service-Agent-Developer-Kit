@@ -56,7 +56,12 @@ def _codespaces_default() -> Path | None:
     if legacy.is_dir() and legacy.resolve() != target.resolve():
         if target.exists():
             # Never merge: two attempt markers for one agent would be ambiguous.
-            _storage_notice = "legacy_state_ignored"
+            raise UpgradeError(
+                "storage_unavailable",
+                "Upgrade state exists in both the home and persistent directories. "
+                "Stop all upgrade servers, preserve both directories, and reconcile pending "
+                "attempts before retiring either one. Do not retry an uncertain apply.",
+            )
         else:
             staging = workspaces / f".{FOLDER_NAME}.migrating"
             try:
@@ -72,7 +77,7 @@ def _codespaces_default() -> Path | None:
 
 
 def storage_notice() -> str | None:
-    """state_not_persistent or legacy_state_ignored after data_root() ran in Codespaces."""
+    """state_not_persistent after data_root() fell back to the Codespaces home folder."""
     return _storage_notice
 
 

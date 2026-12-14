@@ -9,7 +9,7 @@ other paths start at the repository root.
 
 - **Host to MCP server: no authentication.** The Copilot Cowork package sets the
   connector's `authorization` to `{"type": "None"}`
-  (`solutions/ess-maker-plugins/build.py`, `cowork_manifest`), so Cowork sends the
+  (`solutions/ess-maker-plugins/scripts/build.py`, `cowork_manifest`), so Cowork sends the
   server no token.
 - **MCP server to Microsoft: the server signs the maker in itself.** It runs an
   OAuth 2.0 authorization code flow with PKCE as an Entra **public client**, using

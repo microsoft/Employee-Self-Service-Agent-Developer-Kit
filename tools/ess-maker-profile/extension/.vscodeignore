@@ -3,3 +3,4 @@ node_modules/**
 **/*.vsix
 **/*.test.js
 .gitignore
+scripts/**

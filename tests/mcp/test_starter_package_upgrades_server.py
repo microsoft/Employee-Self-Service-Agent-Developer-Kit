@@ -182,10 +182,11 @@ def test_open_reports_counts_and_keeps_stray_output_off_stdout(
     assert "sign-in prompt" in captured.err
 
 
-def test_review_passes_keep_and_take_choices_and_says_nothing_changed(fake: FakeService) -> None:
+def test_review_passes_all_maker_choices_and_says_nothing_changed(fake: FakeService) -> None:
     decisions = [
         {"selectionId": "component:a", "resolution": "KeepMaker"},
         {"selectionId": "component:b", "resolution": "TakeTemplate"},
+        {"selectionId": "component:c", "resolution": "UseCustom", "mergedContent": "Reviewed instructions"},
     ]
 
     result = call("review_starter_package_upgrade", {"sessionId": "session-1", "decisions": decisions})

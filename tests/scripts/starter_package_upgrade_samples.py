@@ -12,8 +12,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-TOPIC_ID = "component:ess.topic.HandleConnectorErrors"
-INSTRUCTIONS_ID = "component:ess.gpt.default"
+TOPIC_ID = "topic:ess.topic.HandleConnectorErrors"
+INSTRUCTIONS_ID = "instructions:ess.gpt.default"
 CONNECTION_ID = "connection:ess_ServiceNowHRSD"
 VARIABLE_ID = "environmentVariable:ess_ServiceNowHRHelpUrl"
 
@@ -140,7 +140,7 @@ def preview_payload(
             "title": {"currentVersion": current, "targetVersion": target if update else current},
             "template": {"currentVersion": "1.0.0", "targetVersion": "1.1.0" if update else "1.0.0"},
         },
-        "cleanMerge": {"items": clean if clean is not None else [conflict("component:ess.topic.New", "ess.topic.New", None)]},
+        "cleanMerge": {"items": clean if clean is not None else [conflict("topic:ess.topic.New", "ess.topic.New", None)]},
         "conflicts": {
             "items": default_conflicts() if conflicts is None else conflicts,
             "changeSet": template_change_set(),

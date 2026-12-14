@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -52,6 +53,7 @@ SIGN_IN_AGAIN = "Sign in again with connect_upgrade_account. Nothing was applied
 
 _memory_caches: dict[str, msal.SerializableTokenCache] = {}
 _memory_lock = threading.Lock()
+LOGGER = logging.getLogger(__name__)
 
 
 def in_github_codespaces() -> bool:
@@ -89,8 +91,9 @@ class Authenticator:
             return self._connection_cache, STORAGE_CONNECTION
         try:
             return PersistedTokenCache(build_encrypted_persistence(str(self.root / "tokens.bin"))), STORAGE_OS
-        except Exception:
-            pass
+        except Exception as error:
+            LOGGER.info("OS credential persistence is unavailable (%s); using the documented host fallback.",
+                        type(error).__name__)
         if in_github_codespaces():
             self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.chmod(self.root, 0o700)

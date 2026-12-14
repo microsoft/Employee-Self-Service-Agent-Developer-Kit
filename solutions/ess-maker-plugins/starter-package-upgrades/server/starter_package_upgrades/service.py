@@ -21,23 +21,29 @@ from __future__ import annotations
 
 import copy
 import functools
+import logging
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from starter_package_upgrades import api as upgrade_api
 from starter_package_upgrades.contract import (
+    ComponentType,
     Decision,
     Preview,
     Resolution,
     UpgradeContractError,
     build_apply_body,
+    custom_content,
+    maker_resolution,
     parse_preview,
 )
 from starter_package_upgrades.documents import (
     build_documents,
+    custom_change_set,
     fingerprint,
     live_rows,
     public_document,
+    rebuild_documents,
     row_key,
 )
 from starter_package_upgrades.errors import SERVER_FAILURE, UPGRADE_REJECTIONS, UpgradeError
@@ -45,10 +51,10 @@ from starter_package_upgrades.release import APPLY_AVAILABLE, APPLY_UNAVAILABLE_
 from starter_package_upgrades.review_store import UpgradeStateError, UpgradeStateStore
 
 
-CHECKED_KINDS = frozenset({"topic", "instructions", "connectionReference", "environmentVariable"})
-# Custom merges wait until their payload is verified end to end; makers keep their version or take the template.
-MAKER_RESOLUTIONS = (Resolution.KEEP_MAKER, Resolution.TAKE_TEMPLATE)
+CHECKED_KINDS = frozenset(ComponentType)
+MAKER_RESOLUTIONS = (Resolution.KEEP_MAKER, Resolution.TAKE_TEMPLATE, Resolution.USE_CUSTOM)
 LOCAL_CHANGE_LIMIT = 50
+LOGGER = logging.getLogger(__name__)
 
 DRAFT_STEP = "Upgrades don't publish the agent. Test the draft in Copilot Studio and publish when ready."
 
@@ -274,20 +280,23 @@ class UpgradeService:
 
     @_maker_errors
     def get_session(self, session_id: str) -> dict[str, Any]:
-        session = self._load_session(session_id)
-        return self._view(session_id, session["target"], parse_preview(session["preview"]), session["documents"])
+        session, preview = self._load_session(session_id)
+        return self._view(session_id, session["target"], preview, session["documents"])
 
-    def _load_session(self, session_id: str) -> dict[str, Any]:
+    def _load_session(self, session_id: str) -> tuple[dict[str, Any], Preview]:
+        """Load a saved review with its documents built again from the rows it captured."""
         try:
-            return self.store.load_session(session_id, owner=self.owner)
+            session = self.store.load_session(session_id, owner=self.owner)
         except UpgradeStateError as exc:
             raise UpgradeError(exc.code, str(exc)) from exc
+        preview = parse_preview(session["preview"])
+        session["documents"] = rebuild_documents(preview, session["documents"]) if preview.update_available else []
+        return session, preview
 
     @_maker_errors
     def review(self, session_id: str, decisions: Any) -> dict[str, Any]:
         """Validate the maker's decisions and summarize them; when applying is available, stage a single-use confirmation."""
-        session = self._load_session(session_id)
-        preview = parse_preview(session["preview"])
+        session, preview = self._load_session(session_id)
         documents = {document["selectionId"].casefold(): document for document in session["documents"]}
         if not isinstance(decisions, list):
             raise UpgradeError("invalid_decision", "Decisions must be a list.")
@@ -296,25 +305,19 @@ class UpgradeService:
         expected_items: dict[str, dict[str, Any]] = {}
         try:
             for entry in decisions:
-                if not isinstance(entry, dict) or not isinstance(entry.get("selectionId"), str):
-                    raise UpgradeContractError("invalid_decision", "Each decision needs a selectionId.")
+                resolution = maker_resolution(entry)
                 selection_id = entry["selectionId"]
-                if set(entry) - {"selectionId", "resolution"}:
-                    raise UpgradeContractError(
-                        "invalid_decision", f"{selection_id!r} can have only a selectionId and a resolution."
-                    )
-                try:
-                    resolution = Resolution(entry.get("resolution"))
-                except ValueError:
-                    resolution = None
-                if resolution not in MAKER_RESOLUTIONS:
-                    raise UpgradeContractError("invalid_decision", f"{selection_id!r} needs KeepMaker or TakeTemplate.")
                 document = documents.get(selection_id.casefold())
                 if selection_id in resolved:
                     raise UpgradeContractError("duplicate_selection", f"{selection_id!r} is decided more than once.")
-                resolved[selection_id] = Decision(resolution)
+                replacement = None
+                if resolution is Resolution.USE_CUSTOM:
+                    if document is None:
+                        raise UpgradeContractError("unknown_selection", f"{selection_id!r} isn't in this preview.")
+                    replacement = custom_change_set(document, entry["mergedContent"])
+                resolved[selection_id] = Decision(resolution, replacement)
                 if document is not None:
-                    expected_items[document["selectionId"]] = self._expected(document, resolution)
+                    expected_items[document["selectionId"]] = self._expected(document, resolution, replacement)
             body = build_apply_body(preview, resolved)
         except UpgradeContractError as exc:
             raise UpgradeError(exc.code, str(exc)) from exc
@@ -366,7 +369,9 @@ class UpgradeService:
         return {**review, "summary": summary, "applyAvailable": True, "confirmationRequired": True}
 
     @staticmethod
-    def _expected(document: dict[str, Any], resolution: Resolution) -> dict[str, Any]:
+    def _expected(
+        document: dict[str, Any], resolution: Resolution, replacement: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         kind = document["kind"]
         family, name = row_key(document)
         value: str | None = None
@@ -378,6 +383,8 @@ class UpgradeService:
                 value = "absent" if document.get("templateDeleted") else (
                     fingerprint(kind, template) if template is not None else None
                 )
+            elif resolution is Resolution.USE_CUSTOM:
+                value = fingerprint(kind, custom_content(replacement)[1])
         return {"kind": kind, "family": family, "name": name, "resolution": resolution.value, "fingerprint": value}
 
     @_maker_errors
@@ -589,5 +596,5 @@ class UpgradeService:
         if isinstance(session_id, str):
             try:
                 self.store.discard_session(session_id)
-            except UpgradeStateError:
-                pass
+            except UpgradeStateError as error:
+                LOGGER.warning("Could not discard a completed upgrade review (%s).", error.code)

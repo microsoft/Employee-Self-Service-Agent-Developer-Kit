@@ -2,8 +2,14 @@
   "name": "ess-maker-profile",
   "displayName": "ESS Maker",
   "description": "Guided, plain-English experience for customizing your Employee Self-Service agent. POC.",
-  "version": "0.4.39",
+  "version": "0.4.42",
   "publisher": "microsoft-ess",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit.git",
+    "directory": "tools/ess-maker-profile/extension"
+  },
   "private": true,
   "engines": {
     "vscode": "^1.86.0"
@@ -12,6 +18,7 @@
     "Other"
   ],
   "main": "./extension.js",
+  "extensionKind": ["workspace"],
   "activationEvents": [
     "*"
   ],
@@ -21,6 +28,12 @@
     }
   },
   "contributes": {
+    "chatPlugins": [
+      {
+        "path": "./plugins/starter-package-upgrades",
+        "when": "isWorkspaceTrusted && essMaker.starterPackagePluginReady"
+      }
+    ],
     "commands": [
       {
         "command": "essMaker.runSetup",
@@ -169,7 +182,10 @@
     }
   },
   "scripts": {
-    "test": "node extension.test.js",
+    "test": "node extension.test.js && node --test starter-package-plugin.test.js",
+    "test:plugin": "node --test starter-package-plugin.test.js",
+    "prepare-plugin": "python scripts/prepare_plugin.py",
+    "vscode:prepublish": "npm run prepare-plugin",
     "validate": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\""
   }
 }

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.42 (POC)
+
+- Remove the legacy upgrade-server migration gate. The bundled plugin's
+  readiness now reads only the workspace plugin settings: a local opt-out
+  disables it and an explicitly enabled marketplace copy blocks it. Python is no
+  longer needed for this check, and `.vscode/mcp.json` changes no longer close
+  the gate. Earlier versions can't verify readiness with the current Maker Kit.
+- Bundle starter package upgrades plugin 0.3.5. Instructions and topic conflicts
+  now open in the side-by-side merge view, and reopening a saved review rebuilds
+  that view from its saved rows without a new preview. The plugin build rejects
+  a review app that is out of date with its sources.
+
+## 0.4.41 (POC)
+
+- Contribute the separately built starter package upgrades plugin through native
+  `chatPlugins` support on VS Code 1.150+. No personal plugin settings are changed.
+- Gate discovery on workspace trust, local opt-out, and a read-only legacy
+  migration check. Legacy registrations or pending/unreadable attempts block the
+  replacement until resolved and the window is reloaded.
+- Verify the complete canonical plugin file set before bundling the separately
+  built ZIP; reject stale omissions, duplicate paths and source drift.
+
+## 0.4.40 (POC)
+
+- Fetch and fast-forward only the distribution release branch during updates, including in older all-branch clones.
+- Recheck the branch before updating, preserve local edits and commits, and distinguish missing Git objects from ordinary update failures.
+
 ## 0.4.39 (POC)
 
 - Enable Create and Update topic entry points and align their labels and walkthroughs with native DA Dev authoring. Saving does not activate or publish topics.

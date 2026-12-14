@@ -84,6 +84,7 @@ def test_review_passes_keep_and_take_decisions(
     service = FakeService()
     use_service(monkeypatch, service)
     choices = [{"selectionId": "a", "resolution": "KeepMaker"}, {"selectionId": "b", "resolution": "TakeTemplate"}]
+    choices.append({"selectionId": "c", "resolution": "UseCustom", "mergedContent": {"$kind": "AdaptiveDialog"}})
     decisions = tmp_path / "decisions.json"
     decisions.write_text(json.dumps(choices), encoding="utf-8")
 
@@ -99,7 +100,7 @@ def test_review_passes_keep_and_take_decisions(
         "not json",
         json.dumps({"selectionId": "a"}),
         json.dumps(["a"]),
-        json.dumps([{"selectionId": "a", "resolution": "UseCustom", "mergedContent": {"x": 1}}]),
+        json.dumps([{"selectionId": "a", "resolution": "UseCustom"}]),
         json.dumps([{"selectionId": "a", "resolution": "KeepMaker", "mergedContent": {"x": 1}}]),
         json.dumps([{"selectionId": "a", "resolution": "Merge"}]),
     ],

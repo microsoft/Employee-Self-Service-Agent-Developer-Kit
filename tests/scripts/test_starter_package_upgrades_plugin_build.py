@@ -10,19 +10,21 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import zipfile
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+import pytest
 
 from tests.scripts.starter_package_upgrade_samples import live_components, preview_payload
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGINS = ROOT / "solutions" / "ess-maker-plugins"
 PLUGIN = PLUGINS / "starter-package-upgrades"
-spec = importlib.util.spec_from_file_location("ess_plugin_builder", PLUGINS / "build.py")
+spec = importlib.util.spec_from_file_location("ess_plugin_builder", PLUGINS / "scripts" / "build.py")
 assert spec and spec.loader
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
@@ -60,7 +62,41 @@ def test_archive_matches_canonical_files_and_is_deterministic(tmp_path):
     assert "server/starter_package_upgrades/remote/connections.py" in packed
     assert not any(name.startswith(("app/", "dist/")) or name == "package.py" for name in packed)
     assert not any("ess-maker-skills" in name or "node_modules" in name or ".local/" in name for name in packed)
+    assert not any(b"ess-maker-skills" in content for content in packed.values())
     assert not any(name.endswith((".sqlite3", ".bin", ".pyc")) for name in packed)
+
+
+def test_build_refuses_a_review_app_built_from_older_sources(tmp_path):
+    copy = tmp_path / "plugin"
+    shutil.copytree(PLUGIN / "app", copy / "app", ignore=shutil.ignore_patterns("node_modules"))
+    (copy / "server" / "ui").mkdir(parents=True)
+    shutil.copyfile(PLUGIN / "server" / "ui" / "merge-review.html", copy / "server" / "ui" / "merge-review.html")
+    check = this_plugin().hook.check
+    check(copy)
+
+    source = copy / "app" / "src" / "model" / "constants.ts"
+    source.write_text(source.read_text(encoding="utf-8") + "\n// Edited after the last build.\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="out of date"):
+        check(copy)
+
+
+def test_maker_kit_workspace_gates_the_bundled_plugin_without_a_second_provider():
+    kit = ROOT / "solutions" / "ess-maker-skills"
+    settings = json.loads((kit / ".github" / "copilot" / "settings.json").read_text())
+    catalog = json.loads((ROOT / ".github" / "plugin" / "marketplace.json").read_text())
+    name = json.loads((PLUGIN / "plugin.json").read_text())["name"]
+    assert settings["enabledPlugins"] == {f"{name}@{catalog['name']}": False}
+    profile = json.loads((ROOT / "tools" / "ess-maker-profile" / "extension" / "package.json").read_text())
+    assert profile["contributes"]["chatPlugins"] == [{
+        "path": "./plugins/starter-package-upgrades",
+        "when": "isWorkspaceTrusted && essMaker.starterPackagePluginReady",
+    }]
+    # Copilot loads a declared marketplace from GitHub, which can't browse a catalog
+    # the branch hasn't published; the opt-out alone keeps a marketplace copy off.
+    assert "extraKnownMarketplaces" not in settings
+    defaults = json.loads((kit / ".vscode" / "mcp.defaults.json").read_text())
+    assert not set(defaults["servers"]) & set(json.loads((PLUGIN / "mcp.json").read_text())["mcpServers"])
 
 
 def test_host_manifests_and_catalogs_reference_the_same_actual_plugin():
@@ -82,6 +118,26 @@ def test_host_manifests_and_catalogs_reference_the_same_actual_plugin():
         assert server["command"] == "uv"
         assert server["args"][-1] == f"{variable}/server/server.py"
         assert "env" not in server and "cwd" not in server
+
+
+def test_uv_and_pip_install_the_same_dependencies_without_compiling_cryptography():
+    import re
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    source = (PLUGIN / "server" / "server.py").read_text(encoding="utf-8")
+    block = re.search(r"^# /// script$\s(?P<content>(^#(| .*)$\s)+)^# ///$", source, re.MULTILINE)
+    assert block, "server.py has no PEP 723 script metadata"
+    script = tomllib.loads("".join(line[2:] if line.startswith("# ") else line[1:]
+                                   for line in block["content"].splitlines(keepends=True)))
+    lines = [line.strip() for line in (PLUGIN / "server" / "requirements.txt").read_text().splitlines()]
+    pinned = [line for line in lines if line and not line.startswith(("#", "-"))]
+
+    assert {str(Requirement(item)) for item in script["dependencies"]} == {str(Requirement(item)) for item in pinned}
+    # cryptography ships no Windows ARM64 wheel for 47 to 50; a source build needs Rust and fails.
+    assert "cryptography" in script["tool"]["uv"]["no-build-package"]
+    assert "--only-binary=cryptography" in lines
 
 
 def test_marketplace_zip_carries_every_plugin_with_the_repository_catalogs(tmp_path):

@@ -10,10 +10,35 @@ from enum import Enum
 from typing import Any, Mapping
 
 
+class ComponentType(str, Enum):
+    TOPIC = "topic"
+    AGENT_INSTRUCTIONS = "instructions"
+    CONNECTION_REFERENCE = "connectionReference"
+    ENVIRONMENT_VARIABLE_VALUE = "environmentVariable"
+
+
 class Resolution(str, Enum):
     KEEP_MAKER = "KeepMaker"
     TAKE_TEMPLATE = "TakeTemplate"
     USE_CUSTOM = "UseCustom"
+
+
+def maker_resolution(entry: Any) -> Resolution:
+    """Validate the public decision shape, not an arbitrary API change set."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("selectionId"), str) or not entry["selectionId"]:
+        raise UpgradeContractError("invalid_decision", "Each decision needs a selectionId.")
+    if set(entry) - {"selectionId", "resolution", "mergedContent"}:
+        raise UpgradeContractError("invalid_decision", "A decision contains unsupported fields.")
+    try:
+        resolution = Resolution(entry.get("resolution"))
+    except (ValueError, TypeError) as exc:
+        raise UpgradeContractError("invalid_decision", "Choose KeepMaker, TakeTemplate, or UseCustom.") from exc
+    if resolution is Resolution.USE_CUSTOM:
+        if not isinstance(entry.get("mergedContent"), (str, dict)):
+            raise UpgradeContractError("invalid_decision", "UseCustom requires the reviewed mergedContent.")
+    elif "mergedContent" in entry:
+        raise UpgradeContractError("invalid_decision", "Only UseCustom can include mergedContent.")
+    return resolution
 
 
 DELETION_CONFLICT_TYPES = frozenset({"DeletedInPackage", "DeletesNestedContent"})

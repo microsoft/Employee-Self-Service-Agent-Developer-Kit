@@ -41,10 +41,6 @@ _STORAGE_NOTICES = {
         "Upgrade state is in your home folder, which a Codespace rebuild clears. "
         "Finish or check any upgrade before rebuilding."
     ),
-    "legacy_state_ignored": (
-        "Older upgrade state was found in your home folder and left there, not merged. "
-        "Remove it once nothing is pending."
-    ),
 }
 
 
