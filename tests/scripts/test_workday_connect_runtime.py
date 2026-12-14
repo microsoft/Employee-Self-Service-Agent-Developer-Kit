@@ -599,12 +599,13 @@ def _colocated_targets():
 
 
 @pytest.mark.parametrize("connector", ["workday", "dataverse"])
-@pytest.mark.parametrize("operation", ["connections", "preview", "apply"])
+@pytest.mark.parametrize("operation", ["connections", "replacement", "preview", "apply"])
 @responses.activate
 def test_colocated_target_cannot_change_an_established_shared_binding(monkeypatch, connector, operation):
     state, records = _colocated_targets()
     alternate_id = "88888888-8888-4888-8888-888888888888"
-    state["phases"]["connections"]["evidence"][-1]["connectionIds"][connector] = alternate_id
+    if operation != "replacement":
+        state["phases"]["connections"]["evidence"][-1]["connectionIds"][connector] = alternate_id
     original = deepcopy(state)
     items = _connections()["value"]
     alternate = deepcopy(items[0 if connector == "workday" else 1])
@@ -614,8 +615,12 @@ def test_colocated_target_cannot_change_an_established_shared_binding(monkeypatc
     responses.add(**native.list_connections(items=items))
     writes = []
     with pytest.raises(runtime.WorkdayConnectRuntimeError, match="shared runtime bindings") as raised:
-        if operation == "connections":
-            runtime.verify_physical_connections(state, pac_resolver=_no_pac)
+        if operation in {"connections", "replacement"}:
+            selection = (
+                {f"{connector}_connection_id": alternate_id}
+                if operation == "replacement" else {}
+            )
+            runtime.verify_physical_connections(state, pac_resolver=_no_pac, **selection)
         else:
             runtime.run_runtime_operation(
                 state, apply=operation == "apply", approved_hash="previously-approved",
@@ -1248,7 +1253,8 @@ def test_runtime_plan_reuses_recorded_connection_ids(monkeypatch):
     ) == WORKDAY_CONNECTION
 
 
-def test_runtime_plan_rejects_connection_id_drift_after_verification():
+@pytest.mark.parametrize("connector", ["workday", "dataverse"])
+def test_runtime_plan_rejects_connection_id_drift_after_verification(connector):
     state = _state()
     state["phases"]["connections"]["evidence"] = [
         {
@@ -1268,13 +1274,143 @@ def test_runtime_plan_rejects_connection_id_drift_after_verification():
         runtime.run_runtime_operation(
             state,
             apply=False,
-            workday_connection_id=(
-                "99999999-9999-9999-9999-999999999999"
-            ),
             token_provider=lambda *_args, **_kwargs: "token",
             identity_provider=_identity,
+            **{f"{connector}_connection_id": "99999999-9999-9999-9999-999999999999"},
             **_discovery_dependencies(_records()),
         )
+
+
+@pytest.mark.parametrize("connector", ["workday", "dataverse"])
+@pytest.mark.parametrize("connected", [False, True])
+@responses.activate
+def test_connections_can_explicitly_verify_a_replacement_but_never_select_it_silently(
+    monkeypatch, connector, connected,
+):
+    state = _api_state()
+    recorded = {"workday": WORKDAY_CONNECTION, "dataverse": DATAVERSE_CONNECTION}
+    state["phases"]["connections"]["evidence"] = [{
+        "action": "physical-connections-verified",
+        "connectionIds": recorded,
+    }]
+    original = deepcopy(state)
+    items = _connections()["value"]
+    replacement = items[0 if connector == "workday" else 1]
+    replacement_id = "88888888-8888-4888-8888-888888888888"
+    replacement["name"] = replacement_id
+    replacement["properties"]["statuses"] = [
+        {"status": "Connected" if connected else "Disconnected"},
+    ]
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_k: _api_token())
+    responses.add(**native.list_connections(items=items))
+
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Expected exactly one connected"):
+        runtime.verify_physical_connections(state, pac_resolver=_no_pac)
+
+    selection = {f"{connector}_connection_id": replacement_id}
+    if connected:
+        evidence = runtime.verify_physical_connections(state, pac_resolver=_no_pac, **selection)
+        assert evidence["connectionIds"] == {**recorded, connector: replacement_id}
+        assert evidence["replacedConnectors"] == [
+            "Workday" if connector == "workday" else "Microsoft Dataverse",
+        ]
+    else:
+        with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Expected exactly one connected"):
+            runtime.verify_physical_connections(state, pac_resolver=_no_pac, **selection)
+    assert state == original
+
+
+@pytest.mark.parametrize(
+    ("confirm_workday_target", "confirm_connection_replacement"),
+    [(False, False), (True, False), (False, True)],
+)
+@responses.activate
+def test_controller_replaces_deleted_dataverse_only_after_confirmation_and_reopens_runtime(
+    tmp_path, monkeypatch, confirm_workday_target, confirm_connection_replacement,
+):
+    import workday_connect as controller
+    from workday_connect_model import PHASE_REQUIRED_ACTIONS
+    from workday_connect_store import WorkdayConnectPlanChangedError, WorkdayConnectStore
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    state = _api_state()
+    store.merge_section("scope", {**state["scope"], "workdayTenant": "contoso"})
+    store.merge_section("operators", state["operators"])
+    store.merge_section("endpoints", {"restBaseUrl": "https://example.workday.com/ccx/api"})
+    for phase_id in ("preflight", "entra", "workday-admin"):
+        for action in PHASE_REQUIRED_ACTIONS[phase_id]:
+            store.complete_action(phase_id, action, evidence={"outcome": "verified"})
+        store.set_phase_status(phase_id, "complete")
+    store.complete_action("connections", "verify-package", evidence={"outcome": "verified"})
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_k: _api_token())
+    responses.add(**native.list_connections(items=_connections()["value"]))
+    args = SimpleNamespace(
+        workday_connection_id=WORKDAY_CONNECTION,
+        dataverse_connection_id=DATAVERSE_CONNECTION,
+        confirm_workday_target=True,
+        confirm_connection_replacement=False,
+    )
+    controller._record_connections(args, store)
+    plan = {
+        "phase": "runtime",
+        "actions": ["Bind the reviewed connection references"],
+        "scope": state["scope"],
+        "connectionBindings": {"dataverse": DATAVERSE_CONNECTION},
+    }
+    _, old_hash = store.approve_plan("runtime", plan)
+    for phase_id in ("runtime", "maker-validation"):
+        for action in PHASE_REQUIRED_ACTIONS[phase_id]:
+            store.complete_action(phase_id, action, evidence={"outcome": "verified"})
+        store.set_phase_status(phase_id, "complete")
+    before = store.load()
+    saved = store.config_path.read_bytes()
+
+    items = _connections()["value"]
+    replacement_id = "88888888-8888-4888-8888-888888888888"
+    items[1]["name"] = replacement_id
+    items[1]["properties"]["displayName"] = "Replacement Dataverse"
+    responses.reset()
+    responses.add(**native.list_connections(items=items))
+    args.dataverse_connection_id = replacement_id
+    args.confirm_workday_target = confirm_workday_target
+    args.confirm_connection_replacement = confirm_connection_replacement
+    preview = controller._record_connections(args, store)
+    assert preview["requiresConfirmation"] is True
+    assert preview["replacedConnectors"] == ["Microsoft Dataverse"]
+    assert preview["requiresConnectionReplacementConfirmation"] is True
+    assert store.config_path.read_bytes() == saved
+
+    args = controller.build_parser().parse_args([
+        "record-connections",
+        "--workday-connection-id", WORKDAY_CONNECTION,
+        "--dataverse-connection-id", replacement_id,
+        "--confirm-workday-target",
+        "--confirm-connection-replacement",
+    ])
+    result = controller._record_connections(args, store)
+    assert result["verified"] is True
+    after = WorkdayConnectStore(tmp_path).load()
+    evidence = next(
+        item for item in after["phases"]["connections"]["evidence"]
+        if item["action"] == "physical-connections-verified"
+    )
+    assert evidence["connectionIds"] == {
+        "workday": WORKDAY_CONNECTION, "dataverse": replacement_id,
+    }
+    for phase_id in ("preflight", "entra", "workday-admin"):
+        assert after["phases"][phase_id] == before["phases"][phase_id]
+    for phase_id in ("runtime", "maker-validation"):
+        phase = after["phases"][phase_id]
+        assert phase["status"] == "pending"
+        assert phase["completedActions"] == []
+        assert phase["evidence"] == []
+        assert phase["approvedPlanHash"] is None
+    assert after["phases"]["connections"]["status"] == "complete"
+    assert "verify-package" in after["phases"]["connections"]["completedActions"]
+    assert after["status"] != "ready"
+    with pytest.raises(WorkdayConnectPlanChangedError):
+        store.verify_plan("runtime", plan, old_hash)
 
 
 @pytest.mark.parametrize("authorization_exists", [False, True])

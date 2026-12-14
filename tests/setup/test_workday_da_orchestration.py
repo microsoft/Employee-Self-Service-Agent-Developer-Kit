@@ -672,7 +672,14 @@ def test_connections_are_proven_before_runtime_apply() -> None:
     assert "manual connection evidence" in text
     assert "--confirm-workday-target" in text
     assert "Do not begin with a yes/no question" in text
-    assert text.count("workday_connect.py record-connections") == 2
+    connections, replacement = text.split(
+        "### Replace a deleted or unusable verified connection", 1,
+    )
+    assert connections.count("workday_connect.py record-connections") == 2
+    assert "--confirm-connection-replacement" in replacement
+    assert "requiresConnectionReplacementConfirmation" in replacement
+    assert "On denial or dismissal, do not record a replacement" in replacement
+    assert "do not reuse an old plan" in replacement
     assert "`prod` -> `https://make.powerautomate.com`" in text
     assert "`preprod` -> `https://make.preprod.powerautomate.com`" in text
     assert "`test` -> `https://make.test.powerautomate.com`" in text
