@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.43 (POC)
+
+- Bundle starter package upgrades plugin 0.3.6. Its server installs
+  `cryptography` only from prebuilt wheels, so it starts on Windows ARM64
+  without a Rust or Visual C++ toolchain.
+
 ## 0.4.42 (POC)
 
 - Remove the legacy upgrade-server migration gate. The bundled plugin's

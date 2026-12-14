@@ -33,10 +33,10 @@ The walkthrough has **What ADK does** and **Getting started** steps. Setup is us
 
 ### Bundled starter-package upgrade plugin
 
-Version 0.4.42 includes the standalone upgrade plugin as a native `chatPlugins`
-contribution. Automatic presence requires VS Code 1.150+ and opening the
-trusted `solutions/ess-maker-skills` folder directly. Older hosts retain the
-Maker layout but show an actionable plugin-support warning.
+Versions 0.4.42 and later include the standalone upgrade plugin as a native
+`chatPlugins` contribution. Automatic presence requires VS Code 1.150+ and
+opening the trusted `solutions/ess-maker-skills` folder directly. Older hosts
+retain the Maker layout but show an actionable plugin-support warning.
 
 The contribution's `when` condition stays false until the extension reads the
 workspace's `.github/copilot/settings*.json`. A local opt-out is honored, and an
@@ -88,7 +88,7 @@ Every extension behavior change must include a version increment in `extension/p
 python solutions\ess-maker-plugins\scripts\build.py
 cd tools\ess-maker-profile\extension
 npm run validate
-npx @vscode/vsce package --no-dependencies
+npx @vscode/vsce package --no-dependencies --no-gitHubIssueLinking
 npm test
 code --install-extension ess-maker-profile-*.vsix --force
 ```
