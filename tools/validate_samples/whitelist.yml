@@ -8,6 +8,10 @@
 # Exact relative paths (from repo root) that are exempt from filename convention.
 filename_exemptions:
   - samples/Facilities/EmployeeGetDiningMenu/msdyn_DiningGetMenusQuery..xml
+  # JavaScript toolchain files: samples/AGENTS.md, "Standalone WorkIQ client".
+  - samples/WorkIQ/WebChat/package.json
+  - samples/WorkIQ/WebChat/package-lock.json
+  - samples/WorkIQ/WebChat/tsconfig.json
   # Lowercase msdyn_copilotforemployeeselfservice* prefix is documented as acceptable
   # for existing files; pattern below is matched as a path prefix substring.
 

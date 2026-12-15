@@ -19,10 +19,11 @@ Reference samples for the Microsoft Employee Self-Service (ESS) agent built on M
 | [Facilities/](./Facilities/) | Facilities management topics — facilities ticket creation, dining menu lookup, dining station search, guest invitations, and vehicle registration. |
 | [ServiceNow/](./ServiceNow/) | ServiceNow integration samples — employee HRSD scenarios such as HR case status lookup. |
 | [Workday/](./Workday/) | DA GA Workday employee and manager scenarios with a shared template-config setup topic. |
+| [WorkIQ/WebChat/](./WorkIQ/WebChat/) | Local, single-user React and Node chat client for WorkIQ REST, with Microsoft Bot Framework Web Chat. |
 
 ## Using these samples
 
-For evaluation resources, follow the [ESS Evaluation Samples guide](./ESSEvaluationSamples/). For topic samples:
+For the standalone chat client, follow the [WorkIQ Web Chat guide](./WorkIQ/WebChat/). For evaluation resources, follow the [ESS Evaluation Samples guide](./ESSEvaluationSamples/). For topic samples:
 
 1. Browse to the folder for the scenario you want to enable.
 2. Follow the scenario's configuration instructions. For Workday DA GA, configure the [shared template-config setup topic](./Workday/#set-up-the-shared-configuration-topic) once, then copy the selected `topic.yaml` into your agent.
