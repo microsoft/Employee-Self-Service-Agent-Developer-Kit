@@ -762,6 +762,97 @@ def test_custom_merge_preserves_structured_instruction_expressions(review_page) 
     assert page.evaluate("window.calls[0][1].decisions[0].mergedContent") == template
 
 
+REVEALED_IN_ITS_PANE = """selector => {
+  const line = document.querySelector(selector), pane = line?.closest('.cm-mergeView') || line?.closest('.cm-scroller');
+  if (!pane) return false;
+  const own = line.getBoundingClientRect(), box = pane.getBoundingClientRect();
+  return own.height > 0 && own.top >= box.top - 1 && own.bottom <= box.bottom + 1;
+}"""
+
+
+@pytest.mark.parametrize("height", [620, 480])
+def test_custom_merge_navigation_reveals_each_conflict_in_every_pane_without_moving_the_review(review_page, height) -> None:
+    from playwright.sync_api import expect
+
+    rows = (5, 70, 140)
+
+    def version(label):
+        return "\n".join(f"{label} change {index}" if index in rows else f"Shared instruction line {index}"
+                         for index in range(160))
+
+    page = review_page
+    view = _handbook_view()
+    view["documents"][0].update(kind="instructions", mergeable=True, makerContent=version("Maker"),
+                                templateContent=version("Template"))
+    page.evaluate("""() => { window.callTool = () => ({content: [], structuredContent: {applyAvailable:false}}); }""")
+    panel = _show_review(page, view, width=1280, height=height)
+    frame = page.locator("iframe").element_handle().content_frame()
+    _enter_custom_merge(panel)
+    review = panel.locator(".custom-merge")
+    toolbar = panel.get_by_role("group", name="Resolve highlighted conflicts")
+    sources = panel.locator("#merge-host .cm-mergeView")
+
+    def expect_active(index, scrolled=0):
+        expect(toolbar).to_contain_text(f"Conflict {index + 1} of 3")
+        for line, text in ((".cm-merge-a .cm-line.cm-activeConflict", "Maker"),
+                           (".cm-merge-b .cm-line.cm-activeConflict", "Template"),
+                           ("#merged-result .cm-line.cm-conflict-active", "Maker")):
+            expect(panel.locator(f".custom-merge {line}")).to_have_text(f"{text} change {rows[index]}")
+            frame.wait_for_function(REVEALED_IN_ITS_PANE, arg=f".custom-merge {line}", timeout=5000)
+        assert review.evaluate("e => e.scrollTop") == scrolled
+
+    expect_active(0)
+    toolbar_box = toolbar.bounding_box()
+    assert sources.evaluate("e => e.scrollHeight > e.clientHeight")
+    for index in (1, 2):
+        panel.get_by_role("button", name="Next conflict", exact=True).click()
+        expect_active(index)
+        assert toolbar.bounding_box() == toolbar_box
+
+    sources.evaluate("e => e.scrollTop = 0")
+    panel.locator("#merge-host .cm-merge-b .cm-line", has_text="Template change 5").click()
+    expect_active(0)
+    panel.get_by_role("button", name="Use template version", exact=True).click()
+    expect(toolbar).to_contain_text("Template version · 1 of 3 reviewed")
+    expect(panel.locator("#merged-result .cm-conflictHeader", has_text="Conflict 1 ")).to_have_text(
+        "Conflict 1 · Template version")
+    assert toolbar.bounding_box() == toolbar_box
+    assert review.evaluate("e => e.scrollTop") == 0
+
+    panel.locator("#merged-result .cm-scroller").evaluate("e => e.scrollTop = e.scrollHeight")
+    line = panel.locator("#merged-result .cm-line", has_text="Maker change 140")
+    line.scroll_into_view_if_needed()
+    scrolled = review.evaluate("e => e.scrollTop")
+    line.click()
+    expect_active(2, scrolled)
+
+
+def test_custom_merge_typing_replaces_a_selection_the_editor_has_not_read_yet(review_page) -> None:
+    from playwright.sync_api import expect
+
+    page = review_page
+    view = _handbook_view()
+    view["documents"][0].update(kind="instructions", mergeable=True, makerContent="Maker first\nShared\nMaker last",
+                                templateContent="Template first\nShared\nTemplate last")
+    page.evaluate("""() => { window.callTool = () => ({content: [], structuredContent: {applyAvailable:false}}); }""")
+    panel = _show_review(page, view)
+    _enter_custom_merge(panel)
+    edited = panel.get_by_role("textbox", name=re.compile("Your merged version"))
+    expect(edited).to_contain_text("Maker last")
+    edited.evaluate("""content => {
+      const range = document.createRange();
+      range.selectNodeContents(content);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      content.dispatchEvent(new InputEvent("beforeinput", {inputType: "insertText", data: "Typed instructions",
+        bubbles: true, cancelable: true}));
+    }""")
+    panel.get_by_role("button", name="Use merged version", exact=True).click()
+    panel.get_by_role("button", name="Review changes", exact=True).click()
+    expect(panel.get_by_role("button", name="Update agent", exact=True)).to_be_disabled()
+    assert page.evaluate("window.calls[0][1].decisions[0].mergedContent") == "Typed instructions"
+
+
 def test_cowork_inline_review_expands_to_fullscreen_and_returns_inline(review_page) -> None:
     from playwright.sync_api import expect
 

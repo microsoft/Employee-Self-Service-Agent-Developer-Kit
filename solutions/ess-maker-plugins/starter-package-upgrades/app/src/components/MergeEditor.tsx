@@ -5,13 +5,17 @@ import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirr
 import { yaml } from "@codemirror/lang-yaml";
 import { defineLanguageFacet, Language, LanguageSupport, syntaxHighlighting } from "@codemirror/language";
 import { Chunk, diff, MergeView, unifiedMergeView } from "@codemirror/merge";
-import { ChangeSet, Compartment, EditorState, Text, type Extension } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, StateEffect, Text, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 import { itemName } from "../model/store";
 import { mergeSources } from "../model/projection";
 import type { Item } from "../model/types";
+import {
+  activeSpan, conflictsFrom, containedScroll, LEGEND_LABELS, markReviewed, reveal, setActive, showSpan, TONE_LABELS, TONES,
+  toneOf, trackConflicts, type Tone,
+} from "./conflicts";
 
 const markdownLanguage = new Language(defineLanguageFacet(), markdownParser.configure(GFM), [], "markdown");
 const themeFor = (dark: boolean): Extension => EditorView.theme({}, { dark });
@@ -28,6 +32,28 @@ function readonly(label: string): Extension[] {
     EditorView.contentAttributes.of({ tabindex: "0", role: "textbox", "aria-label": label, "aria-readonly": "true" }),
   ];
 }
+
+/**
+ * Typed text replaces the range the browser targets. When a selection was set outside the editor and the editor
+ * hasn't read it yet, letting the browser edit around the conflict chips would put the text in the wrong place.
+ */
+const typeOverBrowserSelection = EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    if (event.inputType !== "insertText" || event.data == null) return false;
+    const target = event.getTargetRanges()[0];
+    const selection = target ? null : (view.root as Document).getSelection?.() ?? document.getSelection();
+    const [startNode, startOffset, endNode, endOffset] = target
+      ? [target.startContainer, target.startOffset, target.endContainer, target.endOffset]
+      : [selection?.anchorNode, selection?.anchorOffset ?? 0, selection?.focusNode, selection?.focusOffset ?? 0];
+    if (!startNode || !endNode || !view.contentDOM.contains(startNode) || !view.contentDOM.contains(endNode)) return false;
+    const ends = [view.posAtDOM(startNode, startOffset), view.posAtDOM(endNode, endOffset)];
+    const from = Math.min(...ends), to = Math.max(...ends), { main } = view.state.selection;
+    if (from === main.from && to === main.to) return false;
+    view.dispatch({ changes: { from, to, insert: event.data }, selection: { anchor: from + event.data.length },
+      userEvent: "input.type", scrollIntoView: true });
+    return true;
+  },
+});
 
 export function MergeEditor({ entry, narrow, dark, target }: {
   entry: Item; narrow: boolean; dark: boolean; target: string;
@@ -88,109 +114,141 @@ export function MergeEditor({ entry, narrow, dark, target }: {
   </div>;
 }
 
+type Pick = "maker" | "template" | "both";
+interface Controls { show: (index: number, scroll?: { sources?: boolean; result?: boolean }) => void; choose: (pick: Pick) => void }
+interface Progress { active: number; reviewed: number; tone: Tone }
+
 export function CustomMergeEditor({ entry, value, dark, target, onChange, onReady }: {
   entry: Item; value: string; dark: boolean; target: string;
   onChange: (text: string) => void; onReady: (ready: boolean) => void;
 }) {
   const sources = useMemo(() => mergeSources(entry), [entry]);
-  const chunks = useMemo(() => Chunk.build(Text.of(sources.maker.split("\n")), Text.of(sources.template.split("\n"))), [sources]);
+  const conflicts = useMemo(() => conflictsFrom(
+    Chunk.build(Text.of(sources.maker.split("\n")), Text.of(sources.template.split("\n"))), sources.maker, sources.template,
+  ), [sources]);
   const sourceParent = useRef<HTMLDivElement>(null), resultParent = useRef<HTMLDivElement>(null);
-  const comparison = useRef<MergeView | null>(null), result = useRef<EditorView | null>(null);
-  const ranges = useRef<{ from: number; to: number }[]>([]);
+  const editors = useRef<EditorView[]>([]);
+  const controls = useRef<Controls | null>(null);
   const theme = useRef(new Compartment());
   const current = useRef({ value, dark, onChange, onReady });
   current.current = { value, dark, onChange, onReady };
-  const [active, setActive] = useState(0);
+  const [progress, setProgress] = useState<Progress>({ active: 0, reviewed: 0, tone: "unreviewed" });
 
   useLayoutEffect(() => {
     if (!sourceParent.current || !resultParent.current) return;
     const extensions = [
       lineNumbers(), highlightSpecialChars(), drawSelection(), syntaxHighlighting(classHighlighter),
       languageFor(sources.language), EditorView.lineWrapping, theme.current.of(themeFor(current.current.dark)),
+      containedScroll,
     ];
     const initial = current.current.value;
     const changes = ChangeSet.of(diff(sources.maker, initial).map(change => ({
       from: change.fromA, to: change.toA, insert: initial.slice(change.fromB, change.toB),
     })), sources.maker.length);
-    ranges.current = chunks.map(chunk => ({
-      from: changes.mapPos(Math.min(chunk.fromA, sources.maker.length), -1),
-      to: changes.mapPos(Math.min(chunk.toA, sources.maker.length), 1),
-    }));
+    const tracked = conflicts.map(conflict => {
+      const from = changes.mapPos(Math.min(conflict.fromA, sources.maker.length), -1);
+      const to = changes.mapPos(Math.min(conflict.toA, sources.maker.length), 1);
+      return { from, to, reviewed: initial.slice(from, to) !== conflict.maker };
+    });
     const name = itemName(entry);
-    const view = new MergeView({
-      a: { doc: sources.maker, extensions: [...extensions, ...readonly(`Your version of ${name}. Read only.`)] },
-      b: { doc: sources.template, extensions: [...extensions, ...readonly(`Template version of ${name}. Read only.`)] },
+    const marks = trackConflicts(conflicts, tracked);
+    const pickFrom = (side: "a" | "b") => EditorView.domEventHandlers({
+      mousedown(event, view) {
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        const index = pos === null ? -1 : conflicts.findIndex(conflict => side === "a"
+          ? pos >= conflict.fromA && pos < conflict.toA : pos >= conflict.fromB && pos < conflict.toB);
+        if (index >= 0) queueMicrotask(() => show(index, { sources: false }));
+        return false;
+      },
+    });
+    const comparison = new MergeView({
+      a: { doc: sources.maker, extensions: [...extensions, activeSpan, pickFrom("a"), ...readonly(`Your version of ${name}. Read only.`)] },
+      b: { doc: sources.template, extensions: [...extensions, activeSpan, pickFrom("b"), ...readonly(`Template version of ${name}. Read only.`)] },
       parent: sourceParent.current, highlightChanges: true, gutter: true,
     });
-    const edited = new EditorView({
+    const result = new EditorView({
       parent: resultParent.current,
       doc: initial,
-      extensions: [...extensions, history(), keymap.of([...defaultKeymap, ...historyKeymap]),
+      extensions: [...extensions, marks, typeOverBrowserSelection, history(), keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.contentAttributes.of({ role: "textbox", "aria-label": `Your merged version of ${name}. Editable.`,
           "aria-multiline": "true", spellcheck: "false" }),
         EditorView.updateListener.of(update => {
-          if (!update.docChanged) return;
-          ranges.current = ranges.current.map(range => ({
-            from: update.changes.mapPos(range.from, -1), to: update.changes.mapPos(range.to, 1),
-          }));
-          current.current.onChange(update.state.doc.toString());
+          const { tracked: ranges, active } = update.state.field(marks);
+          const range = ranges[active];
+          const next: Progress = { active, reviewed: ranges.filter(item => item.reviewed).length,
+            tone: range ? toneOf(update.state.doc.sliceString(range.from, range.to), conflicts[active], range.reviewed) : "unreviewed" };
+          setProgress(previous => previous.active === next.active && previous.reviewed === next.reviewed
+            && previous.tone === next.tone ? previous : next);
+          if (update.docChanged) current.current.onChange(update.state.doc.toString());
+          if (!update.selectionSet || !update.transactions.some(tr => tr.isUserEvent("select"))) return;
+          const caret = update.state.selection.main;
+          if (!caret.empty) return;
+          const index = ranges.findIndex(item => caret.head >= item.from && caret.head <= item.to);
+          if (index >= 0 && index !== active) queueMicrotask(() => show(index, { result: false }));
         })],
     });
-    comparison.current = view;
-    result.current = edited;
-    navigate(0);
+
+    function show(index: number, scroll: { sources?: boolean; result?: boolean } = {}) {
+      const conflict = conflicts[index], range = result.state.field(marks).tracked[index];
+      if (!conflict || !range) return;
+      const wide = conflict.toA - conflict.fromA >= conflict.toB - conflict.fromB;
+      const sourceEffects: StateEffect<unknown>[][] = [[showSpan.of({ from: conflict.fromA, to: conflict.toA })], [showSpan.of({ from: conflict.fromB, to: conflict.toB })]];
+      if (scroll.sources !== false) {
+        const side = wide ? comparison.a : comparison.b;
+        sourceEffects[wide ? 0 : 1].push(reveal(side, comparison.dom, wide ? conflict.fromA : conflict.fromB, wide ? conflict.toA : conflict.toB));
+      }
+      comparison.a.dispatch({ effects: sourceEffects[0] });
+      comparison.b.dispatch({ effects: sourceEffects[1] });
+      result.dispatch({ effects: [setActive.of(index),
+        ...(scroll.result === false ? [] : [reveal(result, result.scrollDOM, range.from, range.to)])] });
+    }
+
+    function choose(pick: Pick) {
+      const { tracked: ranges, active } = result.state.field(marks);
+      const conflict = conflicts[active], range = ranges[active];
+      if (!conflict || !range) return;
+      result.dispatch({ changes: { from: range.from, to: range.to, insert: conflict[pick] }, effects: markReviewed.of(active),
+        userEvent: "input.merge", annotations: isolateHistory.of("full") });
+      show(active);
+    }
+
+    editors.current = [comparison.a, comparison.b, result];
+    controls.current = { show, choose };
+    show(0);
     current.current.onReady(true);
     return () => {
-      view.destroy(); edited.destroy(); comparison.current = null; result.current = null;
+      comparison.destroy(); result.destroy(); editors.current = []; controls.current = null;
       current.current.onReady(false);
     };
-  }, [entry, sources, chunks]);
+  }, [entry, sources, conflicts]);
 
   useLayoutEffect(() => {
-    const editors = [comparison.current?.a, comparison.current?.b, result.current];
-    for (const editor of editors) editor?.dispatch({ effects: theme.current.reconfigure(themeFor(dark)) });
+    for (const editor of editors.current) editor.dispatch({ effects: theme.current.reconfigure(themeFor(dark)) });
   }, [dark]);
 
-  function navigate(index: number) {
-    const chunk = chunks[index], range = ranges.current[index];
-    if (!chunk || !range) return;
-    setActive(index);
-    for (const [editor, position] of [
-      [comparison.current?.a, chunk.fromA], [comparison.current?.b, chunk.fromB], [result.current, range.from],
-    ] as const) {
-      if (editor) editor.dispatch({ effects: EditorView.scrollIntoView(Math.min(position, editor.state.doc.length), { y: "center" }) });
-    }
-  }
-
-  function choose(choice: "maker" | "template" | "both") {
-    const editor = result.current, chunk = chunks[active], range = ranges.current[active];
-    if (!editor || !chunk || !range) return;
-    const maker = sources.maker.slice(chunk.fromA, chunk.toA);
-    const template = sources.template.slice(chunk.fromB, chunk.toB);
-    const separator = maker && template && !maker.endsWith("\n") ? "\n" : "";
-    const insert = choice === "maker" ? maker : choice === "template" ? template : `${maker}${separator}${template}`;
-    editor.dispatch({ changes: { from: range.from, to: range.to, insert },
-      userEvent: "input.merge", annotations: isolateHistory.of("full") });
-    navigate(active);
-  }
-
+  const { active, reviewed, tone } = progress, count = conflicts.length;
   return <div className="custom-merge">
     <div className="merge-toolbar" role="group" aria-label="Resolve highlighted conflicts">
       <Button appearance="subtle" icon={<ArrowUp16Regular />} aria-label="Previous conflict" disabled={!active}
-        onClick={() => navigate(active - 1)} />
-      <Button appearance="subtle" icon={<ArrowDown16Regular />} aria-label="Next conflict" disabled={active >= chunks.length - 1}
-        onClick={() => navigate(active + 1)} />
-      <span className="merge-position" aria-live="polite">{chunks.length ? `Conflict ${active + 1} of ${chunks.length}` : "No differing sections"}</span>
-      <Button className="chip" disabled={!chunks.length} onClick={() => choose("maker")}>Keep your version</Button>
-      <Button className="chip" disabled={!chunks.length} onClick={() => choose("template")}>Use template version</Button>
-      <Button className="chip" disabled={!chunks.length} onClick={() => choose("both")}>Keep both</Button>
+        onClick={() => controls.current?.show(active - 1)} />
+      <Button appearance="subtle" icon={<ArrowDown16Regular />} aria-label="Next conflict" disabled={active >= count - 1}
+        onClick={() => controls.current?.show(active + 1)} />
+      <span className="merge-position" aria-live="polite">{count ? `Conflict ${active + 1} of ${count}` : "No differing sections"}</span>
+      <Button className="chip" disabled={!count} onClick={() => controls.current?.choose("maker")}>Keep your version</Button>
+      <Button className="chip" disabled={!count} onClick={() => controls.current?.choose("template")}>Use template version</Button>
+      <Button className="chip" disabled={!count} onClick={() => controls.current?.choose("both")}>Keep both</Button>
+      {count > 0 && <span className="merge-progress" aria-live="polite">
+        {`${TONE_LABELS[tone]} · ${reviewed} of ${count} reviewed`}</span>}
     </div>
     <div className="merge-editor merge-sources">
       <div className="pane-headers" aria-hidden="true"><div className="pane-header">Your version · Read-only</div>
         <div className="pane-header">Template version{target ? ` · ${target}` : ""} · Read-only</div></div>
       <div className="merge-host" id="merge-host" ref={sourceParent} />
     </div>
-    <div className="merge-editor merge-result"><div className="pane-header">Your merged version · Editable</div>
+    <div className="merge-editor merge-result">
+      <div className="pane-header merge-result-header"><span>Your merged version · Editable</span>
+        {count > 0 && <span className="legend" aria-hidden="true">
+          {TONES.map(item => <span key={item} className={`legend-${item}`}>{LEGEND_LABELS[item]}</span>)}</span>}</div>
       <div className="merge-host" id="merged-result" ref={resultParent} /></div>
   </div>;
 }

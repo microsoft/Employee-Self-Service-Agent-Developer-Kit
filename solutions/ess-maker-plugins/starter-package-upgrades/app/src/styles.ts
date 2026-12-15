@@ -25,6 +25,10 @@ export const useAppStyles = makeStaticStyles([
       "--removed-line": "#fcf0f1",
       "--removed-text": "#f5c4c8",
       "--removed-mark": "#c50f1f",
+      "--pick-maker": "#0f6cbd",
+      "--pick-template": "#8250df",
+      "--pick-both": "#0a6d7a",
+      "--pick-edited": "#da3b01",
       "--tok-key": "#8250df",
       "--tok-string": "#0a6d7a",
       "--tok-number": "#0f6cbd",
@@ -52,6 +56,10 @@ export const useAppStyles = makeStaticStyles([
       "--removed-line": "#3b1d20",
       "--removed-text": "#6e2a31",
       "--removed-mark": "#e37d80",
+      "--pick-maker": "#479ef5",
+      "--pick-template": "#c8a6ff",
+      "--pick-both": "#6fd3e0",
+      "--pick-edited": "#f7894a",
       "--tok-key": "#c8a6ff",
       "--tok-string": "#6fd3e0",
       "--tok-number": "#8cc4ff",
@@ -637,18 +645,166 @@ export const useAppStyles = makeStaticStyles([
     }
   },
   {
-    ".custom-merge .cm-mergeViewEditors": {
-      "height": "100%"
+    ".merge-progress": {
+      "marginLeft": "auto",
+      "fontSize": "12px",
+      "color": "var(--text-muted)"
     }
   },
   {
-    ".custom-merge .cm-mergeViewEditor .cm-editor": {
-      "height": "100%"
+    ".merge-result-header": {
+      "display": "flex",
+      "flexWrap": "wrap",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "gap": "4px 16px"
     }
   },
   {
-    ".custom-merge .cm-scroller": {
-      "overflow": "auto"
+    ".merge-result-header .legend": {
+      "fontWeight": "normal",
+      "color": "var(--text-muted)"
+    }
+  },
+  {
+    ".legend-unreviewed::before": {
+      "background": "var(--changed-mark)"
+    }
+  },
+  {
+    ".legend-maker::before": {
+      "background": "var(--pick-maker)"
+    }
+  },
+  {
+    ".legend-template::before": {
+      "background": "var(--pick-template)"
+    }
+  },
+  {
+    ".legend-both::before": {
+      "background": "var(--pick-both)"
+    }
+  },
+  {
+    ".legend-edited::before": {
+      "background": "var(--pick-edited)"
+    }
+  },
+  {
+    ".merge-host .cm-mergeSpacer": {
+      "background": "repeating-linear-gradient(135deg, transparent 0 6px, var(--border-subtle) 6px 7px)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict": {
+      "boxShadow": "inset 3px 0 0 var(--ring), inset -1px 0 0 var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict.cm-activeFirst": {
+      "boxShadow": "inset 3px 0 0 var(--ring), inset -1px 0 0 var(--ring), inset 0 1px 0 var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict.cm-activeLast": {
+      "boxShadow": "inset 3px 0 0 var(--ring), inset -1px 0 0 var(--ring), inset 0 -1px 0 var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict.cm-activeFirst.cm-activeLast": {
+      "boxShadow": "inset 3px 0 0 var(--ring), inset -1px 0 0 var(--ring), inset 0 1px 0 var(--ring), inset 0 -1px 0 var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict.cm-activeGap": {
+      "boxShadow": "none",
+      "borderTop": "2px dashed var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-activeConflict.cm-activeGapAfter": {
+      "boxShadow": "none",
+      "borderBottom": "2px dashed var(--ring)"
+    }
+  },
+  {
+    ".cm-conflict-unreviewed": {
+      "--tone": "var(--changed-mark)"
+    }
+  },
+  {
+    ".cm-conflict-maker": {
+      "--tone": "var(--pick-maker)"
+    }
+  },
+  {
+    ".cm-conflict-template": {
+      "--tone": "var(--pick-template)"
+    }
+  },
+  {
+    ".cm-conflict-both": {
+      "--tone": "var(--pick-both)"
+    }
+  },
+  {
+    ".cm-conflict-edited": {
+      "--tone": "var(--pick-edited)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-conflictLine": {
+      "boxShadow": "inset 3px 0 0 var(--tone)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-conflictLine.cm-conflict-unreviewed": {
+      "background": "var(--changed-line)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-conflictLine.cm-conflict-active": {
+      "boxShadow": "inset 3px 0 0 var(--tone), inset 5px 0 0 var(--ring)"
+    }
+  },
+  {
+    ".merge-host .cm-conflictHeader": {
+      "padding": "6px 8px 2px 4px",
+      "fontFamily": "var(--sans)",
+      "fontSize": "12px",
+      "lineHeight": "16px",
+      "color": "var(--text-muted)"
+    }
+  },
+  {
+    ".merge-host .cm-conflictHeader > span": {
+      "display": "inline-flex",
+      "alignItems": "center",
+      "gap": "6px",
+      "maxWidth": "100%",
+      "padding": "0 8px",
+      "border": "1px solid var(--border-subtle)",
+      "borderRadius": "999px",
+      "background": "var(--bg)",
+      "cursor": "pointer"
+    }
+  },
+  {
+    ".merge-host .cm-conflictHeader > span::before": {
+      "content": "\"\"",
+      "flex": "none",
+      "width": "8px",
+      "height": "8px",
+      "borderRadius": "2px",
+      "background": "var(--tone)"
+    }
+  },
+  {
+    ".merge-host .cm-conflictHeader.cm-conflict-active > span": {
+      "color": "var(--text)",
+      "borderColor": "var(--ring)",
+      "boxShadow": "0 0 0 1px var(--ring)"
     }
   },
   {

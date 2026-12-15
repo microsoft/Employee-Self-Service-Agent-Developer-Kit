@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.44 (POC)
+
+- Bundle starter package upgrades plugin 0.3.7. In the merge editor each pane
+  now scrolls on its own. Moving to a conflict, or clicking it in either source
+  or in the merged result, outlines it in all three panes without moving the
+  rest of the review. The result labels each conflict with the choice made so
+  far, and the toolbar counts how many have been reviewed.
+
 ## 0.4.43 (POC)
 
 - Bundle starter package upgrades plugin 0.3.6. Its server installs

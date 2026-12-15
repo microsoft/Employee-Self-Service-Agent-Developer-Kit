@@ -125,6 +125,10 @@ references and environment variables, and text for instructions. The panel
 converts the service's JSON for display only; no .NET or Object Model packages
 are needed. **Open merge editor** shows both read-only sources above an editable
 result, with per-conflict keep/use/both controls and **Use merged version**.
+Each pane scrolls on its own. Moving to a conflict, or clicking it in either
+source or in the result, outlines it in both sources and the result without
+moving the rest of the review. The result labels each conflict with the choice
+made so far and counts how many have been reviewed.
 Structured instructions retain their expression objects as editable YAML.
 Template deletions, unsupported kinds and unavailable content do not offer custom
 merging. The server preserves the previewed row's identity and validates the

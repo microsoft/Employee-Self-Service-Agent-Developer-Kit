@@ -93,7 +93,10 @@ discards the unconfirmed choice. The summary shows **Update agent** turned off
 and says nothing changed. In hosts that offer it, the review opens full screen.
 **Open merge editor** keeps both sources read-only above an editable merged
 result. The maker can choose each highlighted section or edit the result, then
-select **Use merged version**. Structured instructions remain YAML with expression
+select **Use merged version**. Moving to a conflict, or clicking it in either
+pane, shows it in both sources and the result. Each conflict in the result is
+labeled with the choice made so far, and the toolbar counts how many have been
+reviewed. Structured instructions remain YAML with expression
 objects intact. Canceling the merge editor discards only its unconfirmed edits.
 Closing the whole dialog with **Not now**, **X**, or **Escape** before applying
 discards all choices and merge drafts. Reopening starts at the introduction.
