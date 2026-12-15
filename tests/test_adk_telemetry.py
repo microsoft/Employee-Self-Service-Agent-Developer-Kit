@@ -3242,7 +3242,7 @@ def test_wired_capabilities_are_in_canonical_list():
         "topic_create", "topic_update", "topic_delete",
         "topic_review", "topic_test",
         "workflow_test",
-        "evaluation_create", "evaluation_update",
+        "evaluation_create", "evaluation_update", "evaluation_delete",
         "cleanup", "troubleshoot",
         "publishing",
     }
@@ -3304,8 +3304,6 @@ def test_every_active_canonical_capability_is_actually_emitted():
     inactive = {
         # Maker-facing workflow authoring and deletion are outside ADK.
         "workflow_create", "workflow_update", "workflow_delete",
-        # Deployed evaluation-set deletion is delegated to Copilot Studio.
-        "evaluation_delete",
     }
     assert inactive.isdisjoint(emitted)
     dead = canonical - emitted - inactive

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from workday_connect_model import environment_id_key
+
 
 def emit_lifecycle_event(
     state: Mapping[str, Any],
@@ -44,7 +46,7 @@ def emit_lifecycle_event(
                 if current_target
                 else ""
             ),
-            environment_id=str(scope.get("environmentId") or "") if current_target else "",
+            environment_id=environment_id_key(scope.get("environmentId")) if current_target else "",
             validation_realm=str(
                 state.get("activeTargetRealm")
                 or scope.get("validationRealm")
@@ -58,7 +60,7 @@ def emit_lifecycle_event(
             event_sequence=int(event.get("sequence") or 0),
             event_timestamp=str(event.get("timestamp") or ""),
             journey_started_at=str(lifecycle.get("startedAt") or "") if current_target else "",
-            tenant_id=str(scope.get("tenantId") or "") if current_target else "",
+            tenant_id=str(scope.get("entraTenantId") or "") if current_target else "",
         )
     except Exception:  # noqa: BLE001 - telemetry cannot break /connect
         return

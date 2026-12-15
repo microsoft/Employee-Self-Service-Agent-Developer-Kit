@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import sys
 from pathlib import Path
@@ -19,6 +20,69 @@ sys.path.insert(0, str(SCRIPTS))
 
 import evaluation_runs  # noqa: E402
 from evaluation_review import compose_review_description  # noqa: E402
+
+
+MAKER_ENVIRONMENT_ID = "00000000-0000-4000-8000-000000001111"
+MAKER_TENANT_ID = "00000000-0000-4000-8000-000000009999"
+MAKER_HOST = (
+    "https://000000000000400080000000000011."
+    "11.environment.api.powerplatform.com"
+)
+
+
+@pytest.fixture
+def maker_connection_api(monkeypatch, tmp_path):
+    import agentbuilder
+    import requests
+
+    monkeypatch.chdir(tmp_path)
+    observed = {"connections": [], "requests": []}
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"tid": MAKER_TENANT_ID}).encode()
+    ).decode().rstrip("=")
+    observed["auth_result"] = {
+        "access_token": f"header.{payload}.signature",
+        "id_token_claims": {"preferred_username": "maker@example.com"},
+    }
+
+    class FakeApp:
+        def __init__(self, client_id, *, authority, token_cache):
+            observed["client_id"] = client_id
+            observed["authority"] = authority
+
+        def get_accounts(self):
+            return [{"username": "maker@example.com"}]
+
+        def acquire_token_silent(self, scopes, *, account):
+            observed["scopes"] = scopes
+            observed["account"] = account
+            if observed.get("interactive_only"):
+                return None
+            return observed["auth_result"]
+
+        def acquire_token_interactive(self, **kwargs):
+            observed["interactive"] = kwargs
+            return observed["auth_result"]
+
+    class FakeConnectivityClient:
+        def __init__(self, token, *, ring, environment_host):
+            observed["target"] = (token, ring, environment_host)
+
+        def list_connector_connections(self, environment_id, connector_name, **kwargs):
+            observed["requests"].append((environment_id, connector_name, kwargs))
+            if "error" in observed:
+                raise observed["error"]
+            return observed["connections"]
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Connection discovery unit tests must not use the network")
+
+    monkeypatch.setattr(agentbuilder.msal, "PublicClientApplication", FakeApp)
+    monkeypatch.setattr(requests.sessions.Session, "request", no_network)
+    monkeypatch.setattr(evaluation_runs, "ConnectivityClient", FakeConnectivityClient)
+    monkeypatch.setattr(evaluation_runs, "discover_tenant", lambda _: MAKER_TENANT_ID)
+    monkeypatch.setattr(evaluation_runs, "derive_environment_host", lambda *_: MAKER_HOST)
+    return observed
 
 
 def _deployed_components():
@@ -725,8 +789,8 @@ def test_start_run_returns_api_details_without_local_mapping(
     assert result["testSetName"] == "Compensation"
     assert result["testSetId"] == "set-comp"
     assert result["agentStudioUrl"] == (
-        "https://copilotstudio.microsoft.com/environments/environment-id"
-        "/copilots/bot-id/evaluation/runsDetails/set-comp/run-1"
+        "https://copilotstudio.preview.microsoft.com/environments/environment-id"
+        "/copilots/bot-id/evaluation/runsDetails/run-1/set-comp"
     )
     assert result["state"] == "Queued"
     assert result["executionState"] == "Initializing"
@@ -735,8 +799,9 @@ def test_start_run_returns_api_details_without_local_mapping(
     assert result["testCasesProcessed"] == 0
     assert result["userGuidance"] == (
         "I've started running your test set in Copilot Studio. This may take "
-        "10-15 minutes. Return here to view the results when the run is complete; "
-        "you don't need to open Copilot Studio."
+        "10-15 minutes. Ask me for the run's status here at any time to check its "
+        "progress and see the results when it's complete; you don't need to open "
+        "Copilot Studio."
     )
     assert client.started[0][3]["runOnPublishedBot"] is False
     assert client.started[0][3]["mcsConnectionId"] == "connection-1"
@@ -919,6 +984,9 @@ def test_start_and_completed_run_links_match(origin, deployed_dataverse, tmp_pat
     )
     assert started["agentStudioUrl"] == completed["agentStudioUrl"]
     assert started["agentStudioUrl"].startswith(origin)
+    assert completed["evaluationPageUrl"] == (
+        f"{origin}/environments/environment-id/copilots/bot-id/evaluation"
+    )
     assert len(client.started) == 1
     assert client.list_runs_calls == 0
 
@@ -929,7 +997,7 @@ def test_agent_studio_url_escapes_identifiers():
         "env/x", "bot ?x", "set/#", "run/?", "cosmos&other=true",
     ) == (
         "https://copilotstudio.test.microsoft.com/environments/env%2Fx"
-        "/copilots/bot%20%3Fx/evaluation/runsDetails/set%2F%23/run%2F%3F"
+        "/copilots/bot%20%3Fx/evaluation/runsDetails/run%2F%3F/set%2F%23"
         "?agentBackend=cosmos%26other%3Dtrue"
     )
 
@@ -1008,9 +1076,10 @@ def test_run_candidates_include_workspace_and_current_agent_without_deployment(
         ("review_requested", "review_requested", "review_completed", True, None),
     ],
 )
+@pytest.mark.parametrize("native", [False, True])
 def test_run_candidates_reconcile_review_and_deployed_identity(
     run_candidates_workspace, local_review, baseline_review, remote_review,
-    can_prepare, runnable,
+    can_prepare, runnable, native,
 ):
     workspace, agent, config = run_candidates_workspace
     folder = agent / "evaluations" / "pay"
@@ -1028,7 +1097,7 @@ def test_run_candidates_reconcile_review_and_deployed_identity(
         "runnable": True,
     }
     [candidate] = evaluation_runs.list_run_candidates(
-        workspace, config, remote_sets=[remote],
+        workspace, config, remote_sets=[remote], native=native,
     )
     assert candidate["canPrepare"] is can_prepare
     assert candidate["currentlyRunnable"] is runnable
@@ -1042,11 +1111,11 @@ def test_run_candidates_reconcile_review_and_deployed_identity(
 
 @pytest.mark.parametrize("local_status,baseline_status,can_prepare,runnable", [
     ("review_requested", None, False, False),
-    ("review_completed", None, True, None),
+    ("review_completed", None, True, False),
     ("review_completed", "review_completed", True, None),
-    (None, "review_completed", True, None),
+    (None, "review_completed", True, False),
 ])
-def test_native_candidates_preserve_local_review_without_new_backend_prerequisites(
+def test_native_candidates_track_shared_review_and_pending_local_changes(
     run_candidates_workspace, local_status, baseline_status, can_prepare, runnable,
 ):
     workspace, agent, config = run_candidates_workspace
@@ -1065,9 +1134,11 @@ def test_native_candidates_preserve_local_review_without_new_backend_prerequisit
     )
     assert candidate["canPrepare"] is can_prepare
     assert candidate["currentlyRunnable"] is runnable
-    assert candidate["deployedReviewStatus"] is None
+    assert candidate["deployedReviewStatus"] == (baseline_status or "untagged")
     assert candidate["blockedReason"] == (
-        None if can_prepare else evaluation_runs.REVIEW_PENDING_GUIDANCE
+        evaluation_runs.REVIEW_PENDING_GUIDANCE if not can_prepare
+        else evaluation_runs.REVIEW_COMPLETION_NOT_PUSHED_GUIDANCE
+        if local_status == "review_completed" and baseline_status is None else None
     )
 
 
@@ -1238,7 +1309,7 @@ def test_run_cli_starts_selected_confirmed_id_and_returns_new_link(
     result = json.loads(capsys.readouterr().out)
     assert result["testSetId"] == "set-comp"
     assert result["runId"] == "run-1"
-    assert "/set-comp/run-1" in result["agentStudioUrl"]
+    assert "/run-1/set-comp" in result["agentStudioUrl"]
     assert result["agentStudioUrl"].startswith("https://copilotstudio.test.microsoft.com")
     assert result["userGuidance"] == evaluation_runs.RUN_WAIT_GUIDANCE
     assert len(client.started) == 1
@@ -1333,6 +1404,8 @@ def prepared_run(monkeypatch, tmp_path, deployed_dataverse):
 
 @pytest.mark.parametrize("status", ["pushed", "up_to_date"])
 def test_prepared_run_consumes_verified_actual_id_once(prepared_run, capsys, status):
+    import evaluation_session
+
     args, config, deployment, client, calls = prepared_run
     deployment["status"] = status
     assert evaluation_runs._prepared_run_command(args, config) == 0
@@ -1340,7 +1413,7 @@ def test_prepared_run_consumes_verified_actual_id_once(prepared_run, capsys, sta
     assert result["deployment"] == deployment
     assert result["testSetId"] == "set-comp"
     assert result["runId"] == "run-1"
-    assert result["agentStudioUrl"].endswith("/set-comp/run-1")
+    assert result["agentStudioUrl"].endswith("/run-1/set-comp")
     assert result["userGuidance"] == evaluation_runs.RUN_WAIT_GUIDANCE
     assert len(client.started) == 1
     assert client.started[0][2] == "set-comp"
@@ -1348,6 +1421,40 @@ def test_prepared_run_consumes_verified_actual_id_once(prepared_run, capsys, sta
         "action": "run", "confirmation_token": "confirmed-preview-token",
         "yes": True, "force_delete": False, "replace": False, "config": config,
     })]
+    recorded = evaluation_session.adk_runs(evaluation_session.agent_key(config))
+    assert len(recorded) == 1
+    assert recorded[0]["sourceFolder"] == str(Path(deployment["sets"][0]["agentSetFolder"]).resolve())
+    assert recorded[0]["sourceFolder"] != str(Path(args.set_folder).resolve())
+
+
+@pytest.mark.parametrize("selected_source", [True, False])
+def test_prepared_run_promotes_only_its_own_workflow_context(
+    prepared_run, capsys, tmp_path, selected_source,
+):
+    import evaluation_session
+
+    args, config, deployment, client, calls = prepared_run
+    key = evaluation_session.agent_key(config)
+    selected_folder = args.set_folder if selected_source else str(tmp_path / "other")
+    evaluation_session.set_context(key, {
+        "setFolder": selected_folder, "setName": "Pay", "scenario": "Pay requests",
+        "stage": "created", "pendingAction": "run",
+    })
+    before = evaluation_session.get_context(key)
+
+    assert evaluation_runs._prepared_run_command(args, config) == 0
+    capsys.readouterr()
+
+    context = evaluation_session.get_context(key)
+    if selected_source:
+        assert context["setFolder"] == str(Path(deployment["sets"][0]["agentSetFolder"]).resolve())
+        assert context["scenario"] == "Pay requests"
+        assert context["setName"] == "Pay"
+        assert context["stage"] == "running"
+        assert context["lastRunId"] == "run-1"
+        assert "pendingAction" not in context
+    else:
+        assert context == before
 
 
 def test_prepared_dataverse_run_matches_active_environment_precedence(prepared_run, capsys):
@@ -1419,6 +1526,9 @@ def test_prepared_run_refuses_ambiguous_or_changed_identity(prepared_run, capsys
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "run_failed"
     assert "agentStudioUrl" not in result
+    assert result["evaluationPageUrl"].endswith(
+        f"/copilots/{deployment['botId']}/evaluation"
+    )
     assert client.started == []
     assert len(calls) == 1
 
@@ -1595,43 +1705,101 @@ def test_select_mcs_connection_validates_explicit_profile_status():
         raise AssertionError("Expected an invalid explicit profile to fail")
 
 
-def test_resolve_mcs_connection_uses_ppapi_signed_in_account(monkeypatch):
-    observed = {}
-
-    class FakeAdminClient:
-        signed_in_username = "maker@example.com"
-
-        def __init__(self, tenant_id):
-            observed["tenantId"] = tenant_id
-
-        def authenticate(self, **kwargs):
-            observed["authenticate"] = kwargs
-
-        def get_connector_connections(self, environment_id, connector_name):
-            return [
-                _connection("other", account_name="other@example.com"),
-                _connection("current", account_name="maker@example.com"),
-            ]
-
-    monkeypatch.setattr(
-        evaluation_runs,
-        "discover_tenant",
-        lambda env_url: "tenant-id",
-    )
-    monkeypatch.setattr(evaluation_runs, "PPAdminClient", FakeAdminClient)
+def test_resolve_mcs_connection_uses_ppapi_signed_in_account(
+    maker_connection_api, capsys,
+):
+    observed = maker_connection_api
+    observed["connections"] = [
+        _connection("other", account_name="other@example.com"),
+        _connection("current", account_name="maker@example.com"),
+    ]
 
     selected = evaluation_runs.resolve_mcs_connection(
         {"dataverseEndpoint": "https://example.crm.dynamics.com"},
-        "environment-id",
+        MAKER_ENVIRONMENT_ID,
         signed_in_username="maker@example.com",
     )
 
     assert selected["id"] == "current"
-    assert observed["authenticate"] == {
-        "include_bap": False,
-        "include_flow": False,
-        "preferred_username": "maker@example.com",
-    }
+    assert observed["client_id"] == "417219b4-3a7d-42a2-bdb1-972bd8281a02"
+    assert observed["authority"] == f"https://login.microsoftonline.com/{MAKER_TENANT_ID}"
+    assert observed["scopes"] == [
+        "https://api.powerplatform.com/Connectivity.Connections.Read",
+    ]
+    assert observed["account"]["username"] == "maker@example.com"
+    assert observed["target"][1:] == ("prod", MAKER_HOST)
+    assert observed["requests"] == [(
+        MAKER_ENVIRONMENT_ID, "shared_microsoftcopilotstudio",
+        {"follow_continuations": True},
+    )]
+    assert capsys.readouterr().out == ""
+
+
+def test_maker_connection_discovery_keeps_shared_profile_selectable(maker_connection_api):
+    maker_connection_api["connections"] = [
+        _connection("shared", created_by_upn="owner@example.com"),
+    ]
+    selected = evaluation_runs.resolve_mcs_connection(
+        {"dataverseEndpoint": "https://example.crm.dynamics.com"},
+        f"Default-{MAKER_ENVIRONMENT_ID}",
+        requested_id="shared",
+    )
+    assert selected["id"] == "shared"
+    assert maker_connection_api["requests"][0][0] == f"Default-{MAKER_ENVIRONMENT_ID}"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"ring": "unknown"},
+        {"ring": "preprod", "powerPlatformApiEndpoint": MAKER_HOST},
+        {"powerPlatformApiEndpoint": MAKER_HOST.replace("0011.", "0022.")},
+        {"powerPlatformApiEndpoint": "https://example.invalid"},
+    ],
+)
+def test_maker_connection_discovery_rejects_wrong_target_before_auth(
+    maker_connection_api, config,
+):
+    with pytest.raises(evaluation_runs.EvaluationRunError):
+        evaluation_runs._discover_mcs_connections(
+            {"dataverseEndpoint": "https://example.crm.dynamics.com", **config},
+            MAKER_ENVIRONMENT_ID,
+        )
+    assert "client_id" not in maker_connection_api
+    assert maker_connection_api["requests"] == []
+
+
+@pytest.mark.parametrize("failure", ["wrong_account", "wrong_tenant", "denied"])
+def test_maker_connection_discovery_rejects_auth_failures(maker_connection_api, failure):
+    result = maker_connection_api["auth_result"]
+    if failure == "wrong_account":
+        maker_connection_api["interactive_only"] = True
+        result["id_token_claims"]["preferred_username"] = "other@example.com"
+    elif failure == "wrong_tenant":
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"tid": MAKER_ENVIRONMENT_ID}).encode()
+        ).decode().rstrip("=")
+        result["access_token"] = f"header.{payload}.signature"
+    else:
+        maker_connection_api["auth_result"] = {"error": "invalid_scope"}
+    with pytest.raises(evaluation_runs.EvaluationRunError):
+        evaluation_runs._discover_mcs_connections(
+            {"dataverseEndpoint": "https://example.crm.dynamics.com"},
+            MAKER_ENVIRONMENT_ID,
+            signed_in_username="maker@example.com",
+        )
+    assert maker_connection_api["requests"] == []
+
+
+def test_maker_connection_discovery_surfaces_permission_failure(maker_connection_api):
+    from agentbuilder import AgentBuilderHTTPError
+
+    maker_connection_api["error"] = AgentBuilderHTTPError("Connection listing", 403)
+    with pytest.raises(evaluation_runs.EvaluationRunError, match="HTTP 403"):
+        evaluation_runs._discover_mcs_connections(
+            {"dataverseEndpoint": "https://example.crm.dynamics.com"},
+            MAKER_ENVIRONMENT_ID,
+        )
 
 
 def test_list_mcs_connections_marks_signed_in_profile(monkeypatch):
@@ -1704,6 +1872,7 @@ def test_list_connections_command_prints_selectable_profiles(
 def test_resolve_tool_connections_uses_signed_in_account(
     monkeypatch,
     tmp_path,
+    maker_connection_api,
 ):
     installation = tmp_path / "config.json"
     installation.write_text(
@@ -1721,42 +1890,23 @@ def test_resolve_tool_connections_uses_signed_in_account(
         }),
         encoding="utf-8",
     )
-    observed = {}
-
-    class FakeAdminClient:
-        signed_in_username = "maker@example.com"
-
-        def __init__(self, tenant_id):
-            pass
-
-        def authenticate(self, **kwargs):
-            observed["authenticate"] = kwargs
-
-        def get_connector_connections(self, environment_id, connector_name):
-            assert connector_name == "shared_alchemy"
-            return [
-                _connection("other", account_name="other@example.com"),
-                _connection("current", account_name="maker@example.com"),
-            ]
+    maker_connection_api["connections"] = [
+        _connection("other", account_name="other@example.com"),
+        _connection("current", account_name="maker@example.com"),
+    ]
 
     monkeypatch.setattr(
         evaluation_runs,
         "INSTALLATION_CONFIG_PATH",
         installation,
     )
-    monkeypatch.setattr(
-        evaluation_runs,
-        "discover_tenant",
-        lambda env_url: "tenant-id",
-    )
-    monkeypatch.setattr(evaluation_runs, "PPAdminClient", FakeAdminClient)
 
     result = evaluation_runs.resolve_tool_connections(
         {
             "dataverseEndpoint": "https://example.crm.dynamics.com",
             "agent": {"schemaName": "contoso_agent"},
         },
-        "environment-id",
+        MAKER_ENVIRONMENT_ID,
         "bot-id",
         "maker@example.com",
     )
@@ -1772,16 +1922,16 @@ def test_resolve_tool_connections_uses_signed_in_account(
             ),
         }],
     }]
-    assert observed["authenticate"] == {
-        "include_bap": False,
-        "include_flow": False,
-        "preferred_username": "maker@example.com",
-    }
+    assert maker_connection_api["requests"] == [(
+        MAKER_ENVIRONMENT_ID, "shared_alchemy", {"follow_continuations": True},
+    )]
+    assert maker_connection_api["account"]["username"] == "maker@example.com"
 
 
 def test_resolve_tool_connections_does_not_require_unrelated_profile(
     monkeypatch,
     tmp_path,
+    maker_connection_api,
 ):
     installation = tmp_path / "config.json"
     installation.write_text(
@@ -1800,36 +1950,18 @@ def test_resolve_tool_connections_does_not_require_unrelated_profile(
         encoding="utf-8",
     )
 
-    class FakeAdminClient:
-        signed_in_username = "maker@example.com"
-
-        def __init__(self, tenant_id):
-            pass
-
-        def authenticate(self, **kwargs):
-            pass
-
-        def get_connector_connections(self, environment_id, connector_name):
-            return []
-
     monkeypatch.setattr(
         evaluation_runs,
         "INSTALLATION_CONFIG_PATH",
         installation,
     )
-    monkeypatch.setattr(
-        evaluation_runs,
-        "discover_tenant",
-        lambda env_url: "tenant-id",
-    )
-    monkeypatch.setattr(evaluation_runs, "PPAdminClient", FakeAdminClient)
 
     result = evaluation_runs.resolve_tool_connections(
         {
             "dataverseEndpoint": "https://example.crm.dynamics.com",
             "agent": {"schemaName": "contoso_agent"},
         },
-        "environment-id",
+        MAKER_ENVIRONMENT_ID,
         "bot-id",
         "maker@example.com",
     )
@@ -1878,7 +2010,6 @@ def test_get_results_enriches_local_test_case_and_set_names(tmp_path):
         "totalCases": 1,
         "passedCases": 1,
         "failedCases": 0,
-        "passRate": 100.0,
     }
     assert result["analysis"]["scenarioGroups"][0]["group"] == "Compensation"
 
@@ -1963,14 +2094,12 @@ def test_analyze_run_results_groups_ai_reason_and_general_quality_failures():
         "totalCases": 3,
         "passedCases": 1,
         "failedCases": 2,
-        "passRate": 33.3,
     }
     assert analysis["scenarioGroups"] == [{
         "group": "Compensation",
         "cases": 3,
         "passed": 1,
         "failed": 2,
-        "passRate": 33.3,
     }]
     assert {
         item["category"] for item in analysis["failureGroups"]
@@ -2012,7 +2141,6 @@ def test_analyze_run_results_treats_no_metrics_case_as_non_pass():
         "totalCases": 2,
         "passedCases": 1,
         "failedCases": 1,
-        "passRate": 50.0,
     }
     assert any(
         item["category"] == "Execution or metric failure"

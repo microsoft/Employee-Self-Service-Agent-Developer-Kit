@@ -338,7 +338,7 @@ test('activates during startup so the guided layout is ready before startup sett
 });
 
 test('package version matches the current Maker artifact release', () => {
-    assert.strictEqual(pkg.version, '0.4.39');
+    assert.strictEqual(pkg.version, '0.4.40');
     assert.ok(fs.existsSync(path.join(__dirname, `ess-maker-profile-${pkg.version}.vsix`)));
     assert.ok(!fs.existsSync(path.join(__dirname, 'ess-maker-profile-0.4.37.vsix')));
 });
@@ -507,6 +507,13 @@ test('classifies non-fast-forward / diverged errors', () => {
 
 test('classifies dirty working tree errors', () => {
     assert.strictEqual(classifyPullError('error: Your local changes to the following files would be overwritten by merge').kind, 'dirty');
+});
+
+test('reports repository corruption without destructive recovery advice', () => {
+    const result = classifyPullError('fatal: pack has unresolved deltas');
+    assert.strictEqual(result.kind, 'corrupt');
+    assert.match(result.guidance, /preserve/i);
+    assert.doesNotMatch(classifyPullError('not possible to fast-forward').guidance, /reset --hard/i);
 });
 
 test('falls back to unknown with actionable guidance', () => {
