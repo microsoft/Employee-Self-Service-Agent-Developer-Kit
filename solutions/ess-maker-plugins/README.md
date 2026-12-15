@@ -24,7 +24,7 @@ ignores:
 |---|---|
 | `<plugin-name>-<version>.zip` | One plugin, ready for a host's local plugin folder or Claude **Upload plugin** |
 | `ess-maker-plugins-marketplace.zip` | Every plugin under `plugins/`, with the repository's catalogs pointing at them |
-| `<plugin-name>-cowork-<version>.zip` | A Copilot Cowork package, only with `--cowork-mcp-url` |
+| `<plugin-name>-cowork-<version>.zip` | A Copilot Cowork package, only with `--cowork-mcp-url`; a build without it names the plugins that have one |
 | `SHA256SUMS` | Checksums of the archives above |
 
 Before writing anything, the build checks that each plugin's `plugin.json`,

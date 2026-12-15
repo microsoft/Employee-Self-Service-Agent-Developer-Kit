@@ -315,3 +315,22 @@ def test_the_command_line_reports_problems_without_writing(tmp_path, capsys):
 
     assert "Build failed:" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_a_build_without_a_server_url_says_how_to_add_the_cowork_package(tmp_path, capsys):
+    _, several = make_repo(tmp_path / "several", {"alpha": True, "beta": True, "gamma": False})
+    _, none = make_repo(tmp_path / "none", {"gamma": False})
+
+    assert builder.cowork_hint(several) == (
+        "No Cowork package was built for ess-alpha, ess-beta. Its connector points at your own server, so build it "
+        "with that server's Connector URL: --cowork-mcp-url PLUGIN=https://<codespace-name>-8765.app.github.dev/mcp"
+    )
+    assert builder.cowork_hint(none) is None
+
+    assert builder.main(["--out", str(tmp_path / "plain")]) == 0
+    assert "No Cowork package was built for ess-starter-package-upgrades." in capsys.readouterr().err
+    assert not list((tmp_path / "plain").glob("*-cowork-*.zip"))
+
+    assert builder.main(["--out", str(tmp_path / "cowork"), "--cowork-mcp-url", URL]) == 0
+    assert "No Cowork package" not in capsys.readouterr().err
+    assert len(list((tmp_path / "cowork").glob("*-cowork-*.zip"))) == 1

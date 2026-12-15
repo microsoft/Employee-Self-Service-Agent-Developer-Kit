@@ -443,6 +443,19 @@ def _cowork_targets(plugins: Sequence[Plugin], values: Iterable[str], problems: 
     return list(targets.values())
 
 
+def cowork_hint(base: Path = HERE) -> str | None:
+    """Explain how to build the Cowork packages that a build without --cowork-mcp-url leaves out."""
+    ready = [plugin.name for plugin in discover(base) if plugin.cowork]
+    if not ready:
+        return None
+    url = "https://<codespace-name>-8765.app.github.dev/mcp"
+    flag = f"--cowork-mcp-url {url}" if len(ready) == 1 else f"--cowork-mcp-url PLUGIN={url}"
+    return (
+        f"No Cowork package was built for {', '.join(ready)}. Its connector points at your own server, "
+        f"so build it with that server's Connector URL: {flag}"
+    )
+
+
 # ----- build ------------------------------------------------------------------
 
 
@@ -531,6 +544,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "It points at your own server, so don't share it with others.",
             file=sys.stderr,
         )
+    elif not args.cowork_mcp_url and (hint := cowork_hint()):
+        print(f"\n{hint}", file=sys.stderr)
     return 0
 
 
