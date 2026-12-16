@@ -61,6 +61,7 @@ def emit_lifecycle_event(
             event_timestamp=str(event.get("timestamp") or ""),
             journey_started_at=str(lifecycle.get("startedAt") or "") if current_target else "",
             tenant_id=str(scope.get("entraTenantId") or "") if current_target else "",
+            block=True,
         )
     except Exception:  # noqa: BLE001 - telemetry cannot break /connect
         return

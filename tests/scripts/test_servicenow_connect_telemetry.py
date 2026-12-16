@@ -549,6 +549,7 @@ def test_emitter_projects_only_bounded_existing_fields(
         "event_timestamp": "",
         "journey_started_at": "",
         "tenant_id": "",
+        "block": True,
     }
 
 

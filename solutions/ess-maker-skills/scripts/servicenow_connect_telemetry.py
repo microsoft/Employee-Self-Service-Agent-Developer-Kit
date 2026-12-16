@@ -379,6 +379,7 @@ def emit_lifecycle_event(
             event_timestamp=str(event.get("timestamp") or ""),
             journey_started_at=str(event.get("journeyStartedAt") or ""),
             tenant_id=str(state.get("tenantId") or ""),
+            block=True,
         )
     except Exception:  # noqa: BLE001 - telemetry cannot break /connect
         return

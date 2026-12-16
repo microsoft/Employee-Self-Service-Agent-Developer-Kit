@@ -83,6 +83,7 @@ def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
         "event_timestamp": "",
         "journey_started_at": "",
         "tenant_id": "",
+        "block": True,
     }
 
 

@@ -397,6 +397,10 @@ _CONNECT_LIFECYCLE_CORRELATION_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-"
     r"[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
+_CONNECT_LIFECYCLE_GUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"[0-9a-f]{4}-[0-9a-f]{12}$"
+)
 _CONNECT_LIFECYCLE_REMEDIATION_RE = re.compile(
     r"^(?:WD-E2E-\d{3}|SN-DA-HRSD-PLUGIN-001|"
     r"SN-DA-(?:HRSD|ITSM)-(?:ADMIN-PREFLIGHT|"
@@ -2547,7 +2551,7 @@ def _bounded_value(value: str, allowed: set[str]) -> str:
 
 def _telemetry_guid(value: str) -> str:
     normalized = str(value or "").strip().lower()
-    return normalized if _CONNECT_LIFECYCLE_CORRELATION_RE.fullmatch(normalized) else ""
+    return normalized if _CONNECT_LIFECYCLE_GUID_RE.fullmatch(normalized) else ""
 
 
 def _telemetry_timestamp(value: str) -> str:

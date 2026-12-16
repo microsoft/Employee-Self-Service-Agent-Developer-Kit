@@ -1900,7 +1900,7 @@ def test_journey_identity_chronology_and_unknown_dimensions(captured_post):
         "event_sequence": 9,
         "event_timestamp": "2026-11-24T08:00:00Z",
         "journey_started_at": "2026-11-23T08:00:00Z",
-        "environment_id": "7f7c8f9c-1234-4abc-9def-0123456789ab",
+        "environment_id": "dce48699-0c84-e96f-9e4c-1f23bd11cd06",
         "validation_realm": "dev",
         "target_ring": "preprod",
         "step_id": "servicenow-oidc",
