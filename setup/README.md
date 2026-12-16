@@ -1,6 +1,6 @@
 # ESS ADK — One-Shot Installer
 
-A single command that installs everything needed for the ESS Maker Kit: VS Code, Python 3.12, Git, GitHub CLI, the .NET runtime, NuGet, uv, Copilot extensions, pip dependencies, and clones the repo.
+A single command that installs everything needed for the ESS Maker Kit: VS Code, Python 3.12, Git, GitHub CLI, the .NET runtime, NuGet, uv, the Microsoft Dev Tunnels CLI, Copilot extensions, pip dependencies, and clones the repo.
 
 **Windows** (PowerShell):
 
@@ -241,6 +241,7 @@ The installer provisions the following dependencies. Users do not need to instal
 | .NET runtime / SDK | 10 | Object Model serialization; macOS installs a user-local SDK to verify NuGet signatures | ❌ |
 | NuGet | Latest available | Retrieves Microsoft Object Model packages using configured package sources | ❌ |
 | uv | Latest | Runs the standalone starter package upgrades plugin's server when the plugin is enabled; setup warns and continues without it | ❌ |
+| Microsoft Dev Tunnels CLI (`devtunnel`) | Latest | Publishes the starter package upgrades server from your computer for apps such as Copilot Cowork (`--serve --tunnel devtunnel`); a preview service under its [license terms](https://aka.ms/devtunnels/tos). Setup warns and continues without it | ❌ |
 
 ### Python packages (installed via pip from `scripts/requirements.txt`)
 

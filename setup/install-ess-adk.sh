@@ -4,9 +4,10 @@
 #
 # Installs the full ESS Maker Kit toolchain on macOS:
 #   Homebrew, Python 3.12, Git, GitHub CLI, VS Code, the .NET 10 SDK,
-#   NuGet, Copilot extensions, pip and Object Model dependencies, clones
-#   the repo, and launches VS Code. /setup is user-driven — run it yourself
-#   in Copilot Chat when ready (requires VS Code 1.102+).
+#   NuGet, uv, the Microsoft Dev Tunnels CLI, Copilot extensions, pip and
+#   Object Model dependencies, clones the repo, and launches VS Code. /setup
+#   is user-driven — run it yourself in Copilot Chat when ready (requires
+#   VS Code 1.102+).
 #
 # Usage (full maker kit):
 #   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/main/setup/bootstrap-mac.sh)"
@@ -406,8 +407,10 @@ if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
             "NuGet" \
             "$INSTALL_ROOT/$REPO_NAME/.venv/bin/python $OBJECT_MODEL_INSTALLER_PATH"
     fi
-    # The standalone starter package upgrades plugin runs its MCP server with uv.
-    # Optional: setup continues without it; plugin enablement belongs to the host.
+    # The standalone starter package upgrades plugin runs its MCP server with uv,
+    # and publishes it from this computer with Microsoft Dev Tunnels
+    # (server.py --serve --tunnel devtunnel). Optional: setup continues without
+    # them; plugin enablement belongs to the host.
     if command -v uv &>/dev/null; then
         ok "uv (already installed at $(command -v uv))"
     elif brew install uv; then
@@ -415,6 +418,15 @@ if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
     else
         warn "uv was not installed. ESS ADK setup will continue."
         warn "The starter package upgrades plugin needs it. Install it later with: brew install uv"
+    fi
+    if command -v devtunnel &>/dev/null; then
+        ok "Dev Tunnels CLI (already installed at $(command -v devtunnel))"
+    elif brew install --cask devtunnel && command -v devtunnel &>/dev/null; then
+        ok "Dev Tunnels CLI"
+    else
+        warn "Dev Tunnels CLI was not installed. ESS ADK setup will continue."
+        warn "The starter package upgrades plugin needs it to serve apps such as Copilot Cowork from this computer."
+        warn "Install it later with: brew install --cask devtunnel"
     fi
 fi
 

@@ -9,7 +9,8 @@
 
       1. Verifies prerequisites (Windows 10/11, winget present).
       2. Uses winget to install VS Code, Python 3.12, PowerShell 7, Git,
-         GitHub CLI, the .NET 10 runtime, and NuGet.
+         GitHub CLI, the .NET 10 runtime, NuGet, uv, and the Microsoft Dev
+         Tunnels CLI.
       3. Installs Python pip and Microsoft Object Model dependencies so that
          /setup scripts work immediately.
       4. Installs the VS Code extensions required by the maker kit
@@ -516,6 +517,49 @@ function Install-PipRequirements {
     return $pipExit
 }
 
+# Helper: install a winget package that only some features need. Setup warns
+# and continues when it can't be installed. Returns $true when the command is
+# available afterwards.
+function Install-OptionalWingetTool {
+    param(
+        [string]$Id,
+        [string]$Name,
+        [string]$Command,
+        [string]$NeededBy,
+        [bool]$WingetAvailable
+    )
+    $manual = "winget install --id $Id --exact"
+    if (Get-Command $Command -ErrorAction SilentlyContinue) {
+        Write-Ok "$Name (already installed)"
+        return $true
+    }
+    $code = $null
+    if ($WingetAvailable) {
+        Start-Spinner "installing $Name ($Id)"
+        $wingetOutput = Invoke-Native {
+            & winget install --id $Id --source winget --exact --silent `
+                --accept-package-agreements --accept-source-agreements --disable-interactivity
+        }
+        $code = $LASTEXITCODE
+        Stop-Spinner
+        foreach ($rawLine in $wingetOutput) {
+            $line = "$rawLine".Trim()
+            if ($line -and $line -notmatch '^[\\/\|\-]$' -and $line -notmatch '[^\x20-\x7E]') {
+                Write-Host "      $line"
+            }
+        }
+        $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+                    [Environment]::GetEnvironmentVariable('Path','User')
+    }
+    if (($code -eq 0 -or $code -eq -1978335189) -and (Get-Command $Command -ErrorAction SilentlyContinue)) {
+        Write-Ok $Name
+        return $true
+    }
+    Write-Warn2 "$Name was not installed. ESS ADK setup will continue."
+    Write-Warn2 "$NeededBy Install it later with: $manual"
+    return $false
+}
+
 # ---------------------------------------------------------------------------
 # Installer telemetry (Aria/1DS). Fail-open: never breaks the install.
 # ---------------------------------------------------------------------------
@@ -816,37 +860,15 @@ if (-not $FlightCheckOnly) {
     }
 }
 if (-not $FlightCheckOnly) {
-    # The standalone starter package upgrades plugin runs its MCP server with uv.
-    # Optional: setup continues without it; plugin enablement belongs to the host.
-    $uvManual = 'winget install --id astral-sh.uv --exact'
-    if (Get-Command uv -ErrorAction SilentlyContinue) {
-        Write-Ok 'uv (already installed)'
-    } else {
-        $uvCode = $null
-        if ($wingetAvailable) {
-            Start-Spinner 'installing uv (astral-sh.uv)'
-            $wingetOutput = Invoke-Native {
-                & winget install --id astral-sh.uv --source winget --exact --silent `
-                    --accept-package-agreements --accept-source-agreements --disable-interactivity
-            }
-            $uvCode = $LASTEXITCODE
-            Stop-Spinner
-            foreach ($rawLine in $wingetOutput) {
-                $line = "$rawLine".Trim()
-                if ($line -and $line -notmatch '^[\\/\|\-]$' -and $line -notmatch '[^\x20-\x7E]') {
-                    Write-Host "      $line"
-                }
-            }
-            $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
-                        [Environment]::GetEnvironmentVariable('Path','User')
-        }
-        if (($uvCode -eq 0 -or $uvCode -eq -1978335189) -and (Get-Command uv -ErrorAction SilentlyContinue)) {
-            Write-Ok 'uv'
-        } else {
-            Write-Warn2 'uv was not installed. ESS ADK setup will continue.'
-            Write-Warn2 "The starter package upgrades plugin needs it. Install it later with: $uvManual"
-        }
-    }
+    # The standalone starter package upgrades plugin runs its MCP server with uv,
+    # and publishes it from this computer with Microsoft Dev Tunnels
+    # (server.py --serve --tunnel devtunnel). Optional: setup continues without
+    # them; plugin enablement belongs to the host.
+    $null = Install-OptionalWingetTool -Id 'astral-sh.uv' -Name 'uv' -Command 'uv' `
+        -NeededBy 'The starter package upgrades plugin needs it.' -WingetAvailable $wingetAvailable
+    $null = Install-OptionalWingetTool -Id 'Microsoft.devtunnel' -Name 'Dev Tunnels CLI' -Command 'devtunnel' `
+        -NeededBy 'The starter package upgrades plugin needs it to serve apps such as Copilot Cowork from this computer.' `
+        -WingetAvailable $wingetAvailable
 }
 Write-Ok 'Toolchain installed / verified'
 

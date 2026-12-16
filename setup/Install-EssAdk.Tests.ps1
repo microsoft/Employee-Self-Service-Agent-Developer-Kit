@@ -1055,6 +1055,100 @@ Test 'bootstrap-flightcheck-mac.sh accepts --ring and exports RING for install-e
     }
 }
 
+Test 'optional plugin tools install with winget and never stop setup' {
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$errors)
+    $defs = @($ast.FindAll({ param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -in @('Install-OptionalWingetTool', 'Invoke-Native')
+    }, $true))
+    if ($defs.Count -ne 2) { throw 'Install-OptionalWingetTool or Invoke-Native is missing' }
+    foreach ($def in $defs) { . ([scriptblock]::Create($def.Extent.Text)) }
+    function Write-Ok { param($m) $state.log += "ok $m" }
+    function Write-Warn2 { param($m) $state.log += "warn $m" }
+    function Start-Spinner { param($m) }
+    function Stop-Spinner { }
+    function Get-Command {
+        [CmdletBinding()] param([string]$Name)
+        if ($state.installed -contains $Name) { [pscustomobject]@{ Source = "/fake/$Name" } }
+    }
+    function winget {
+        $state.calls += ,($args -join ' ')
+        if ($state.exitCode -eq 0) { $state.installed += 'devtunnel' }
+        $global:LASTEXITCODE = $state.exitCode
+    }
+    $tool = @{ Id = 'Microsoft.devtunnel'; Name = 'Dev Tunnels CLI'; Command = 'devtunnel'; NeededBy = 'Remote mode needs it.' }
+    $manual = 'warn Remote mode needs it. Install it later with: winget install --id Microsoft.devtunnel --exact'
+    $savedPath = $env:Path
+    try {
+        $state = @{ installed = @('devtunnel'); exitCode = 0; calls = @(); log = @() }
+        $present = Install-OptionalWingetTool @tool -WingetAvailable $true
+        if (-not $present -or $state.calls.Count -ne 0 -or $state.log -notcontains 'ok Dev Tunnels CLI (already installed)') {
+            throw 'An installed tool must be reported without calling winget'
+        }
+
+        $state = @{ installed = @(); exitCode = 0; calls = @(); log = @() }
+        $installed = Install-OptionalWingetTool @tool -WingetAvailable $true
+        if (-not $installed -or $state.log -notcontains 'ok Dev Tunnels CLI') { throw 'A successful install must be reported' }
+        foreach ($flag in @('install --id Microsoft.devtunnel', '--exact', '--silent', '--accept-package-agreements', '--disable-interactivity')) {
+            if ($state.calls[0] -notlike "*$flag*") { throw "winget must be called with $flag (got: $($state.calls[0]))" }
+        }
+
+        $state = @{ installed = @(); exitCode = 1; calls = @(); log = @() }
+        $failed = Install-OptionalWingetTool @tool -WingetAvailable $true
+        if ($failed -or $state.log -notcontains 'warn Dev Tunnels CLI was not installed. ESS ADK setup will continue.' -or
+            $state.log -notcontains $manual) {
+            throw "A failed install must warn with the manual command and continue (got: $($state.log -join ' | '))"
+        }
+
+        $state = @{ installed = @(); exitCode = 0; calls = @(); log = @() }
+        $noWinget = Install-OptionalWingetTool @tool -WingetAvailable $false
+        if ($noWinget -or $state.calls.Count -ne 0 -or $state.log -notcontains $manual) {
+            throw 'Without winget, setup must warn with the manual command and continue'
+        }
+    } finally {
+        $env:Path = $savedPath
+    }
+}
+
+Test 'full installs provision uv and the Dev Tunnels CLI optionally; FlightCheck-only and DSC do not' {
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$errors)
+    foreach ($id in @('astral-sh.uv', 'Microsoft.devtunnel')) {
+        $calls = @($ast.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Install-OptionalWingetTool' -and
+            $node.Extent.Text -match "-Id '$([regex]::Escape($id))'"
+        }, $true))
+        if ($calls.Count -ne 1) { throw "Setup must provision $id through Install-OptionalWingetTool exactly once" }
+        $guarded = $false
+        for ($node = $calls[0].Parent; $node; $node = $node.Parent) {
+            if ($node -is [System.Management.Automation.Language.IfStatementAst] -and
+                $node.Clauses[0].Item1.Extent.Text -eq '-not $FlightCheckOnly' -and
+                $node.Clauses[0].Item2.Extent.StartOffset -le $calls[0].Extent.StartOffset -and
+                $calls[0].Extent.EndOffset -le $node.Clauses[0].Item2.Extent.EndOffset) {
+                $guarded = $true; break
+            }
+        }
+        if (-not $guarded) { throw "$id must be provisioned only in full installs (inside if (-not `$FlightCheckOnly))" }
+    }
+    $dsc = Get-Content (Join-Path $PSScriptRoot 'ess-adk-setup.winget.yaml') -Raw
+    if ($dsc -match 'Microsoft\.devtunnel') { throw 'The Dev Tunnels CLI must stay out of the fatal DSC manifest' }
+
+    $macSrc = Get-Content (Join-Path $PSScriptRoot 'install-ess-adk.sh') -Raw
+    $macEnd = $macSrc.IndexOf('ok "Toolchain installed / verified"')
+    $macFullOnly = $macSrc.LastIndexOf('if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then', $macEnd)
+    $macFi = $macSrc.LastIndexOf("`nfi", $macEnd)
+    if ($macFullOnly -lt 0 -or $macFi -lt $macFullOnly) { throw 'install-ess-adk.sh full-install toolchain block is missing' }
+    $macBlock = $macSrc.Substring($macFullOnly, $macFi - $macFullOnly)
+    if ($macBlock -notmatch 'elif brew install --cask devtunnel && command -v devtunnel') {
+        throw 'install-ess-adk.sh must install the Dev Tunnels cask in the full install'
+    }
+    if ($macBlock -notmatch 'warn "Install it later with: brew install --cask devtunnel"') {
+        throw 'install-ess-adk.sh must warn and continue when the Dev Tunnels cask is not installed'
+    }
+}
+
 # Summary
 Write-Host "`n$($passed + $failed) tests, $passed passed, $failed failed" -ForegroundColor $(if ($failed -gt 0) { 'Red' } else { 'Green' })
 exit $(if ($failed -gt 0) { 1 } else { 0 })
