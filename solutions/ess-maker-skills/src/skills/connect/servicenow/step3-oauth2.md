@@ -155,6 +155,8 @@ Go back to section 3.2 with CURRENT_PACK set to `hrsd`.
 Update `.local/connect/servicenow/steps.md` — change step 3 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 Update `.local/connect/servicenow/config.json` — set the status of each
 installed pack from `"pending"` to `"installed"` in the `packs` object.
 

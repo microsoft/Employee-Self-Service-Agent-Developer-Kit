@@ -215,6 +215,8 @@ Do NOT store the client secret in config.json.
 Update `.local/connect/servicenow/steps.md` — change step 2 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 **Message:**
 
 ✅ OAuth application created in ServiceNow.

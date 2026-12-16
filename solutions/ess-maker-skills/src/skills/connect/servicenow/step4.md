@@ -47,6 +47,8 @@ Wait for the script to complete. Check the output for:
 Update `.local/connect/servicenow/steps.md` — change step 4 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 Update `.local/connect/servicenow/config.json` — set `"status": "connected"`.
 
 Update `.local/config.json` — add or update a `connections` object:

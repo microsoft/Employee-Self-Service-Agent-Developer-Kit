@@ -82,7 +82,8 @@ from flightcheck import telemetry as _fc  # noqa: E402
 #        so PMs can split adoption dashboards by CA vs DA — ADO 7830949.
 # 1.6.0: added derived ``connector`` (workday|servicenow|"") on
 #        adk.flightcheck.run/result + adk.capability.use — ADO 7943641.
-SCHEMA_VERSION = "1.6.0"
+# 1.9.0: durable Connect step attribution and bounded shared auth outcomes.
+SCHEMA_VERSION = "1.9.0"
 
 # Surfaces the ADK emits from (spec enum: sdk | cli | studio | docs). The
 # Python skill scripts are the CLI surface.
@@ -100,6 +101,8 @@ EVENT_CAPABILITY_USE = "adk.capability.use"
 EVENT_FLIGHTCHECK_RUN = "adk.flightcheck.run"
 EVENT_FLIGHTCHECK_RESULT = "adk.flightcheck.result"
 EVENT_FLIGHTCHECK_ERROR = "adk.flightcheck.error"
+EVENT_CONNECT_LIFECYCLE = "adk.connect.lifecycle"
+EVENT_AUTH_ATTEMPT = "adk.auth.attempt"
 EVENT_CLIENT = "adk.client.event"
 
 CLIENT_EVENTS_SCHEMA_VERSION = 2
@@ -273,6 +276,70 @@ _CONNECTOR_SET = frozenset(CONNECTORS)
 CONNECTOR_LEGACY = "legacy"
 CONNECTOR_UNKNOWN = "unknown"
 
+CONNECT_LIFECYCLE_EVENTS = (
+    "invoked",
+    "plan_generated",
+    "roles_attested",
+    "phase_started",
+    "phase_paused",
+    "phase_resumed",
+    "phase_completed",
+    "blocked",
+    "completed",
+    "abandoned",
+)
+_CONNECT_LIFECYCLE_EVENT_SET = frozenset(CONNECT_LIFECYCLE_EVENTS)
+CONNECT_LIFECYCLE_EVENT_UNKNOWN = "unknown"
+CONNECT_LIFECYCLE_OUTCOMES = (
+    "success",
+    "blocked",
+    "failure",
+    "cancelled",
+)
+_CONNECT_LIFECYCLE_OUTCOME_SET = frozenset(CONNECT_LIFECYCLE_OUTCOMES)
+CONNECT_LIFECYCLE_OUTCOME_UNKNOWN = "unknown"
+CONNECT_LIFECYCLE_PHASES = (
+    "preflight",
+    "entra",
+    "workday_admin",
+    "connections",
+    "runtime",
+    "maker_validation",
+)
+_CONNECT_LIFECYCLE_PHASE_SET = frozenset(CONNECT_LIFECYCLE_PHASES)
+_CONNECT_LIFECYCLE_PHASE_ALIASES = {
+    "employee_validation": "maker_validation",
+}
+CONNECT_LIFECYCLE_PHASE_UNKNOWN = "unknown"
+CONNECT_LIFECYCLE_BLOCKER_CATEGORIES = (
+    "auth",
+    "permissions",
+    "connection",
+    "runtime",
+    "validation",
+    "state",
+    "timeout",
+    "platform",
+    "unknown",
+)
+_CONNECT_LIFECYCLE_BLOCKER_CATEGORY_SET = frozenset(
+    CONNECT_LIFECYCLE_BLOCKER_CATEGORIES
+)
+_CONNECT_LIFECYCLE_CORRELATION_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-"
+    r"[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
+_CONNECT_LIFECYCLE_GUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+_CONNECT_LIFECYCLE_REMEDIATION_RE = re.compile(
+    r"^(?:WD-E2E-\d{3}|SN-DA-HRSD-PLUGIN-001|"
+    r"SN-DA-(?:HRSD|ITSM)-(?:ADMIN-PREFLIGHT|"
+    r"ENTRA-SETUP|OIDC|CREDENTIAL|TOPICS|PORTAL|"
+    r"AGENT-CONNECTION|TEST)-001)$"
+)
+
 
 def normalize_connector(connector: str) -> str:
     """Normalize a ``connector`` value to the canonical enum.
@@ -290,6 +357,46 @@ def normalize_connector(connector: str) -> str:
     if c == CONNECTOR_LEGACY:
         return CONNECTOR_LEGACY
     return CONNECTOR_UNKNOWN
+
+
+def normalize_connect_lifecycle_event(event: str) -> str:
+    normalized = str(event or "").strip().lower().replace("-", "_")
+    if not normalized:
+        return ""
+    if normalized in _CONNECT_LIFECYCLE_EVENT_SET:
+        return normalized
+    return CONNECT_LIFECYCLE_EVENT_UNKNOWN
+
+
+def normalize_connect_lifecycle_outcome(outcome: str) -> str:
+    normalized = str(outcome or "").strip().lower()
+    if not normalized:
+        return ""
+    if normalized in _CONNECT_LIFECYCLE_OUTCOME_SET:
+        return normalized
+    return CONNECT_LIFECYCLE_OUTCOME_UNKNOWN
+
+
+def normalize_connect_lifecycle_phase(phase: str) -> str:
+    normalized = str(phase or "").strip().lower().replace("-", "_")
+    if not normalized:
+        return ""
+    normalized = _CONNECT_LIFECYCLE_PHASE_ALIASES.get(
+        normalized,
+        normalized,
+    )
+    if normalized in _CONNECT_LIFECYCLE_PHASE_SET:
+        return normalized
+    return CONNECT_LIFECYCLE_PHASE_UNKNOWN
+
+
+def normalize_connect_lifecycle_blocker_category(category: str) -> str:
+    normalized = str(category or "").strip().lower()
+    if not normalized:
+        return ""
+    if normalized in _CONNECT_LIFECYCLE_BLOCKER_CATEGORY_SET:
+        return normalized
+    return "unknown"
 
 
 # Outcomes the spec treats as errors (must carry error_* fields).
@@ -1348,6 +1455,233 @@ def emit_capability_use(
     data["adk_capability"] = normalize_capability(adk_capability)
     data["connector"] = normalize_connector(connector)
     return _emit(EVENT_CAPABILITY_USE, data, block=block)
+
+
+def emit_connect_lifecycle(
+    lifecycle_event: str,
+    *,
+    connector: str = "",
+    phase: str = "",
+    outcome: str = "",
+    duration_ms: int = 0,
+    retry_count: int = 0,
+    resume_count: int = 0,
+    blocker_category: str = "",
+    remediation_id: str = "",
+    correlation_id: str = "",
+    agent_id: str = "",
+    environment_id: str = "",
+    validation_realm: str = "",
+    target_ring: str = "",
+    step_id: str = "",
+    step_index: int = 0,
+    step_attempt: int = 0,
+    flow_version: int = 0,
+    event_sequence: int = 0,
+    event_timestamp: str = "",
+    journey_started_at: str = "",
+    tenant_id: str | None = None,
+    surface: str = SURFACE_CLI,
+    block: bool = False,
+) -> dict[str, Any]:
+    sid, _ = get_session(surface)
+    target = {} if tenant_id is None else {
+        "tenant_id": _sanitize_tenant_id(tenant_id),
+        "tenant_name": (
+            _IDENTITY["tenant_name"]
+            if tenant_id == _IDENTITY["tenant_id"]
+            else ""
+        ),
+    }
+    data = common_dimensions(surface, session_id=sid, **target)
+    normalized_correlation = str(correlation_id or "").strip().lower()
+    if not _CONNECT_LIFECYCLE_CORRELATION_RE.fullmatch(normalized_correlation):
+        normalized_correlation = ""
+    normalized_agent_id = str(agent_id or "").strip().lower()
+    if not _CONNECT_LIFECYCLE_CORRELATION_RE.fullmatch(normalized_agent_id):
+        normalized_agent_id = ""
+    normalized_remediation_id = str(remediation_id or "").strip().upper()
+    if not _CONNECT_LIFECYCLE_REMEDIATION_RE.fullmatch(
+        normalized_remediation_id
+    ):
+        normalized_remediation_id = ""
+    normalized_event = normalize_connect_lifecycle_event(lifecycle_event)
+    data.update(
+        {
+            "agent_id": normalized_agent_id,
+            "connector": normalize_connector(connector),
+            "lifecycle_event": normalized_event,
+            "phase": normalize_connect_lifecycle_phase(phase),
+            "outcome": normalize_connect_lifecycle_outcome(outcome),
+            "duration_ms": max(0, int(duration_ms)),
+            "retry_count": max(0, int(retry_count)),
+            "resume_count": max(0, int(resume_count)),
+            "blocker_category": (
+                normalize_connect_lifecycle_blocker_category(
+                    blocker_category
+                )
+            ),
+            "remediation_id": normalized_remediation_id,
+            "correlation_id": normalized_correlation,
+            "journey_schema_version": 1,
+            "environment_id": _telemetry_guid(environment_id),
+            "validation_realm": _bounded_value(
+                validation_realm, {"dev", "test", "prod"}
+            ),
+            "target_ring": _bounded_value(
+                target_ring, {"test", "preprod", "prod"}
+            ),
+            "step_id": _bounded_value(
+                step_id,
+                {
+                    "preflight",
+                    "entra",
+                    "workday-admin",
+                    "connections",
+                    "runtime",
+                    "maker-validation",
+                    "plugin-prerequisites",
+                    "entra-registration",
+                    "servicenow-oidc",
+                    "credential",
+                    "topics",
+                    "portal-url",
+                    "agent-connection",
+                    "test",
+                },
+            ),
+            "step_index": max(0, int(step_index)),
+            "step_attempt": max(0, int(step_attempt)),
+            "flow_version": max(0, int(flow_version)),
+            "event_sequence": max(0, int(event_sequence)),
+            "event_timestamp": _telemetry_timestamp(event_timestamp),
+            "journey_started_at": _telemetry_timestamp(journey_started_at),
+            "duration_kind": (
+                "unpaused_step_elapsed"
+                if normalized_event in {"phase_completed", "phase_paused"}
+                else "unspecified"
+            ),
+            "event_id": (
+                str(
+                    uuid.uuid5(
+                        uuid.UUID(normalized_correlation),
+                        str(event_sequence),
+                    )
+                )
+                if normalized_correlation and event_sequence > 0
+                else ""
+            ),
+        }
+    )
+    return _emit(EVENT_CONNECT_LIFECYCLE, data, block=block)
+
+
+def _bounded_value(value: str, allowed: set[str]) -> str:
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in allowed else ""
+
+
+def _telemetry_guid(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    return (
+        normalized
+        if _CONNECT_LIFECYCLE_GUID_RE.fullmatch(normalized)
+        else ""
+    )
+
+
+def _telemetry_timestamp(value: str) -> str:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.isoformat() if parsed.utcoffset() is not None else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def emit_auth_attempt(
+    *,
+    service: str,
+    method: str = "",
+    outcome: str,
+    error_category: str = "",
+    duration_ms: int = 0,
+    tenant_id: str = "",
+    adk_capability: str = "",
+    connector: str = "",
+    correlation_id: str = "",
+    step_id: str = "",
+    validation_realm: str = "",
+    target_ring: str = "",
+    block: bool = False,
+) -> dict[str, Any]:
+    """Emit one bounded terminal outcome for a shared token acquisition."""
+    sid, _ = get_session(SURFACE_CLI)
+    target_tenant = _sanitize_tenant_id(tenant_id)
+    data = common_dimensions(
+        SURFACE_CLI,
+        session_id=sid,
+        tenant_id=target_tenant,
+        tenant_name=(
+            _IDENTITY["tenant_name"]
+            if target_tenant == _IDENTITY["tenant_id"]
+            else ""
+        ),
+    )
+    data.update(
+        {
+            "auth_attempt_id": str(uuid.uuid4()),
+            "auth_service": _bounded_value(
+                service, {"dataverse", "flow", "agentbuilder"}
+            ),
+            "auth_method": _bounded_value(
+                method, {"silent", "interactive"}
+            ),
+            "outcome": _bounded_value(
+                outcome, {"success", "failure", "cancelled", "timeout"}
+            ),
+            "error_category": _bounded_value(
+                error_category,
+                {
+                    "authentication",
+                    "consent",
+                    "permissions",
+                    "account_mismatch",
+                    "network",
+                    "unknown",
+                },
+            ),
+            "duration_ms": max(0, int(duration_ms)),
+            "adk_capability": normalize_capability(adk_capability),
+            "connector": normalize_connector(connector),
+            "correlation_id": _telemetry_guid(correlation_id),
+            "validation_realm": _bounded_value(
+                validation_realm, {"dev", "test", "prod"}
+            ),
+            "target_ring": _bounded_value(
+                target_ring, {"test", "preprod", "prod"}
+            ),
+            "step_id": _bounded_value(
+                step_id,
+                {
+                    "preflight",
+                    "entra",
+                    "workday-admin",
+                    "connections",
+                    "runtime",
+                    "maker-validation",
+                    "plugin-prerequisites",
+                    "entra-registration",
+                    "servicenow-oidc",
+                    "credential",
+                    "topics",
+                    "portal-url",
+                    "agent-connection",
+                    "test",
+                },
+            ),
+        }
+    )
+    return _emit(EVENT_AUTH_ATTEMPT, data, block=block)
 
 
 def emit_flightcheck_run(

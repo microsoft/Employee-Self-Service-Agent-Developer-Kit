@@ -325,6 +325,8 @@ If CREATED_USER_SYS_ID was set (user was created in step 2.3), also add:
 Update `.local/connect/servicenow/steps.md` — change step 2 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 **Message:**
 
 ✅ Entra ID connection secured — app registered and ServiceNow OIDC
