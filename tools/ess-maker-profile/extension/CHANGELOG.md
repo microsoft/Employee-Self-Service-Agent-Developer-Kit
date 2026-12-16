@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.45 (POC)
+
+- Bundle starter package upgrades plugin 0.3.8. Remote mode can run on your own
+  computer: `--serve --tunnel devtunnel` publishes it through a persistent
+  Microsoft dev tunnel, signed in with your GitHub account, so the connector
+  URL stays the same from one start to the next. The connector URL moves to
+  `/starter-package-upgrades/mcp`; rebuild Cowork packages made for `/mcp`.
+  Opening the server's address in a browser lists its tools.
+
 ## 0.4.44 (POC)
 
 - Bundle starter package upgrades plugin 0.3.7. In the merge editor each pane

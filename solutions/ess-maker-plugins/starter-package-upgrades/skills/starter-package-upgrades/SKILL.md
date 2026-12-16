@@ -54,8 +54,9 @@ When it's available, continue to **Open the review**.
 When it isn't, ask the user to enable the installed plugin's MCP server in
 the host's customization settings, or use **Command-line fallback**. In a
 remote host such as Copilot Cowork, the tools come from the server the maker
-runs in their own codespace: ask them to start it (`server.py --serve`) and
-check the connector. The command-line fallback isn't available there.
+runs on their own computer or in their own codespace: ask them to start it
+(`server.py --serve`) and check the connector. The command-line fallback isn't
+available there.
 
 ### Start the upgrade server
 

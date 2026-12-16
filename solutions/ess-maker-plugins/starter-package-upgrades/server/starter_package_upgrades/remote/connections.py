@@ -11,8 +11,9 @@ it, and nothing here is ever written to disk.
 
 Microsoft hands each sign-in back to ``http://localhost:<sign-in port>``, the
 ADK app's registered redirect for public clients. That address reaches this
-server only from a computer that forwards the port into the codespace, so only
-the codespace's owner can finish a sign-in. The PKCE verifier never leaves the
+server only from a browser on the computer that runs it, or from a computer
+that forwards the port into the codespace that runs it, so only the server's
+owner can finish a sign-in. The PKCE verifier never leaves the
 server, and the link's ``state`` ties the returned code to the connection that
 asked for it.
 """
@@ -141,6 +142,7 @@ class ConnectionRegistry:
         sign_in_wait: float = 20.0,
         sign_in_port: int = DEFAULT_SIGN_IN_PORT,
         codespace_name: str | None = None,
+        in_codespace: bool = True,
         clock: Callable[[], float] = time.time,
         app_factory: Callable[[str | None, Any], Any] | None = None,
         manager_factory: Callable[..., Any] = _default_manager,
@@ -152,6 +154,7 @@ class ConnectionRegistry:
         self.sign_in_wait = sign_in_wait
         self.sign_in_port = sign_in_port
         self.codespace_name = codespace_name
+        self.in_codespace = in_codespace
         self._log = log
         self._clock = clock
         self._app_factory = app_factory or self._public_app
@@ -392,20 +395,34 @@ class ConnectionRegistry:
     def _pending(self, pending: BrowserSignIn, *, waited: bool = False) -> dict[str, Any]:
         until = time.strftime("%H:%M UTC", time.gmtime(pending.expires_at))
         port = pending.port
-        still = (
-            "Microsoft hasn't handed the sign-in back yet. If your browser couldn't reach localhost after you "
-            "signed in, the sign-in port isn't forwarded: forward it as described below, then open the link again. "
-        ) if waited else ""
+        if self.in_codespace:
+            still = (
+                "Microsoft hasn't handed the sign-in back yet. If your browser couldn't reach localhost after you "
+                "signed in, the sign-in port isn't forwarded: forward it as described below, then open the link "
+                "again. "
+            )
+            where = (
+                f"Microsoft hands the sign-in back to http://localhost:{port} on your computer, so that port must "
+                f"reach your codespace: keep VS Code desktop connected to the codespace, or first run "
+                f"`{forward_command(port, self.codespace_name)}` on your computer. "
+            )
+        else:
+            still = (
+                "Microsoft hasn't handed the sign-in back yet. If your browser couldn't reach localhost after you "
+                "signed in, it isn't on the computer that runs the server: open the link there. "
+            )
+            where = (
+                f"Open it on the computer that runs the server: Microsoft hands the sign-in back to "
+                f"http://localhost:{port} there. "
+            )
         return {
             "status": "sign_in_pending",
             "pending": True,
             **pending.public(),
             "message": (
-                f"{still}To sign in, open this link in your browser and sign in with your work account:\n"
-                f"{pending.url}\n"
-                f"Then tell me you're done. Microsoft hands the sign-in back to http://localhost:{port} on your "
-                f"computer, so that port must reach your codespace: keep VS Code desktop connected to the "
-                f"codespace, or first run `{forward_command(port, self.codespace_name)}` on your computer. "
+                f"{still if waited else ''}To sign in, open this link in your browser and sign in with your work "
+                f"account:\n{pending.url}\n"
+                f"Then tell me you're done. {where}"
                 f"The link works until {until}. Only open a sign-in link you asked for yourself."
             ),
         }

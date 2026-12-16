@@ -16,19 +16,22 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 
+from starter_package_upgrades.remote import landing
 from starter_package_upgrades.remote.access_log import HttpGuard, SelfCheckProbe
 from starter_package_upgrades.remote.connections import IDLE_SECONDS, MAX_CONNECTIONS
-from starter_package_upgrades.remote.settings import RemoteSettings
+from starter_package_upgrades.remote.settings import MCP_PATH, RemoteSettings
 from starter_package_upgrades.release import APPLY_AVAILABLE
 
 SERVER_NAME = "ess-starter-package-upgrades"
+SERVER_TITLE = "ESS starter package upgrades"
 REMOTE_INSTRUCTIONS = (
-    "\n\nThis server runs in the maker's own Codespace and is reached over the internet. It has no sign-in of its "
-    "own: each connection signs in to Microsoft separately. If connect_upgrade_account returns sign_in_pending, show "
-    "the maker its message, including the sign-in link exactly as returned, ask them to open the link in their own "
-    "browser, and call connect_upgrade_account again with the same arguments when they say they're done. Never ask "
+    "\n\nThis server runs on the maker's own computer or codespace and is reached over the internet. It has no "
+    "sign-in of its own: each connection signs in to Microsoft separately. If connect_upgrade_account returns "
+    "sign_in_pending, show the maker its message, including the sign-in link exactly as returned, ask them to open "
+    "the link in their own browser, and call connect_upgrade_account again with the same arguments when they say "
+    "they're done. Never ask "
     "for passwords, codes or tokens, and never open the link yourself. If a tool returns sign_in_required, start a "
     "new sign-in the same way. If connecting returns sign_in_unavailable, don't start another sign-in: show the "
     "message, because a new link fails the same way. "
@@ -67,8 +70,8 @@ def create_remote_server(server_module: ModuleType, settings: RemoteSettings) ->
         instructions_addendum=REMOTE_INSTRUCTIONS,
         host=settings.host,
         port=settings.port,
-        streamable_http_path="/mcp",
-        # Sessions carry each connection's sign-in; replies stay plain JSON for the Codespaces forwarder.
+        streamable_http_path=MCP_PATH,
+        # Sessions carry each connection's sign-in; replies stay plain JSON for forwarders and tunnels.
         stateless_http=False,
         json_response=True,
         session_idle_timeout=IDLE_SECONDS,
@@ -92,10 +95,19 @@ def build_app(
 ) -> tuple[Any, Starlette]:
     """Returns (the guarded ASGI app to serve, the inner Starlette app for lifespan in tests)."""
     server = create_remote_server(server_module, settings)
+
+    async def landing_page(_request: Request) -> HTMLResponse:
+        tools = await server.list_tools()
+        page = landing.render([landing.listed(SERVER_TITLE, settings.resource_url, tools)])
+        return HTMLResponse(page, headers=landing.HEADERS)
+
     server.custom_route("/healthz", methods=["GET"], include_in_schema=False)(_health)
+    server.custom_route("/", methods=["GET"], include_in_schema=False)(landing_page)
     app = server.streamable_http_app()
     app.router.redirect_slashes = False
     app.add_exception_handler(404, _not_found)
     app.add_exception_handler(405, _not_allowed)
-    guarded = HttpGuard(app, allowed_hosts=settings.allowed_hosts, log=log, sessions=connections, probe=probe)
+    guarded = HttpGuard(
+        app, allowed_hosts=settings.allowed_hosts, log=log, sessions=connections, probe=probe, mcp_path=MCP_PATH,
+    )
     return guarded, app

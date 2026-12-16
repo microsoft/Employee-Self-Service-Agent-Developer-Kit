@@ -28,7 +28,7 @@ other paths start at the repository root.
 ```mermaid
 flowchart LR
     U([Maker]) --- C[Copilot Cowork<br/>skill and connector]
-    C -- "MCP over HTTPS<br/>no Authorization header" --> S[MCP server<br/>maker's codespace<br/>public client 417219b4]
+    C -- "MCP over HTTPS<br/>no Authorization header" --> S[MCP server<br/>maker's computer or codespace<br/>public client 417219b4]
     U -- "opens the sign-in link" --> B[Maker's browser]
     B <-- "sign in and consent" --> E[Microsoft Entra ID]
     B -- "form_post code and state<br/>to http://localhost:8766" --> S
@@ -43,7 +43,7 @@ sequenceDiagram
     autonumber
     participant U as Maker
     participant C as Cowork (skill)
-    participant S as MCP server (codespace)
+    participant S as MCP server (maker's computer or codespace)
     participant B as Maker's browser
     participant E as Entra ID
     participant P as Power Platform API
@@ -59,7 +59,7 @@ sequenceDiagram
     E-->>B: sign-in and consent prompts
     B->>E: maker signs in
     E-->>B: page that POSTs code and state to http://localhost:8766
-    B->>S: POST code and state through the forwarded port 8766
+    B->>S: POST code and state to port 8766 (local, or forwarded to a codespace)
     S->>S: look up the flow by state, reject if unknown, used or expired
     S->>E: redeem code plus code_verifier (no client secret)
     E-->>S: access, refresh and ID tokens for the maker
@@ -121,9 +121,10 @@ it itself (`solutions/ess-maker-plugins/starter-package-upgrades/skills/connect/
 ### 3. Return through the sign-in port (`remote/sign_in_port.py`)
 
 Entra makes the browser POST `code` and `state` to `http://localhost:8766` on the
-maker's computer. That reaches the codespace only if the port is forwarded: VS Code
-desktop does it while connected, or the maker runs
-`gh codespace ports forward 8766:8766 -c <codespace-name>`.
+maker's computer. When the server runs on that computer (published through a dev tunnel),
+the listener receives it directly; the tunnel never publishes the sign-in port. A server in a
+codespace receives it only if the port is forwarded: VS Code desktop does it while connected,
+or the maker runs `gh codespace ports forward 8766:8766 -c <codespace-name>`.
 
 The listener binds to `127.0.0.1` and accepts a request only when:
 
@@ -209,7 +210,7 @@ Tokens go to the OS credential store when one is available; otherwise to an owne
 |---|---|---|
 | What the host sends the server | Nothing (`None`) | The user's token for the server's own API |
 | The server's Entra role | Public client; the user signs in to it directly | Confidential client that exchanges the incoming token |
-| Who proves the user's identity | The maker's browser, through the forwarded port | The host, through the Microsoft Enterprise token store |
+| Who proves the user's identity | The maker's browser, through the local or forwarded sign-in port | The host, through the Microsoft Enterprise token store |
 | Server credential | None | Certificate, secret or managed identity |
 
 Getting there would need an Entra app that exposes a delegated scope, an SSO registration

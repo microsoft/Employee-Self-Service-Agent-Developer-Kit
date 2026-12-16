@@ -98,7 +98,7 @@ credential store, so tokens use the owner-only file described below.
 **Not supported yet:** claude.ai chat, ChatGPT on the web, Microsoft 365 Copilot
 Cowork, and Microsoft 365 Copilot Chat. They need a remote MCP server. The
 [remote mode preview](#remote-mode-preview) serves this plugin from your own
-codespace for them, but it hasn't been validated with those apps yet.
+computer or codespace for them, but it hasn't been validated with those apps yet.
 
 Inline display of the review panel depends on the host's MCP Apps support.
 Every host can use the chat and CLI fallback described below.
@@ -202,10 +202,77 @@ maker-reviewed document content (text or a JSON object), not an API change set.
 
 Remote mode serves the same tools to apps that need a remote MCP server, such
 as claude.ai, Claude desktop, ChatGPT and Microsoft 365 Copilot Cowork. It's a
-preview: it hasn't been validated with those apps yet. The server runs in your
-own GitHub Codespace and stops when you stop it or the codespace stops. It has
-no sign-in of its own: each app connection signs in to Microsoft separately, in
-your browser.
+preview: it hasn't been validated with those apps yet. The server runs on your
+own computer, from your clone of this repository, or in your own GitHub
+Codespace, and stops when you stop it. It has no sign-in of its own: each app
+connection signs in to Microsoft separately, in your browser.
+
+The connector URL is the server's public address followed by
+`/starter-package-upgrades/mcp`; each MCP server has its own path under the
+address. Open the public address itself in a browser to see the server's tools
+and connector URL. Servers started before this path existed used `/mcp`:
+update connectors and rebuild Cowork packages that use the old URL.
+
+### On your computer, with Microsoft Dev Tunnels
+
+[Microsoft Dev Tunnels](https://learn.microsoft.com/azure/developer/dev-tunnels/overview)
+publishes the server from your computer at an address that stays the same
+every time you start it.
+
+The ESS ADK installer (`setup/` in this repository) installs the Dev Tunnels CLI
+on Windows and macOS. Without it, install the CLI yourself and open a new
+terminal: `winget install Microsoft.devtunnel` on Windows,
+`brew install --cask devtunnel` on macOS, or
+`curl -sL https://aka.ms/DevTunnelCliInstall | bash` on Linux. The server
+itself never installs it, and says how to when it's missing.
+
+Each time you want to work:
+
+1. In your clone of this repository, run:
+
+   ```text
+   uv run --python 3.12 --script solutions/ess-maker-plugins/starter-package-upgrades/server/server.py --serve --tunnel devtunnel --allow-account you@contoso.com
+   ```
+
+   Dev Tunnels signs in with your GitHub account: the one GitHub CLI
+   (`gh`) is signed in with, or the one you name with
+   `--tunnel-account <GitHub username>`. The first time, it opens your browser
+   to sign in to GitHub. Dev Tunnels keeps that sign-in for several days, so
+   later starts don't ask. If Dev Tunnels is signed in with another account,
+   the server asks before signing it out. If the browser signs in with a
+   different GitHub account, the server signs Dev Tunnels out again and
+   publishes nothing.
+2. The terminal shows the connector URL,
+   `https://<tunnel>-8765.<region>.devtunnels.ms/starter-package-upgrades/mcp`.
+   It stays the same from one start to the next, unless you change `--port` or
+   don't start the server for 30 days.
+3. In your app, add a custom connector with the connector URL and no
+   authentication. For Copilot Cowork, build and upload a Cowork package
+   instead; see [Microsoft Copilot Cowork](#microsoft-copilot-cowork).
+4. Ask the app to connect your account. It shows a sign-in link. Open it in a
+   browser on the computer that runs the server, sign in with your work
+   account, and tell the app you're done. Only open a sign-in link you asked
+   for yourself.
+5. Keep the terminal open while you work. Ctrl+C stops the server; a running
+   apply finishes first.
+
+The server keeps one tunnel, labelled `ess-adk-mcp`, in your Dev Tunnels
+account, and publishes only its own port there. It turns on anonymous access to
+that port when it starts, and off when it stops. While the server is stopped,
+the address answers with a Dev Tunnels sign-in page. The sign-in port, 8766, is
+never published. HTTPS ends at the Dev Tunnels relay, which passes each request
+on to your computer.
+
+Dev Tunnels is a preview service for development and testing, without a
+service-level agreement. Its [license terms](https://aka.ms/devtunnels/tos)
+allow it for developing and testing your own applications, not for offering it
+for others to use; check them before you share your server. Your organization
+can turn off Dev Tunnels or anonymous tunnels with policy; then the server
+stops with `tunnel_access_refused`, or its startup check says the address asks
+for a sign-in. Dev Tunnels also has [usage limits](https://aka.ms/devtunnels/limits)
+per account.
+
+### In GitHub Codespaces
 
 Each time you want to work:
 
@@ -217,7 +284,7 @@ Each time you want to work:
    ```
 
    The terminal shows the connector URL,
-   `https://<codespace-name>-8765.app.github.dev/mcp`.
+   `https://<codespace-name>-8765.app.github.dev/starter-package-upgrades/mcp`.
 2. Make the port public so the app can reach it:
    `gh codespace ports visibility 8765:public -c $CODESPACE_NAME`. The server
    checks the URL after it starts and tells you if the port is still private.
@@ -235,11 +302,15 @@ Each time you want to work:
 6. Keep the terminal open while you work. Ctrl+C stops the server; a running
    apply finishes first.
 
+### Signing in
+
 After you sign in, Microsoft sends your browser to `http://localhost:8766`,
-the ADK sign-in app's registered address. Your computer forwards that request
-to the server, which finishes the sign-in. If the browser says it can't reach
-localhost, the port isn't forwarded: forward it, then open the same link again
-within 10 minutes. VS Code for the Web can't forward it to `localhost`.
+the ADK sign-in app's registered address. On the computer that runs the
+server, that's the server itself. From a codespace, your computer forwards that
+request to the server. If the browser says it can't reach localhost, it isn't
+on the computer that runs the server, or the port isn't forwarded: fix that,
+then open the same link again within 10 minutes. VS Code for the Web can't
+forward it to `localhost`.
 
 A sign-in lasts for that app connection only. It ends when the app closes the
 connection, after 30 minutes without a call, after 8 hours, or when the server
@@ -253,12 +324,13 @@ What protects you:
 - Anyone with the URL can reach the server, but tools act only as the account
   signed in on that connection. A connection never sees another connection's
   sign-in, reviews or merge text.
-- A sign-in finishes only in a browser whose `localhost:8766` reaches your
-  codespace, so other people can't sign in on your server even if they have its
-  URL. The sign-in port accepts only `localhost` requests; it refuses its
-  Codespaces URL even if the port is made public. Someone with your server's URL
-  could still send you a sign-in link of their own, so open only links your own
-  chat just showed you.
+- A sign-in finishes only in a browser whose `localhost:8766` reaches the
+  server: on the computer that runs it, or one that forwards the port to your
+  codespace. So other people can't sign in on your server even if they have its
+  URL. The sign-in port accepts only `localhost` requests; the tunnel never
+  publishes it, and it refuses its Codespaces URL even if that port is made
+  public. Someone with your server's URL could still send you a sign-in link of
+  their own, so open only links your own chat just showed you.
 - `--allow-account` and `--allow-tenant` (each repeatable) refuse every other
   account with `account_not_allowed`. Without them, any Microsoft account that
   signs in through your browser is accepted, and the server says so when it
@@ -281,9 +353,13 @@ Some apps stop waiting for a tool after about 30 seconds. A slower step answers
 work twice. An apply is never started twice: when it's still running, check the
 result instead.
 
-Options: `--port` or `ESS_UPGRADE_PORT` (default 8765); `--sign-in-port` or
+Options: `--tunnel devtunnel` to publish the server from your computer, with
+`--tunnel-account <GitHub username>` for the GitHub account Dev Tunnels signs
+in with (default: GitHub CLI's signed-in account); `--port` or
+`ESS_UPGRADE_PORT` (default 8765); `--sign-in-port` or
 `ESS_UPGRADE_SIGN_IN_PORT` (default 8766; forward the same port number);
-`--public-url` or `ESS_UPGRADE_PUBLIC_URL` outside Codespaces;
+`--public-url` or `ESS_UPGRADE_PUBLIC_URL` for an address you publish another
+way, outside Codespaces and without `--tunnel`;
 `--allow-account` or `ESS_UPGRADE_ALLOWED_ACCOUNTS` and `--allow-tenant` or
 `ESS_UPGRADE_ALLOWED_TENANTS` (comma separated); `--data-dir` or
 `ESS_UPGRADE_DATA_DIR`; `ESS_UPGRADE_TOOL_BUDGET`, the seconds a tool call waits
@@ -291,13 +367,21 @@ before answering "still working" (default 25, between 5 and 120);
 `ESS_UPGRADE_ALLOWED_HOSTS` and `ESS_UPGRADE_ALLOWED_ORIGINS` for a different
 proxy.
 
-Not verified yet: the browser sign-in through a forwarded port end to end with
-the ADK sign-in app, whether every app keeps one MCP session for a whole chat
-(if not, it asks you to sign in more often), and whether your organization
-allows public codespace ports. In a first Copilot Cowork test, Cowork kept one
-MCP session for the chat. Cowork, claude.ai and ChatGPT document support for the
-same MCP Apps standard the review app uses, with no app-specific settings. None
-has been tested with this app yet; where the review app doesn't show, the review
+Tunnels are interchangeable: each one is a module under
+`server/starter_package_upgrades/remote/tunnels/` that signs in, keeps a
+persistent address, publishes the port and withdraws it again. Another tunnel
+or reverse proxy can replace Dev Tunnels there without changing the server.
+
+Not verified yet: the browser sign-in end to end with the ADK sign-in app,
+whether every app keeps one MCP session for a whole chat (if not, it asks you
+to sign in more often), whether your organization allows public codespace ports
+or anonymous dev tunnels, and Dev Tunnels' GitHub sign-in (tested so far with a
+Microsoft account), including enterprise managed GitHub accounts. Serving
+through a dev tunnel was tested with a plain MCP client, not yet with Cowork. In
+a first Copilot Cowork test against a codespace, Cowork kept one MCP session
+for the chat. Cowork, claude.ai and ChatGPT document support for the same MCP
+Apps standard the review app uses, with no app-specific settings. None has been
+tested with this app yet; where the review app doesn't show, the review
 continues in chat.
 
 ## Enable it for a repository folder
@@ -361,15 +445,16 @@ disagrees.
 Cowork plugins are Microsoft 365 app packages: a `manifest.json` that declares
 skills (`agentSkills`) and MCP connectors (`agentConnectors`), plus two icons.
 A connector's URL is fixed in the package, so each maker builds a package that
-points to the [remote mode](#remote-mode-preview) server in their own codespace.
+points to the [remote mode](#remote-mode-preview) server on their own computer
+or in their own codespace.
 
-1. Start remote mode, make port 8765 public and check that port 8766 is
-   forwarded, as described above.
-2. In the codespace, build your package with the connector URL the server
-   printed:
+1. Start remote mode as described above. With Dev Tunnels, the URL stays the
+   same, so you build the package once.
+2. In your clone of this repository (or the codespace), build your package
+   with the connector URL the server printed:
 
    ```text
-   python solutions/ess-maker-plugins/scripts/build.py --cowork-mcp-url https://<codespace-name>-8765.app.github.dev/mcp
+   python solutions/ess-maker-plugins/scripts/build.py --cowork-mcp-url https://<tunnel>-8765.<region>.devtunnels.ms/starter-package-upgrades/mcp
    ```
 
 3. In Cowork, select **Plugins** > **Add** > **Upload**, choose
@@ -380,10 +465,11 @@ points to the [remote mode](#remote-mode-preview) server in their own codespace.
 
 The package holds manifest version 1.29, this plugin's skills, and one connector
 with `authorization` type `None`. Its app ID comes from the URL, so rebuilding
-for the same codespace updates the same plugin, and every maker gets a
+for the same server address updates the same plugin, and every maker gets a
 different one. It's personal: anyone you share it with reaches your server, but
-can't finish a sign-in there, because sign-ins come back only through your own
-forwarded port. `dist/` is ignored by git; don't commit or publish a Cowork
+can't finish a sign-in there, because sign-ins come back only to `localhost` on
+the computer that runs it (or one that forwards the port to your codespace).
+`dist/` is ignored by git; don't commit or publish a Cowork
 package. The URL must be your server's public HTTPS address; Cowork can't reach
 a local one.
 

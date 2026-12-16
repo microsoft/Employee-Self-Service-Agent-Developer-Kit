@@ -17,6 +17,9 @@ DEFAULT_PORT = 8765
 DEFAULT_SIGN_IN_PORT = 8766
 DEFAULT_TOOL_BUDGET = 25.0
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+# Each MCP server on a host gets its own route, so one public address can serve several.
+ROUTE = "starter-package-upgrades"
+MCP_PATH = f"/{ROUTE}/mcp"
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,7 @@ class RemoteSettings:
 
     @property
     def resource_url(self) -> str:
-        return f"{self.public_url}/mcp"
+        return f"{self.public_url}{MCP_PATH}"
 
 
 def _split(value: str | None) -> list[str]:
@@ -53,7 +56,7 @@ def normalize_public_url(value: str) -> str:
     ):
         raise UpgradeError(
             "invalid_public_url",
-            "The public URL must be an https:// origin with no path, such as https://name-8765.app.github.dev.",
+            "The public URL must be an https:// origin with no path, such as https://name-8765.usw2.devtunnels.ms.",
         )
     return f"{parts.scheme}://{parts.netloc.casefold()}"
 
@@ -97,16 +100,14 @@ def _port(value: int | str, name: str) -> int:
     return port
 
 
-def resolve(
+def listen(
     *,
     port: int | None = None,
     host: str | None = None,
-    public_url: str | None = None,
-    accounts: Iterable[str] = (),
-    tenants: Iterable[str] = (),
     sign_in_port: int | None = None,
     env: Mapping[str, str] | None = None,
-) -> RemoteSettings:
+) -> tuple[int, str, int]:
+    """The server port, bind address and sign-in port, before a public URL is known."""
     env = os.environ if env is None else env
     port = _port(port if port is not None else env.get("ESS_UPGRADE_PORT") or DEFAULT_PORT, "port")
     sign_in_port = _port(
@@ -118,11 +119,27 @@ def resolve(
     host = host or "127.0.0.1"
     if host not in ("127.0.0.1", "localhost", "0.0.0.0", "::1", "::"):
         raise UpgradeError("invalid_setting", "Bind to 127.0.0.1 (default) or 0.0.0.0.")
+    return port, host, sign_in_port
+
+
+def resolve(
+    *,
+    port: int | None = None,
+    host: str | None = None,
+    public_url: str | None = None,
+    accounts: Iterable[str] = (),
+    tenants: Iterable[str] = (),
+    sign_in_port: int | None = None,
+    env: Mapping[str, str] | None = None,
+) -> RemoteSettings:
+    env = os.environ if env is None else env
+    port, host, sign_in_port = listen(port=port, host=host, sign_in_port=sign_in_port, env=env)
     configured = public_url or env.get("ESS_UPGRADE_PUBLIC_URL") or codespaces_public_url(env, port)
     if not configured:
         raise UpgradeError(
             "public_url_required",
-            "Outside GitHub Codespaces, pass --public-url with the HTTPS address that forwards to this port.",
+            "Outside GitHub Codespaces, pass --tunnel devtunnel to publish the server through Microsoft Dev "
+            "Tunnels, or --public-url with the HTTPS address that forwards to this port.",
         )
     public = normalize_public_url(configured)
     try:

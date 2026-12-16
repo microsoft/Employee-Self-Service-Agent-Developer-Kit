@@ -323,7 +323,7 @@ def test_a_build_without_a_server_url_says_how_to_add_the_cowork_package(tmp_pat
 
     assert builder.cowork_hint(several) == (
         "No Cowork package was built for ess-alpha, ess-beta. Its connector points at your own server, so build it "
-        "with that server's Connector URL: --cowork-mcp-url PLUGIN=https://<codespace-name>-8765.app.github.dev/mcp"
+        "with that server's Connector URL: --cowork-mcp-url PLUGIN=https://<tunnel>-8765.<region>.devtunnels.ms/<server>/mcp"
     )
     assert builder.cowork_hint(none) is None
 

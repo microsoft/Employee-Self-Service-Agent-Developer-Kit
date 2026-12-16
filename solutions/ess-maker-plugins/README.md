@@ -65,7 +65,7 @@ A Cowork plugin is a Microsoft 365 app package. Its connector URL is fixed in
 the package, so each maker builds one for the server they run:
 
 ```text
-python scripts/build.py --cowork-mcp-url https://<codespace-name>-8765.app.github.dev/mcp
+python scripts/build.py --cowork-mcp-url https://<tunnel>-8765.<region>.devtunnels.ms/starter-package-upgrades/mcp
 ```
 
 The package holds a manifest version 1.29 `manifest.json`, generated
@@ -73,7 +73,7 @@ The package holds a manifest version 1.29 `manifest.json`, generated
 `remoteMcpServer` connector with `authorization` type `None`. The app ID is
 derived from the plugin and the URL, so it stays stable for the same server.
 When more than one plugin has a Cowork package, name it:
-`--cowork-mcp-url starter-package-upgrades=https://…/mcp`. The build also checks
+`--cowork-mcp-url starter-package-upgrades=https://…/starter-package-upgrades/mcp`. The build also checks
 the skills against Cowork's rules: kebab-case names that match their folders,
 descriptions up to 1024 characters, and at most 20 companion files with safe
 names.

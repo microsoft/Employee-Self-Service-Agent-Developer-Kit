@@ -41,7 +41,7 @@ MAKER = "maker@contoso.test"
 def test_settings_derive_the_codespaces_url_and_its_allowed_hosts():
     settings = resolve(env=CODESPACE)
     assert settings.public_url == "https://fuzzy-space-8765.app.github.dev"
-    assert settings.resource_url == "https://fuzzy-space-8765.app.github.dev/mcp"
+    assert settings.resource_url == "https://fuzzy-space-8765.app.github.dev/starter-package-upgrades/mcp"
     assert settings.allowed_hosts == ("fuzzy-space-8765.app.github.dev", "127.0.0.1:8765", "localhost:8765")
     assert settings.host == "127.0.0.1" and settings.sign_in_port == 8766
     assert (settings.allowed_accounts, settings.allowed_tenants) == ((), ())
@@ -293,6 +293,20 @@ def test_a_browser_sign_in_shows_its_link_at_once_and_finishes_on_a_later_call(t
     assert "session  opened  c:" in log and "signin   pending" in log and "signin   returned from the browser" in log
     assert f"signin   {MAKER} (tenant 11111111" in log
     assert [secret for secret in ("state-0001", "private-code", link, "session-a") if secret in log] == []
+
+
+def test_a_server_on_this_computer_asks_for_the_link_on_the_same_computer(tmp_path):
+    app = FakeBrowserApp()
+    registry, _logs, _ended = make_registry(tmp_path, app, in_codespace=False)
+    connection = registry.get("session-a")
+
+    first = registry.connect(connection)
+    again = registry.connect(connection)
+
+    assert "Open it on the computer that runs the server" in first["message"]
+    assert "http://localhost:8766 there" in first["message"]
+    assert "codespace" not in first["message"] and "codespace" not in again["message"]
+    assert "it isn't on the computer that runs the server: open the link there" in again["message"]
 
 
 def test_connections_never_share_a_sign_in_or_a_selection(tmp_path):

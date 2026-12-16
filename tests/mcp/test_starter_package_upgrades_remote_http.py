@@ -30,9 +30,10 @@ from starter_package_upgrades.remote import serve  # noqa: E402
 from starter_package_upgrades.remote.access_log import SelfCheckProbe  # noqa: E402
 from starter_package_upgrades.remote.app import build_app  # noqa: E402
 from starter_package_upgrades.remote.budget import BudgetedRunner  # noqa: E402
-from starter_package_upgrades.remote.codespaces import self_check  # noqa: E402
+from starter_package_upgrades.remote.codespaces import hints as codespace_hints  # noqa: E402
 from starter_package_upgrades.remote.connections import MAX_CONNECTIONS, ConnectionRegistry  # noqa: E402
-from starter_package_upgrades.remote.settings import resolve  # noqa: E402
+from starter_package_upgrades.remote.reachability import self_check  # noqa: E402
+from starter_package_upgrades.remote.settings import MCP_PATH, resolve  # noqa: E402
 from starter_package_upgrades.remote.sign_in_port import MAX_BODY, SignInListener  # noqa: E402
 from starter_package_upgrades.service import UpgradeService  # noqa: E402
 
@@ -106,7 +107,7 @@ class Harness:
 
 
 async def initialize(client: httpx.AsyncClient, **headers: str) -> httpx.Response:
-    return await client.post("/mcp", json={
+    return await client.post(MCP_PATH, json={
         "jsonrpc": "2.0", "id": 0, "method": "initialize",
         "params": {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {},
                    "clientInfo": {"name": "test-app", "version": "1"}},
@@ -115,14 +116,14 @@ async def initialize(client: httpx.AsyncClient, **headers: str) -> httpx.Respons
 
 async def open_session(client: httpx.AsyncClient) -> str:
     session = (await initialize(client)).headers["mcp-session-id"]
-    await client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+    await client.post(MCP_PATH, json={"jsonrpc": "2.0", "method": "notifications/initialized"},
                       headers={**MCP_HEADERS, "mcp-session-id": session, "mcp-protocol-version": LATEST_PROTOCOL_VERSION})
     return session
 
 
 async def rpc(client: httpx.AsyncClient, session: str, method: str, params: dict | None = None) -> httpx.Response:
     return await client.post(
-        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+        MCP_PATH, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
         headers={**MCP_HEADERS, "mcp-session-id": session, "mcp-protocol-version": LATEST_PROTOCOL_VERSION},
     )
 
@@ -198,7 +199,7 @@ def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: H
     log = "\n".join(harness.logs)
     assert "session  opened  c:" in log and f"signin   {MAKER}" in log
     assert "tool     connect_upgrade_account  pending" in log and "tool     connect_upgrade_account  ok" in log
-    assert "http     POST /mcp 200" in log
+    assert f"http     POST {MCP_PATH} 200" in log
     leaked = [value for value in (result.first, result.second, "link-state-0001", "private-code", "private-session",
                                   _token(), "private-signature") if value in log]
     assert leaked == []
@@ -208,7 +209,7 @@ def test_closing_a_connection_forgets_it_and_its_waiting_link(harness: Harness):
     async def scenario(client: httpx.AsyncClient):
         session = await open_session(client)
         await call(client, session, "connect_upgrade_account")
-        closed = await client.delete("/mcp", headers={"mcp-session-id": session,
+        closed = await client.delete(MCP_PATH, headers={"mcp-session-id": session,
                                                       "mcp-protocol-version": LATEST_PROTOCOL_VERSION})
         after = await rpc(client, session, "tools/list")
         unknown = await rpc(client, "f" * 32, "tools/list")
@@ -227,7 +228,8 @@ def test_machine_endpoints_never_redirect_and_check_the_host_and_origin(harness:
         return SimpleNamespace(
             health=await client.get("/healthz"),
             metadata=await client.get("/.well-known/oauth-protected-resource"),
-            slash=await client.get("/mcp/"),
+            slash=await client.get(f"{MCP_PATH}/"),
+            old=await client.post("/mcp", json={}, headers=MCP_HEADERS),
             missing=await client.get("/nope"),
             foreign=await client.get("/healthz", headers={"Host": "evil.test"}),
             origin=await initialize(client, Origin="https://evil.test"),
@@ -236,7 +238,7 @@ def test_machine_endpoints_never_redirect_and_check_the_host_and_origin(harness:
     result = harness.run(scenario)
     assert result.health.json() == {"server": "ess-starter-package-upgrades", "ok": True}
     assert result.health.headers["x-content-type-options"] == "nosniff"
-    for response in (result.metadata, result.slash, result.missing):
+    for response in (result.metadata, result.slash, result.old, result.missing):
         assert (response.status_code, response.json()["error"]) == (404, "not_found")
     assert result.foreign.status_code == 421
     assert result.origin.status_code == 403
@@ -262,7 +264,8 @@ def test_self_check_tells_a_reachable_server_from_a_private_port(harness: Harnes
         return httpx.AsyncClient(transport=transport, **kwargs)
 
     reachable = harness.run(lambda _client: self_check(harness.settings, harness.probe, client_factory=through_app))
-    private = asyncio.run(self_check(harness.settings, SelfCheckProbe(), client_factory=private_port, delay=0))
+    private = asyncio.run(self_check(harness.settings, SelfCheckProbe(), hints=codespace_hints(8765),
+                                     client_factory=private_port, delay=0))
     assert reachable.status == "ok"
     assert private.status == "private" and "gh codespace ports visibility 8765:public" in private.message
     assert not any("/healthz" in line for line in harness.logs)
@@ -272,10 +275,76 @@ def test_self_check_tells_a_reachable_server_from_a_private_port(harness: Harnes
     (["--public-url", "http://example.test"], "invalid_public_url"),
     (["--public-url", "https://example.test", "--allow-account", "maker"], "invalid_setting"),
     (["--public-url", "https://example.test", "--sign-in-port", "8765"], "invalid_port"),
+    (["--tunnel", "devtunnel", "--public-url", "https://example.test"], "invalid_setting"),
+    (["--public-url", "https://example.test", "--tunnel-account", "octo"], "invalid_setting"),
+    (["--tunnel", "devtunnel", "--allow-account", "maker"], "invalid_setting"),
 ])
-def test_serve_stops_before_listening_on_bad_settings(capsys, argv, code):
+def test_serve_stops_before_listening_on_bad_settings(capsys, monkeypatch, argv, code):
+    loaded: list[Any] = []
+    monkeypatch.setattr(serve.tunnels, "load", lambda *args: loaded.append(args))
     assert serve.main(argv, server) == 2
     assert code in capsys.readouterr().err
+    assert loaded == []  # the tunnel never signs in or publishes anything with bad settings
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_serve_publishes_nothing_when_the_tunnel_cannot_prepare(capsys, monkeypatch, tmp_path: Path):
+    from starter_package_upgrades.errors import UpgradeError
+
+    calls: list[str] = []
+
+    class RefusingTunnel:
+        def prepare(self, port: int) -> str:
+            calls.append(f"prepare {port}")
+            raise UpgradeError("tunnel_account_mismatch", "Nothing is published.")
+
+        def start(self) -> None:
+            calls.append("start")
+
+    contexts: list[Any] = []
+    monkeypatch.setattr(serve.tunnels, "load",
+                        lambda name, context: contexts.append((name, context)) or RefusingTunnel())
+    monkeypatch.setattr(server, "_service_instance", UpgradeService(tmp_path / "data"))
+    monkeypatch.setenv("ESS_UPGRADE_DATA_DIR", str(tmp_path / "data"))
+    port, sign_in_port = _free_port(), _free_port()
+    argv = ["--tunnel", "devtunnel", "--tunnel-account", "octo", "--port", str(port),
+            "--sign-in-port", str(sign_in_port)]
+    assert serve.main(argv, server) == 2
+    assert calls == [f"prepare {port}"]
+    assert contexts[0][0] == "devtunnel" and contexts[0][1].account == "octo"
+    assert "tunnel_account_mismatch: Nothing is published." in capsys.readouterr().err
+
+
+def test_the_banner_for_a_tunnel_on_this_computer_says_where_sign_in_finishes(tmp_path: Path):
+    settings = resolve(public_url="https://quiet-fox-8765.usw2.devtunnels.ms", env={})
+    text = serve.banner(settings, root=tmp_path, notice=None, codespace=False, tunnel="Microsoft Dev Tunnels")
+    assert "Connector URL    https://quiet-fox-8765.usw2.devtunnels.ms/starter-package-upgrades/mcp" in text
+    assert "build.py --cowork-mcp-url https://quiet-fox-8765.usw2.devtunnels.ms/starter-package-upgrades/mcp" in text
+    assert "Tunnel           Microsoft Dev Tunnels" in text and "a browser on this computer" in text
+    assert "gh codespace" not in text and "Make port" not in text
+
+
+def test_the_landing_page_lists_the_tools_and_connector_url_but_nothing_private(harness: Harness):
+    async def scenario(client: httpx.AsyncClient):
+        session = await open_session(client)
+        await call(client, session, "connect_upgrade_account")
+        return await client.get("/"), session
+
+    page, session = harness.run(scenario)
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert page.headers["cache-control"] == "no-store"
+    assert page.headers["content-security-policy"].startswith("default-src 'none'")
+    assert f"{PUBLIC}{MCP_PATH}" in page.text
+    for tool in asyncio.run(server.mcp.list_tools()):
+        assert f"<code>{tool.name}</code>" in page.text
+    assert session not in page.text and "link-state" not in page.text and "login.microsoftonline" not in page.text
 
 def test_the_sign_in_port_takes_only_a_sign_in_response_at_localhost():
     received: list[dict[str, str]] = []

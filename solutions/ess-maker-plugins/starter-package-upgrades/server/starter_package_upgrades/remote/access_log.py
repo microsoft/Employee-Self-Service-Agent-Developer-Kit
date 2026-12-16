@@ -73,12 +73,14 @@ class HttpGuard:
         log: Callable[[str], None],
         sessions: Any = None,
         probe: SelfCheckProbe | None = None,
+        mcp_path: str = "/mcp",
     ) -> None:
         self.app = app
         self.allowed_hosts = {host.casefold() for host in allowed_hosts}
         self.log = log
         self.sessions = sessions
         self.probe = probe
+        self.mcp_path = mcp_path
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -126,9 +128,9 @@ class HttpGuard:
 
     def _track(self, session_id: str, method: str, path: str, code: int) -> None:
         try:
-            if path == "/mcp" and method == "DELETE" and 200 <= code < 300:
+            if path == self.mcp_path and method == "DELETE" and 200 <= code < 300:
                 self.sessions.end(session_id, "closed by the app")
-            elif path == "/mcp" and code == 404:
+            elif path == self.mcp_path and code == 404:
                 # The SDK no longer knows this session (it idled out or the server restarted).
                 self.sessions.end(session_id, "expired")
             elif code:

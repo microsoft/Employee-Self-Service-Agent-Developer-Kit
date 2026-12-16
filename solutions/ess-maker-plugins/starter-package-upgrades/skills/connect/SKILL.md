@@ -51,9 +51,9 @@ environment and agent editor access. For an expired session, reconnect;
 never silently switch accounts or start a sign-in partway through a review.
 
 In a remote host such as Copilot Cowork, the tools come from the server the
-user runs in their own codespace. If they're missing, ask the user to start
-that server (`server.py --serve`) and check the connector; the CLI below
-isn't available there.
+user runs on their own computer or in their own codespace. If they're missing,
+ask the user to start that server (`server.py --serve`) and check the
+connector; the CLI below isn't available there.
 
 If a local host does not expose these MCP tools, use the plugin's CLI:
 

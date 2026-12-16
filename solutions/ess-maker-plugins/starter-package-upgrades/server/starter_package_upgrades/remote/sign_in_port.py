@@ -5,11 +5,11 @@
 
 After the maker signs in, Microsoft's page makes their browser post the result
 (``response_mode=form_post``) to ``http://localhost:<port>`` on their own
-computer. That reaches this listener only when the computer forwards the port
-into the codespace. The listener binds to 127.0.0.1 and accepts only a
-localhost Host header, so the port's Codespaces URL is refused even if someone
-makes the port public. Pages and log lines never include codes, tokens, state
-or connection IDs.
+computer. That reaches this listener when the server runs on that computer, or
+when the computer forwards the port into the codespace that runs it. The
+listener binds to 127.0.0.1 and accepts only a localhost Host header, so a
+public URL for the port is refused even if someone publishes it. Pages and log
+lines never include codes, tokens, state or connection IDs.
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ PAGES: dict[str, tuple[int, str, str]] = {
     "failed": (200, "Sign-in didn't finish", "Return to your chat and tell it you're done. It explains what happened."),
     "expired": (400, "This sign-in link expired", _AGAIN),
     "unknown": (400, "This sign-in isn't waiting here", f"It was already used or replaced by a newer link. {_AGAIN}"),
-    "info": (200, "ESS upgrade sign-in", "This address receives Microsoft sign-ins for the ESS starter package "
-             "upgrade server in your codespace. Open the sign-in link your chat showed you."),
+    "info": (200, "ESS upgrade sign-in", "This address receives Microsoft sign-ins for your ESS starter package "
+             "upgrade server. Open the sign-in link your chat showed you."),
     "wrong_host": (421, "Wrong address", "Sign-ins are accepted only at http://localhost on your own computer."),
     "not_found": (404, "Nothing here", "There's nothing at this address."),
     "bad_request": (400, "Not a sign-in", "This doesn't look like a Microsoft sign-in response."),

@@ -238,7 +238,7 @@ def cowork_url(value: str) -> str:
     ):
         raise ValueError(
             f"{value!r} isn't a connector URL. Use the https Connector URL the server prints, "
-            "such as https://<codespace>-8765.app.github.dev/mcp."
+            "such as https://<tunnel>-8765.<region>.devtunnels.ms/starter-package-upgrades/mcp."
         )
     try:
         address = ipaddress.ip_address(host)
@@ -448,7 +448,7 @@ def cowork_hint(base: Path = HERE) -> str | None:
     ready = [plugin.name for plugin in discover(base) if plugin.cowork]
     if not ready:
         return None
-    url = "https://<codespace-name>-8765.app.github.dev/mcp"
+    url = "https://<tunnel>-8765.<region>.devtunnels.ms/<server>/mcp"
     flag = f"--cowork-mcp-url {url}" if len(ready) == 1 else f"--cowork-mcp-url PLUGIN={url}"
     return (
         f"No Cowork package was built for {', '.join(ready)}. Its connector points at your own server, "
