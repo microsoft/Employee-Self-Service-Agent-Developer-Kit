@@ -723,11 +723,8 @@ def get_toolkit_git_branch() -> str:
 # --- Agent-type classification (ADO #7830949) -----------------------------
 # Distinguishes Custom Agent (CA) makers from Declarative Agent (DA) makers
 # so PMs can split adoption / capability / build / FlightCheck dashboards
-# by agent type. The signal is the ADK clone's current git branch: the CEA
-# (Custom Agent) migration lives on ``main-ca``; the DA-GA line lives on
-# ``main``. Anything else (a personal working branch, a detached tag,
-# ``"unknown"`` when git resolution failed) is bucketed to ``"unknown"``
-# so out-of-taxonomy values never leak into the two named buckets.
+# by agent type. The tracked toolkit release line survives feature branches
+# and source archives; unmarked kits retain the bounded branch fallback.
 #
 # Emitted as a common dimension on every ADK / FlightCheck event, so a
 # single query can attribute any event stream (capability, build, deploy,
@@ -738,17 +735,35 @@ AGENT_TYPE_UNKNOWN = "unknown"
 AGENT_TYPES = frozenset({AGENT_TYPE_CUSTOM, AGENT_TYPE_DECLARATIVE, AGENT_TYPE_UNKNOWN})
 
 
+_TOOLKIT_RELEASE_LINE_PATH = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "..", "src", "reference", "toolkit-release.json",
+))
+
+
+def get_toolkit_release_line() -> str | None:
+    """Read the shipped distribution marker; None means an older, unmarked kit."""
+    try:
+        with open(_TOOLKIT_RELEASE_LINE_PATH, encoding="utf-8") as stream:
+            data = json.load(stream)
+        line = data.get("releaseLine") if isinstance(data, dict) else None
+        if isinstance(line, str) and line.strip().lower() in {"da", "ca"}:
+            return line.strip().lower()
+        return "unknown"
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, UnicodeError):
+        return "unknown"
+
+
 def classify_agent_type(git_branch: str) -> str:
-    """Map a git branch name to the ``agent_type`` common dimension.
-
-    ``main-ca`` -> ``custom_agent``. ``main`` -> ``declarative_agent``.
-    Anything else -> ``unknown`` (personal branches, tags, detached
-    HEAD, ``"unknown"`` when git resolution failed).
-
-    Case- and whitespace-insensitive on the branch name so a caller that
-    pre-normalizes (or a future CI override that pads whitespace) still
-    lands in the intended bucket.
-    """
+    """Resolve the explicit branch override, shipped release line, then legacy branch."""
+    if not os.environ.get("ESS_ADK_GIT_BRANCH", "").strip():
+        release_line = get_toolkit_release_line()
+        if release_line is not None:
+            return {
+                "ca": AGENT_TYPE_CUSTOM,
+                "da": AGENT_TYPE_DECLARATIVE,
+            }.get(release_line, AGENT_TYPE_UNKNOWN)
     if not git_branch:
         return AGENT_TYPE_UNKNOWN
     normalized = git_branch.strip().lower()
