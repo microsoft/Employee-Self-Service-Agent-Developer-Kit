@@ -521,8 +521,8 @@ union withsource=EventTable adk_session_start, adk_capability_use
 After ingestion, verify both capabilities have a matching start for their
 session/install/tenant/agent-type/surface. The session may already have a dev
 start, so it need not be newly timestamped; recovery can also duplicate starts.
-Agent type follows the checkout (`main` = DA, `main-ca` = CA, PR branch =
-`unknown`); local cohort correctness is separately asserted by
+Agent type follows the toolkit's shipped release-line marker, including on
+feature branches; local cohort correctness is separately asserted by
 `test_first_activity_records_start_with_matching_attribution`.
 Do not use production dashboard changes as the immediate pass/fail signal.
 The existing `--emit-synthetic` smoke test explicitly starts a session first,
@@ -539,7 +539,25 @@ so it is not a reproduction of the capability-first defect.
 | `adk_version` / `adkVersion` | The shipped VS Code extension's `package.json` version — coarse, only bumps on manual maintainer commits |
 | `toolkit_git_sha` / `toolkitGitSha` | 7-char hex SHA of the clone's local `HEAD` — the precise upgrade posture signal |
 | `toolkit_git_branch` / `toolkitGitBranch` | Bounded classification: `main`, `main-ca`, `detached`, `other`, `unknown` |
-| `agent_type` / `agentType` | Derived from branch: `custom_agent` (`main-ca`) / `declarative_agent` (`main`) / `unknown`. Present once PR #336 / #337 are merged. |
+| `agent_type` / `agentType` | Toolkit release line: `custom_agent` (`ca`) / `declarative_agent` (`da`) / `unknown`. Independent of the selected agent and checkout branch. |
+
+### Toolkit release-line attribution
+
+`src/reference/toolkit-release.json` ships with `releaseLine: "da"` on `main`
+and `"ca"` on `main-ca`. It is toolkit metadata, not the selected agent's
+workspace `releaseLine`; it is available before setup and survives feature
+branches, linked worktrees, detached checkouts and source ZIPs. Both ADK and
+FlightCheck use it. Maintainers must preserve the branch-specific value when
+porting changes between release lines.
+
+An explicit `ESS_ADK_GIT_BRANCH` override retains priority and uses the legacy
+bounded branch classifier. Without an override, a malformed or unreadable
+marker produces `unknown`, never a guessed family or an emission failure.
+An absent marker retains the legacy branch/source fallback. The separate
+`toolkit_git_branch` / `toolkitGitBranch` field still reports the actual bounded
+checkout state; a feature branch can correctly emit `other` alongside a known
+agent type. This changes future attribution only; historical `unknown` events
+are not relabeled.
 
 `adk_connect_lifecycle` records privacy-safe provider lifecycle transitions.
 For Workday investigations, filter `connector == "workday"` and stitch one

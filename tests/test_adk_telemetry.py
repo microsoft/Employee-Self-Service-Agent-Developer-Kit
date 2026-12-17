@@ -283,6 +283,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(adk, "RUNS_PATH", str(cfg_dir / "flightcheck-runs.json"))
     monkeypatch.setattr(adk, "_SYNC", True)
     monkeypatch.setattr(adk, "_IDENTITY", {"instance_id": "", "tenant_id": "", "tenant_name": ""})
+    monkeypatch.setattr(_fc, "_TOOLKIT_RELEASE_LINE_PATH", str(tmp_path / "toolkit-release.json"))
 
     # Isolate the persisted tenant-name cache (.local/.tenant_name) to tmp so
     # tests never read/write the repo's real .local dir. adk_telemetry calls
@@ -318,6 +319,15 @@ def _isolate(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(var, raising=False)
     return cfg_dir
+
+
+@pytest.mark.parametrize("release_line,expected", [("da", "declarative_agent"), ("ca", "custom_agent")])
+def test_common_dimensions_use_distribution_family_without_relabeling_branch(tmp_path, monkeypatch, release_line, expected):
+    (tmp_path / "toolkit-release.json").write_text(json.dumps({"releaseLine": release_line}), encoding="utf-8")
+    monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "other")
+    dims = adk.common_dimensions("cli")
+    assert dims["agent_type"] == expected
+    assert dims["toolkit_git_branch"] == "other"
 
 
 @pytest.fixture
