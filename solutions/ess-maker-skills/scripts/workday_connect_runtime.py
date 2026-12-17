@@ -1085,21 +1085,17 @@ def verify_physical_connections(
     pac_auth: Callable[..., Any] = ensure_pac_auth,
     runner: Callable[..., subprocess.CompletedProcess] = _default_runner,
 ) -> dict[str, Any]:
-    """Verify selected Workday and Dataverse connections from live state."""
+    """Verify explicit selections or reuse saved IDs; never persist approval."""
     try:
         context = _runtime_discovery_context(state, catalog, api_version=api_version)
         selected_ids = context["selectedConnectionIds"]
         workday, dataverse = _discover_physical_connections(
             context,
-            workday_connection_id=_effective_connection_id(
-                "Workday",
-                workday_connection_id,
-                selected_ids["workday"],
+            workday_connection_id=(
+                str(workday_connection_id or "").strip() or selected_ids["workday"] or None
             ),
-            dataverse_connection_id=_effective_connection_id(
-                "Dataverse",
-                dataverse_connection_id,
-                selected_ids["dataverse"],
+            dataverse_connection_id=(
+                str(dataverse_connection_id or "").strip() or selected_ids["dataverse"] or None
             ),
             pac_resolver=pac_resolver,
             pac_auth=pac_auth,
@@ -1112,7 +1108,7 @@ def verify_physical_connections(
         raise WorkdayConnectRuntimeError(
             f"Power Platform connection discovery failed: {exc}"
         ) from exc
-    return {
+    result = {
         "makerUsername": context["maker"],
         "connectionIds": {
             "workday": str(workday.get("name") or ""),
@@ -1134,6 +1130,18 @@ def verify_physical_connections(
             },
         ],
     }
+    replacements = [
+        display_name
+        for connector, display_name in (
+            ("workday", "Workday"), ("dataverse", "Microsoft Dataverse"),
+        )
+        if selected_ids[connector]
+        and selected_ids[connector].casefold()
+        != result["connectionIds"][connector].casefold()
+    ]
+    if replacements:
+        result["replacedConnectors"] = replacements
+    return result
 
 
 def run_runtime_operation(

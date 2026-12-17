@@ -36,7 +36,11 @@ def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
 
     monkeypatch.setattr(adk_telemetry, "emit_connect_lifecycle", capture)
     state = {
-        "scope": {"agent": {"botId": "bot-id", "name": "Do not emit"}},
+        "scope": {
+            "entraTenantId": "8f7c8f9c-1234-4abc-9def-0123456789ab",
+            "environmentId": "Default-9f7c8f9c-1234-4abc-9def-0123456789ab",
+            "agent": {"botId": "bot-id", "name": "Do not emit"},
+        },
         "lifecycle": {
             "correlationId": "6f7c8f9c-1234-4abc-9def-0123456789ab",
         },
@@ -108,6 +112,8 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
         {
             "activeTargetRealm": "test",
             "scope": {
+                "entraTenantId": "8f7c8f9c-1234-4abc-9def-0123456789ab",
+                "environmentId": "Default-9f7c8f9c-1234-4abc-9def-0123456789ab",
                 "ring": "prod",
                 "agent": {
                     "botId": "7f7c8f9c-1234-4abc-9def-0123456789ab",
@@ -125,6 +131,14 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
     )
     assert observed[1][1]["validation_realm"] == "test"
     assert observed[1][1]["target_ring"] == "prod"
+    assert (
+        observed[1][1]["tenant_id"]
+        == "8f7c8f9c-1234-4abc-9def-0123456789ab"
+    )
+    assert (
+        observed[1][1]["environment_id"]
+        == "9f7c8f9c-1234-4abc-9def-0123456789ab"
+    )
 
 
 def test_projection_and_flush_are_fail_open(monkeypatch):
