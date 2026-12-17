@@ -193,9 +193,10 @@ def observe_auth(service: str):
                     adk_telemetry.emit_auth_attempt(
                         service=service,
                         duration_ms=max(0, int((time.monotonic() - started) * 1000)),
-                        block=True,
+                        defer_delivery=True,
                         **attempt,
                     )
+                    adk_telemetry.flush_deferred(timeout=0)
                 except Exception:  # noqa: BLE001 - auth must not depend on telemetry
                     pass
 

@@ -175,6 +175,11 @@ Read `.local/connect/servicenow/config.json` to restore saved values
 (INSTANCE_NAME, SNOW_USAGE, SNOW_AUTH, etc.). Then find the first unchecked
 step and route as follows:
 
+If `connectorType` is `powerplatform` or `both`, first run
+`python scripts/connect_telemetry.py start --connector servicenow --no-capability`
+to record the resumed Actions invocation. If `connectorType` is `graph`, do
+not start the four-step Actions tracker.
+
 - **Step 1 unchecked** → read `src/skills/connect/servicenow/step1.md`
 - **Step 2 unchecked** → check `authType` in config.json:
   - If `entra` → read `src/skills/connect/servicenow/step2-entra.md`

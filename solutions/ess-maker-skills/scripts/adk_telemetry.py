@@ -875,6 +875,40 @@ def _emit_sync(event_name: str, data: dict[str, Any]) -> dict[str, Any]:
                 "event": event_name, "reason": f"{type(e).__name__}: {e}"}
 
 
+def _enqueue_sync(event_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    if not telemetry_enabled():
+        return {"sent": False, "events": 0, "status": None, "reason": "disabled"}
+    try:
+        ikey, env = resolve_ikey()
+        queued_data = dict(data)
+        queued_data.setdefault("env", env)
+        _buffer_append([
+            build_event(
+                event_name,
+                queued_data,
+                _fc.envelope_ikey(ikey),
+            )
+        ])
+        return {
+            "sent": False,
+            "events": 0,
+            "status": None,
+            "env": env,
+            "event": event_name,
+            "buffered": True,
+            "reason": "deferred-delivery",
+        }
+    except Exception as e:  # noqa: BLE001 — telemetry must never break a skill
+        return {
+            "sent": False,
+            "events": 0,
+            "status": None,
+            "event": event_name,
+            "buffered": False,
+            "reason": f"{type(e).__name__}: {e}",
+        }
+
+
 def _emit(event_name: str, data: dict[str, Any], *, block: bool = False) -> dict[str, Any]:
     """Dispatch an emit. Async (daemon thread) unless sync/block requested."""
     if _SYNC or block:
@@ -1271,6 +1305,22 @@ def flush(timeout: float = 5.0) -> None:
     _THREADS[:] = [t for t in _THREADS if t.is_alive()]
 
 
+def flush_deferred(timeout: float = 5.0) -> None:
+    if not telemetry_enabled():
+        return
+    try:
+        ikey, _ = resolve_ikey()
+        thread = threading.Thread(
+            target=_buffer_flush,
+            args=(ikey,),
+            daemon=True,
+        )
+        thread.start()
+        thread.join(timeout=max(0.0, timeout))
+    except Exception:  # noqa: BLE001 — telemetry must never break a skill
+        pass
+
+
 # --- Public event emitters (spec Event Catalog) ---------------------------
 def start_session(
     surface: str = SURFACE_CLI,
@@ -1449,11 +1499,14 @@ def emit_capability_use(
     connector: str = "",
     surface: str = SURFACE_CLI,
     block: bool = False,
+    defer_delivery: bool = False,
 ) -> dict[str, Any]:
     sid, _ = get_session(surface)
     data = common_dimensions(surface, session_id=sid)
     data["adk_capability"] = normalize_capability(adk_capability)
     data["connector"] = normalize_connector(connector)
+    if defer_delivery:
+        return _enqueue_sync(EVENT_CAPABILITY_USE, data)
     return _emit(EVENT_CAPABILITY_USE, data, block=block)
 
 
@@ -1613,6 +1666,7 @@ def emit_auth_attempt(
     validation_realm: str = "",
     target_ring: str = "",
     block: bool = False,
+    defer_delivery: bool = False,
 ) -> dict[str, Any]:
     """Emit one bounded terminal outcome for a shared token acquisition."""
     sid, _ = get_session(SURFACE_CLI)
@@ -1681,6 +1735,8 @@ def emit_auth_attempt(
             ),
         }
     )
+    if defer_delivery:
+        return _enqueue_sync(EVENT_AUTH_ATTEMPT, data)
     return _emit(EVENT_AUTH_ATTEMPT, data, block=block)
 
 

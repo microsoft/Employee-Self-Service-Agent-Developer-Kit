@@ -270,7 +270,9 @@ def main() -> int:
             adk_telemetry.emit_capability_use(
                 "connect",
                 connector=args.connector,
+                defer_delivery=True,
             )
+            adk_telemetry.flush_deferred(timeout=5.0)
         elif args.action == "start":
             start(args.root, emit_capability=not args.no_capability)
         else:

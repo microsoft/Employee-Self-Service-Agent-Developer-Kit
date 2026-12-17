@@ -41,8 +41,30 @@ def test_failed_sign_in_is_one_bounded_terminal_event(
     assert len(events) == 1
     assert events[0]["outcome"] == outcome
     assert events[0]["error_category"] == category
-    assert events[0]["block"] is True
+    assert events[0]["defer_delivery"] is True
     assert "secret" not in str(events)
+
+
+def test_auth_delivery_is_durable_without_blocking_caller(monkeypatch):
+    events = []
+    flushes = []
+    monkeypatch.setattr(
+        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
+    )
+    monkeypatch.setattr(
+        adk_telemetry,
+        "flush_deferred",
+        lambda **kw: flushes.append(kw),
+    )
+
+    @observe_auth("dataverse")
+    def authenticate():
+        return "token"
+
+    assert authenticate() == "token"
+    assert events[0]["defer_delivery"] is True
+    assert events[0].get("block") is None
+    assert flushes == [{"timeout": 0}]
 
 
 def test_silent_miss_then_success_is_not_two_attempts(monkeypatch):

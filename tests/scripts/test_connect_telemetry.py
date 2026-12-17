@@ -201,3 +201,31 @@ def test_default_prefixed_environment_id_is_normalized(monkeypatch, tmp_path):
     assert lifecycle[0][1]["environment_id"] == (
         "dce48699-0c84-e96f-9e4c-1f23bd11cd06"
     )
+
+
+def test_graph_capability_is_durable_and_flushed(monkeypatch):
+    emitted = []
+    flushed = []
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "emit_capability_use",
+        lambda *args, **kwargs: emitted.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "flush_deferred",
+        lambda **kwargs: flushed.append(kwargs),
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        ["connect_telemetry.py", "capability", "--connector", "servicenow"],
+    )
+
+    assert connect_telemetry.main() == 0
+    assert emitted == [
+        (
+            ("connect",),
+            {"connector": "servicenow", "defer_delivery": True},
+        )
+    ]
+    assert flushed == [{"timeout": 5.0}]
