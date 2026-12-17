@@ -2260,6 +2260,8 @@ def flush(timeout: float = 5.0) -> None:
 
 def flush_deferred(timeout: float = 5.0) -> None:
     """Attempt one buffered delivery without exceeding the caller's deadline."""
+    if not telemetry_enabled():
+        return
     try:
         ikey, _ = resolve_ikey()
         thread = threading.Thread(

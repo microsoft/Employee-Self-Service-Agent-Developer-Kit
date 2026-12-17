@@ -265,6 +265,29 @@ def test_deferred_connect_lifecycle_is_durable_before_network(captured_post):
     assert not Path(adk.BUFFER_PATH).exists()
 
 
+@pytest.mark.parametrize("opt_out", ("environment", "persisted"))
+def test_deferred_flush_honors_opt_out_with_existing_queue(
+    captured_post,
+    monkeypatch,
+    opt_out,
+):
+    Path(adk.BUFFER_PATH).parent.mkdir(parents=True, exist_ok=True)
+    queued = adk.build_event("queued", {}, "o:test")
+    Path(adk.BUFFER_PATH).write_text(
+        json.dumps(queued) + "\n",
+        encoding="utf-8",
+    )
+    if opt_out == "environment":
+        monkeypatch.setenv("ESS_ADK_TELEMETRY", "off")
+    else:
+        adk.set_telemetry(False)
+
+    adk.flush_deferred()
+
+    assert captured_post == []
+    assert Path(adk.BUFFER_PATH).exists()
+
+
 def test_script_error_rejects_ca_and_unregistered_scripts(monkeypatch, captured_post):
     assert adk.emit_script_error("customer-script-with-secret", RuntimeError())["reason"] == "unsupported-script"
     monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "main-ca")
