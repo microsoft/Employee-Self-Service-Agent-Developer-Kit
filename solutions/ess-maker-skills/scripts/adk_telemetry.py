@@ -1733,6 +1733,57 @@ def _emit_sync(event_name: str, data: dict[str, Any]) -> dict[str, Any]:
     return _post_event_sync(event_name, data)
 
 
+def _enqueue_sync(event_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    if not telemetry_enabled():
+        return {"sent": False, "events": 0, "status": None, "reason": "disabled"}
+    try:
+        ikey, env = resolve_ikey()
+        queued_data = dict(data)
+        queued_data.setdefault("env", env)
+        events = [(event_name, queued_data)]
+        start_result = None
+        if data.get("session_id"):
+            start_result = _prepare_session_start(queued_data)
+            if start_result.get("pending"):
+                return _buffer_event_sync(
+                    event_name,
+                    queued_data,
+                    start_result["prerequisite"],
+                )
+            if start_result.get("owner"):
+                events.insert(
+                    0,
+                    (EVENT_SESSION_START, start_result["start_data"]),
+                )
+        buffered = _buffer_append(
+            [
+                build_event(name, row, _fc.envelope_ikey(ikey))
+                for name, row in events
+            ]
+        )
+        result = {
+            "sent": False,
+            "events": 0,
+            "status": None,
+            "env": env,
+            "event": event_name,
+            "buffered": buffered,
+            "reason": "deferred-delivery",
+        }
+        if start_result and start_result.get("owner"):
+            _complete_session_start(start_result, result)
+        return result
+    except Exception as e:  # noqa: BLE001 — telemetry must never break a skill
+        return {
+            "sent": False,
+            "events": 0,
+            "status": None,
+            "event": event_name,
+            "buffered": False,
+            "reason": f"{type(e).__name__}: {e}",
+        }
+
+
 def _emit(event_name: str, data: dict[str, Any], *, block: bool = False) -> dict[str, Any]:
     """Dispatch an emit. Async (daemon thread) unless sync/block requested."""
     if _SYNC or block:
@@ -2207,6 +2258,21 @@ def flush(timeout: float = 5.0) -> None:
     _THREADS[:] = [t for t in _THREADS if t.is_alive()]
 
 
+def flush_deferred(timeout: float = 5.0) -> None:
+    """Attempt one buffered delivery without exceeding the caller's deadline."""
+    try:
+        ikey, _ = resolve_ikey()
+        thread = threading.Thread(
+            target=_buffer_flush,
+            args=(ikey,),
+            daemon=True,
+        )
+        thread.start()
+        thread.join(timeout=max(0.0, timeout))
+    except Exception:  # noqa: BLE001 — telemetry must never break a skill
+        pass
+
+
 # --- Public event emitters (spec Event Catalog) ---------------------------
 def emit_script_error(
     script_id: str, error: Exception, *, block: bool = False,
@@ -2479,6 +2545,7 @@ def emit_connect_lifecycle(
     tenant_id: str | None = None,
     surface: str = SURFACE_CLI,
     block: bool = False,
+    defer_delivery: bool = False,
 ) -> dict[str, Any]:
     sid, _ = get_session(surface)
     target = {} if tenant_id is None else {
@@ -2541,6 +2608,8 @@ def emit_connect_lifecycle(
             ),
         }
     )
+    if defer_delivery:
+        return _enqueue_sync(EVENT_CONNECT_LIFECYCLE, data)
     return _emit(EVENT_CONNECT_LIFECYCLE, data, block=block)
 
 
