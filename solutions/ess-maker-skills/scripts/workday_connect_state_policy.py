@@ -251,6 +251,7 @@ def discard_legacy_workday_admin_authorization(
 
 
 def reset_phase(phase: dict[str, Any]) -> None:
+    phase.pop("addressRecovery", None)
     administrator = default_administrator_state() if "administrator" in phase else None
     phase.update(
         {
@@ -385,14 +386,19 @@ def reopen_unconfirmed_saml_values(
     }
     partial = administrator["partialEvidence"]
     for field, identifier in unconfirmed:
-        phase["evidence"].append({
+        snapshot = {
             "action": f"legacy-{field}-unconfirmed",
             "provenance": "legacy-unconfirmed",
             "savedValue": identifiers.get(identifier),
             "previousCheck": copy.deepcopy(
                 (partial.get("entraChecks") or {}).get(field)
             ),
-        })
+        }
+        if field == "applicationIdUri":
+            snapshot["applicationIdentifierUris"] = partial.pop(
+                "applicationIdentifierUris", None,
+            )
+        phase["evidence"].append(snapshot)
         partial.pop(field, None)
         if isinstance(partial.get("entraChecks"), dict):
             partial["entraChecks"].pop(field, None)

@@ -85,7 +85,12 @@ The selected entry point owns any metadata checks and missing-state handling.
   `src/skills/evaluations/update/SKILL.md` and follow it. This includes natural
   requests such as "edit the testsets" and "change an expected response." That
   skill discovers workspace-level sets without setup and agent-owned sets when
-  configuration is available. Deleting deployed sets still requires setup.
+  configuration is available.
+- If the user asks to delete or remove evaluation test sets or individual test
+  cases, proceed without setup with `src/skills/evaluations/delete/SKILL.md`.
+  This is local-only deletion, including for DA-GA/MinimalBot agents. Do not
+  make API calls, require authentication, or push deletions to Copilot Studio.
+  The selected entry point owns target discovery, backup, and confirmation.
 - If the user typed `/flightcheck` or explicitly asked to validate setup or
   environment readiness, follow the **FlightCheck entry contract** below.
 - If the user typed `/manage-topics` or its compatibility alias `/topic-actions`,
@@ -227,8 +232,9 @@ separate logo permission without a fresh service denial on the requested path.
 For requested edits, treat agent name, display name and displayName as the same rename intent.
 Name and logo authoring is Dev-only.
 For "Rename the test quality gate agent", retain Test and decline the direct
-edit without collecting a replacement name. Offer separately reviewed Dev
-selection through the existing setup flow; never silently switch targets.
+edit without collecting a replacement name. Explain that the maker can request
+the change in Dev; use the Agent Basics property-specific DEV target-selection
+elicitation and never silently switch targets. This is not save confirmation.
 A new chat reuses saved setup, not the prior chat's unsupplied proposal.
 For supported Dev requests, ask only for missing input. Do not substitute a
 generic help response or ask the maker to choose the operation again.
@@ -465,10 +471,14 @@ fallback.
   separate short decision controls, including when an owning example puts
   free-text-only input in a form. Keep useful structured selection controls.
 - **Agent Basics input exception:** For `/agent-basics` and natural-language
-  ESS name/logo requests, retain the input, correction and approval dialogs
+  ESS name/logo requests, retain only the necessary input, correction and
+  Test/Prod-to-Dev target-selection questions
   defined in `src/skills/agent-basics/SKILL.md`, including free-text name and
   agent-URL questions. Do not replace these dialogs with chat-only prompts.
   Keep the skill's existing chat attachment and local-path handoffs.
+  Do not ask for save approval or post-save confirmation. An explicit update
+  request authorizes only its specified target and values; keep validation,
+  snapshot protection and read-back checks.
   This exception applies only to Agent Basics; other flows keep the chat-first
   guidance above.
 - **Never expose internal terminology to the user.** Do not mention: skills, SKILL.md files, prompt files, internal automation agents, tools, routing, subagents, flows, checklist files, task files, snapshot files, config files, or any concept related to how you work internally. The user doesn't know or care about these — they just want help.
@@ -785,8 +795,8 @@ and internal process into chat instead of the clean formatted result.
 
 **Quality validation invocation:** When quality validation is requested on
 eval files — at step 4.3 of the topic-grounded eval create flow, step 6 of the
-catalogue-grounded eval generate flow, step 4 of the eval update flow, OR step
-5 of the eval delete flow (single test case deletion only) — invoke
+catalogue-grounded eval generate flow, step 4 of the eval update flow, or during
+an explicitly requested quality review — invoke
 `runSubagent` (the VS Code Copilot Chat tool) pointing the subagent to read
 `src/skills/evaluations/validate/SKILL.md` as its first action, passing the
 paths of the newly written eval files and the exact evaluation-set folder.
@@ -797,6 +807,8 @@ are applied, re-invoke the subagent and wait for the updated report
 before continuing. Do NOT complete local authoring until the subagent has
 returned. Do NOT invoke the validate subagent after entire test set delete
 operations or after deleting the last remaining case in a category.
+Local evaluation deletion does not automatically invoke cloud quality
+validation; it verifies local artifacts only.
 
 **Topic review invocation:** Direct topic requests follow the normal create or
 update owner. When a supported flow requests an advisory topic review after
@@ -817,6 +829,7 @@ and continue.
 **When the user asks to modify, delete, rename, or otherwise change an agent
 component, ALWAYS load and follow the corresponding skill file.** Use the
 selected owner for supported saves and disclose unsupported operations.
+Evaluation deletion is local-only and must not invoke the push pipeline.
 
 ## Testing and Deployment
 
@@ -885,6 +898,13 @@ Before opening a PR, ask:
    `scope="profile:workday-da:post-connection"`? Update the derivation in
    `scripts/flightcheck/telemetry.py` and check the additive emitters in
    `scripts/adk_telemetry.py`.
+5. Does this change add an event class or change stored telemetry fields?
+   Follow `scripts/TELEMETRY.md#privacy-tagging-for-new-event-classes` for
+   DataMap tagging and readback. An RDD discovery denial does not prove that
+   exact-asset reads/writes are denied, and `PipelineInfo_ClientIp` alone does
+   not prove full IPs are stored: verify the canonical asset, approved schema,
+   and aggregate scrubbed-IP representation before deciding whether tagging
+   is blocked. Do not extend `NonPersonal` to unreviewed or identifying data.
 
 If none applies, note "no telemetry impact" in the PR description. If telemetry
 work is deliberately deferred, link the follow-up work item. Never add a

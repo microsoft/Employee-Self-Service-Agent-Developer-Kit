@@ -17404,6 +17404,55 @@ def test_main_emits_authentication_marker_before_admin_discovery(
     }
 
 
+def test_auth_attribution_uses_servicenow_journey_and_current_phase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    correlation_id = "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    state_path = tmp_path / "lifecycle.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "telemetry": {"correlationId": correlation_id},
+                "progress": {"currentPhase": {"id": "servicenow-oidc"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(snow, "_lifecycle_state_path", lambda _context: state_path)
+    monkeypatch.setattr(
+        snow.realms,
+        "load_registry",
+        lambda *_args: {"activeTargetRealm": "test"},
+    )
+
+    assert snow._servicenow_auth_attribution(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        }
+    ) == {
+        "adk_capability": "connect",
+        "connector": "servicenow",
+        "correlation_id": correlation_id,
+        "step_id": "servicenow-oidc",
+        "validation_realm": "test",
+        "target_ring": "prod",
+    }
+    assert snow._servicenow_lifecycle_telemetry_state(
+        {
+            "root": tmp_path,
+            "agent": {"workspace_slug": AGENT_SLUG},
+            "environment": {"ring": "prod"},
+        },
+        {"ring": "test"},
+    ) == {
+        "activeTargetRealm": "test",
+        "ring": "prod",
+    }
+
+
 def test_old_receipts_with_retired_source_hash_still_validate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

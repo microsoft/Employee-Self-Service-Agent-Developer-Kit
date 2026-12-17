@@ -27,6 +27,7 @@ from tools.validate_samples.checks import (  # noqa: E402
 )
 from tools.validate_samples.cli import (  # noqa: E402
     _git_changed,
+    _load_whitelist,
     _preserved_workday_migration,
     _retired_workday_areas,
 )
@@ -247,6 +248,31 @@ def test_whitelisted_filename_inconsistency_not_flagged(tmp_path: Path) -> None:
     }
     results = run_all_checks(tmp_path, [ChangedFile(rel, "A")], whitelist=whitelist)
     assert _by_name(results)["Filename convention (new)"].status is Status.PASS
+
+
+@pytest.mark.parametrize(("rel", "expected"), [
+    ("samples/WorkIQ/WebChat/package.json", Status.PASS),
+    ("samples/WorkIQ/WebChat/package-lock.json", Status.PASS),
+    ("samples/WorkIQ/WebChat/tsconfig.json", Status.PASS),
+    ("samples/WorkIQ/OtherClient/package.json", Status.FAIL),
+    ("samples/WorkIQ/WebChat/settings.json", Status.FAIL),
+])
+def test_workiq_filename_exceptions_are_exact(
+    tmp_path: Path, rel: str, expected: Status,
+) -> None:
+    whitelist = _load_whitelist(_REPO_ROOT / "tools/validate_samples/whitelist.yml")
+    _write(tmp_path, rel, "{}")
+    results = run_all_checks(tmp_path, [ChangedFile(rel, "A")], whitelist)
+    assert _by_name(results)["Filename convention (new)"].status is expected
+
+
+def test_workiq_filename_exception_does_not_skip_secret_scan(tmp_path: Path) -> None:
+    whitelist = _load_whitelist(_REPO_ROOT / "tools/validate_samples/whitelist.yml")
+    rel = "samples/WorkIQ/WebChat/package.json"
+    _write(tmp_path, rel, '{"token": "AKIA0123456789ABCDEF"}')
+    results = _by_name(run_all_checks(tmp_path, [ChangedFile(rel, "A")], whitelist))
+    assert results["Filename convention (new)"].status is Status.PASS
+    assert results["Secrets / internal URLs"].status is Status.FAIL
 
 
 def test_whitelisted_folder_inconsistency_not_flagged(tmp_path: Path) -> None:

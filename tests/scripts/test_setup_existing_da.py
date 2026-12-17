@@ -1969,6 +1969,91 @@ def test_explicit_refresh_checkpoints_then_replaces_workspace(
     assert checkpointed[1] == "before DA setup refresh"
 
 
+@pytest.mark.parametrize(
+    "endpoint", ["https://wrong-org.crm.dynamics.com", "https://correct-org.crm.dynamics.com"],
+)
+def test_setup_redo_preserves_dataverse_url_and_local_edits(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    _attach(FakeClient(), tmp_path)
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["dataverseEndpoint"] = endpoint
+    config["connections"] = {"workday": {"connectionId": "keep-connection"}}
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    topic = _agent_root(tmp_path) / "topics" / "Greeting.mcs.yml"
+    local_content = "kind: AdaptiveDialog\nlocal: true\n"
+    topic.write_text(local_content, encoding="utf-8")
+    result = _attach(FakeClient(), tmp_path)
+
+    updated = json.loads(config_path.read_text(encoding="utf-8"))
+    assert result["status"] == "resumed"
+    assert updated["dataverseEndpoint"] == endpoint
+    assert updated["environmentId"] == ENVIRONMENT_ID
+    assert updated["agent"]["botId"] == AGENT_ID
+    assert updated["connections"] == config["connections"]
+    assert topic.read_text(encoding="utf-8") == local_content
+
+
+def test_completed_setup_wrong_org_repair_resumes_workday_without_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _attach(FakeClient(), tmp_path)
+    _complete_setup_flightchecks(tmp_path)
+    assert _agent_setup_state(tmp_path)["connect_ready"] is True
+    monkeypatch.setattr(preflight, "check_prerequisites", lambda *_args, **_kwargs: [])
+    url = "https://correct-org.crm.dynamics.com"
+    setup_existing_da.write_environment_list_evidence(
+        tmp_path, tenant_id=TENANT_ID, ring="test",
+        environments=[{"id": ENVIRONMENT_ID, "url": url}],
+    )
+    store = WorkdayConnectStore(tmp_path)
+    common = {
+        "dataverse_url": None, "maker_username": "maker@example.com", "store": store,
+        "token_provider": lambda *_args, **_kwargs: "token",
+        "identity_provider": lambda *_args, **_kwargs: {
+            "username": "maker@example.com", "tenantId": TENANT_ID,
+        },
+        "query": lambda *_args: [{"uniquename": "msdyn_EssWorkdayRuntime"}],
+    }
+    preflight.run_preflight(tmp_path, **common)
+    for phase in ("entra", "workday-admin"):
+        for action in model.PHASE_REQUIRED_ACTIONS[phase]:
+            store.complete_action(phase, action, evidence={"outcome": "verified"})
+        store.set_phase_status(phase, "complete")
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["dataverseEndpoint"] = "https://wrong-org.crm.dynamics.com"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    topic = _agent_root(tmp_path) / "topics" / "Greeting.mcs.yml"
+    topic.write_text("kind: AdaptiveDialog\nlocal: true\n", encoding="utf-8")
+    setup_path = tmp_path / setup_existing_da.CANONICAL_SETUP_STATE
+    setup_before, topic_before = setup_path.read_bytes(), topic.read_bytes()
+    before = store.load()
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="disagree"):
+        preflight.run_preflight(tmp_path, **common)
+    with store.operation_guard():
+        preflight.repair_dataverse_target(
+            tmp_path, store=store, agent_id=AGENT_ID, environment_id=ENVIRONMENT_ID,
+            tenant_id=TENANT_ID, ring="test", maker_username="maker@example.com",
+            authenticator=lambda *_args, **_kwargs: ("token", TENANT_ID, "maker@example.com"),
+            environment_loader=lambda *_args: [{"id": ENVIRONMENT_ID, "url": url}],
+        )
+    result = preflight.run_preflight(tmp_path, **common)
+    assert result["scope"]["dataverseUrl"] == url
+    assert json.loads(config_path.read_text(encoding="utf-8"))["dataverseEndpoint"] == url
+    assert setup_path.read_bytes() == setup_before
+    assert topic.read_bytes() == topic_before
+    after = store.load()
+    for phase in ("entra", "workday-admin"):
+        assert after["phases"][phase] == before["phases"][phase]
+
+
 def test_older_projection_requires_explicit_refresh(tmp_path: Path) -> None:
     _attach(FakeClient(), tmp_path)
     metadata_path = _agent_root(tmp_path) / setup_existing_da.ATTACH_METADATA

@@ -16,6 +16,19 @@ def _config_path(root: Path) -> Path:
     return root / ".local" / "connect" / "workday-da" / "config.json"
 
 
+def test_step_attempts_survive_reload_and_do_not_use_global_retries(tmp_path: Path):
+    import workday_connect_store as module
+
+    store = module.WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.record_lifecycle_event("phase-started", phase="preflight")
+    store.record_lifecycle_event("phase-resumed", phase="preflight")
+    store = module.WorkdayConnectStore(tmp_path)
+    state = store.record_lifecycle_event("phase-started", phase="entra")
+    assert [event["stepAttempt"] for event in state["lifecycle"]["journal"]] == [1, 2, 1]
+    assert state["lifecycle"]["stepAttempts"] == {"preflight": 2, "entra": 1}
+
+
 def test_initialize_creates_only_json_state(tmp_path: Path) -> None:
     import workday_connect_store as store_module
 
@@ -29,6 +42,34 @@ def test_initialize_creates_only_json_state(tmp_path: Path) -> None:
     assert _config_path(tmp_path).exists()
     assert not (tmp_path / ".local/connect/workday-da/tasks.md").exists()
     assert not (tmp_path / ".local/setup/workday-da/tasks.md").exists()
+
+
+def test_new_journey_does_not_inherit_step_attempts(tmp_path: Path):
+    import workday_connect_store as module
+
+    store = module.WorkdayConnectStore(tmp_path)
+    state = store.initialize()
+    module._append_lifecycle_event(state, "phase-started", phase="preflight")
+    module._append_lifecycle_event(state, "phase-resumed", phase="preflight")
+    original = state["lifecycle"]["correlationId"]
+    module._rotate_lifecycle(state)
+    event = module._append_lifecycle_event(state, "phase-started", phase="preflight")
+    assert event["correlationId"] != original
+    assert event["stepAttempt"] == 1
+
+
+def test_truncated_legacy_attempt_history_stays_unknown(tmp_path: Path):
+    import workday_connect_store as module
+
+    store = module.WorkdayConnectStore(tmp_path)
+    state = store.initialize()
+    module._append_lifecycle_event(state, "phase-started", phase="preflight")
+    state["lifecycle"]["journal"][0]["sequence"] = 50
+    state["lifecycle"].pop("stepAttempts")
+    event = module._append_lifecycle_event(state, "phase-resumed", phase="preflight")
+    assert event["stepAttempt"] == 0
+    event = module._append_lifecycle_event(state, "phase-resumed", phase="preflight")
+    assert event["stepAttempt"] == 0
 
 
 def test_migrates_legacy_rows_without_using_app_uri_as_saml_id(
@@ -1240,6 +1281,11 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
                 "provenance": "administrator-attestation",
                 "observedValue": identifiers["connectorResourceUri"],
             },
+            "applicationIdUri": {
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation",
+                "observedValue": identifiers["entraAppIdUri"],
+            },
         }
         import workday_connect_model as model
 
@@ -1253,6 +1299,7 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
                 substage,
                 valid_fields={
                     "applicationId": identifiers["entraAppId"],
+                    "applicationIdUri": identifiers["entraAppIdUri"],
                     "samlIdentifier": identifiers["workdaySamlEntityId"],
                     "connectorResourceUri": identifiers["connectorResourceUri"],
                     "entraChecks": evidence["checks"],
@@ -1265,6 +1312,106 @@ def _complete_phase(store, phase_id: str, actions: set[str]) -> None:
             evidence=evidence,
         )
     store.set_phase_status(phase_id, "complete")
+
+
+def _address_recovery_target(tmp_path, *, fully_complete=False):
+    import workday_connect_model as model
+    import workday_connect_store as store_module
+
+    store = store_module.WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", {
+        "agent": {"botId": "agent-id"},
+        "environmentId": "00000000-0000-4000-8000-000000000002",
+        "entraTenantId": "tenant-id", "ring": "prod",
+    })
+    store.merge_section("operators", {
+        "powerPlatformMaker": {"username": "maker@example.com", "tenantId": "tenant-id"},
+    })
+    phases = list(model.PHASE_REQUIRED_ACTIONS) if fully_complete else ["preflight", "entra", "workday-admin"]
+    for phase in phases:
+        _complete_phase(store, phase, set(model.PHASE_REQUIRED_ACTIONS[phase]))
+    blocker = {
+        "operation": "preflight", "errorType": "WorkdayConnectPreflightError",
+        "message": "Saved Dataverse address differs from verified inventory.",
+        "targetRecovery": {
+            "kind": "dataverse-address-refresh", "agentId": "agent-id",
+            "environmentId": "00000000-0000-4000-8000-000000000002",
+            "tenantId": "tenant-id", "ring": "prod",
+        },
+    }
+    return store, blocker
+
+
+@pytest.mark.parametrize("change", [
+    {"agentId": "other-agent"}, {"environmentId": "other-environment"},
+    {"tenantId": "other-tenant"}, {"ring": "test"},
+    {"makerUsername": "other@example.com"},
+])
+def test_address_recovery_never_preserves_evidence_for_a_different_identity(tmp_path, change):
+    store, blocker = _address_recovery_target(tmp_path)
+    before = store.load()
+    blocker["targetRecovery"].update(change)
+    assert store.record_address_recovery(blocker) is False
+    after = store.load()
+    assert after["phases"] == before["phases"]
+    assert "addressRecovery" not in after["phases"]["preflight"]
+
+
+def test_address_recovery_rejects_a_different_requested_maker(tmp_path):
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker, maker_username="other@example.com") is False
+    assert "addressRecovery" not in store.load()["phases"]["preflight"]
+
+
+def test_address_recovery_blocks_otherwise_ready_connection_without_resetting_phases(tmp_path):
+    import workday_connect_model as model
+
+    store, blocker = _address_recovery_target(tmp_path, fully_complete=True)
+    before = store.load()
+    assert before["status"] == "ready"
+    assert store.record_address_recovery(blocker) is True
+    after = store.load()
+    assert after["status"] == "in-progress"
+    assert after["targets"]["dev"]["deploymentStatus"] == "blocked"
+    assert model.next_phase_id(after) == "preflight"
+    assert store.status()["nextPhaseId"] == "preflight"
+    for phase in ("entra", "workday-admin", "connections", "runtime", "maker-validation"):
+        assert after["phases"][phase] == before["phases"][phase]
+    model.validate_state(after)
+    store.set_phase_status("preflight", "complete")
+    assert store.status()["status"] == "ready"
+    assert "targetRecovery" not in store.status()
+
+
+def test_environment_id_alias_preserves_evidence_but_actual_change_invalidates(tmp_path):
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker)
+    before = store.load()
+    store.merge_section("scope", {"environmentId": "Default-" + before["scope"]["environmentId"]})
+    aliased = store.load()
+    assert aliased["phases"] == before["phases"]
+    assert aliased["lifecycle"]["correlationId"] == before["lifecycle"]["correlationId"]
+    store.merge_section("scope", {"environmentId": "00000000-0000-4000-8000-000000000003"})
+    changed = store.load()
+    assert "addressRecovery" not in changed["phases"]["preflight"]
+    assert changed["phases"]["entra"]["status"] == "pending"
+    assert changed["phases"]["entra"]["evidence"] == []
+
+
+@pytest.mark.parametrize("invalid", [
+    {"makerUsername": ""}, {"ring": "unsupported"},
+])
+def test_invalid_address_recovery_is_rejected_by_state_validation(tmp_path, invalid):
+    import workday_connect_model as model
+
+    store, blocker = _address_recovery_target(tmp_path)
+    assert store.record_address_recovery(blocker)
+    state = store.load()
+    state["phases"]["preflight"]["addressRecovery"]["targetRecovery"].update(invalid)
+    model.synchronize_active_target(state)
+    with pytest.raises(model.WorkdayConnectModelError, match="address recovery"):
+        model.validate_state(state)
 
 
 def _set_foundation_data(store, *, workday_tenant: str = "contoso") -> None:
@@ -1383,7 +1530,7 @@ def test_promoted_target_reuses_complete_tenant_foundation(
 
 
 @pytest.mark.parametrize(
-    "field", ["samlIdentifier", "connectorResourceUri"]
+    "field", ["samlIdentifier", "connectorResourceUri", "applicationIdUri"]
 )
 def test_unconfirmed_legacy_uri_cannot_be_reused_from_foundation(tmp_path, field):
     import workday_connect_model as model

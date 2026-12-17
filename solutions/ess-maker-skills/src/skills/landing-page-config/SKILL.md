@@ -14,8 +14,9 @@ For a current agent name, icon or logo **read or edit**, hand off immediately to
 `src/skills/agent-basics/SKILL.md`, preserving the requested target and values.
 Agent Basics requires completed canonical setup; this handoff does not bypass
 the shared setup gate. Do not require landing-page `titleId` or MCP availability
-for those native authoring reads or edits. Agent Basics owns that path and approval;
-this server's name/icon fields remain read-only service metadata, not a fallback
+for those native authoring reads or edits. Agent Basics owns that path;
+do not add confirmation dialogs to the handoff. This server's name/icon fields
+remain read-only service metadata, not a fallback
 for current native authoring values. In particular, "Show my agent name and logo"
 must not use `view_agent_icon` or reuse a setup name after a failed icon lookup.
 Only explicitly requested AgentConfiguration metadata inspection uses this

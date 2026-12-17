@@ -299,12 +299,6 @@ def build_workday_admin_packet(
         ),
         "Entra signing certificate Valid To",
     )
-    if _normalized_uri(entity_id) == _normalized_uri(entra_app_id_uri):
-        raise WorkdayConnectContractError(
-            "The Workday SAML Service Provider ID and Entra application ID URI "
-            "must remain distinct."
-        )
-
     packet = {
         "phase": "workday-admin",
         "administratorRole": "Workday Administrator",

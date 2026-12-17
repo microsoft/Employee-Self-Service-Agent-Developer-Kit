@@ -11,6 +11,7 @@ from workday_connect_contract_common import (
     WorkdayConnectContractError,
     _absolute_https_url,
     _administrator_attestation,
+    _application_id_uri,
     _certificate_thumbprint,
     _connector_resource_uri,
     _date_only,
@@ -66,6 +67,7 @@ ENTRA_WORKSHEET_LABELS = (
     "Employee assignment",
     "SAML Identifier (Entity ID)",
     "Connector resource URI",
+    "Application ID URI",
 )
 _ENTRA_LEGACY_OPTIONAL_WORKSHEET_LABELS = (
     "Selected Reply URL",
@@ -144,6 +146,7 @@ def parse_entra_return_worksheet(
                 _absolute_https_url(item.strip(), "Reply URL")
                 for item in value.splitlines() if item.strip()
             ],
+            "Application ID URI": _application_id_uri,
             "Selected Reply URL": lambda value: _absolute_https_url(
                 value, "Selected Reply URL"
             ),
@@ -168,6 +171,9 @@ def parse_entra_return_worksheet(
         ),
         "samlIdentifier": _administrator_attestation(
             observed_value=validated["SAML Identifier (Entity ID)"],
+        ),
+        "applicationIdUri": _administrator_attestation(
+            observed_value=validated["Application ID URI"],
         ),
         "samlMode": _administrator_attestation(),
         "signingCertificate": _administrator_attestation(),
@@ -363,7 +369,6 @@ def build_entra_handoff(
             ).strip(),
             "galleryTemplate": "Workday",
         }
-    app_id_uri = f"api://{app['appId']}" if app else None
     foundation = state.get("tenantFoundation")
     foundation_scope = (
         foundation.get("scope") if isinstance(foundation, Mapping) else {}
@@ -394,8 +399,8 @@ def build_entra_handoff(
             "NameID source, and Sign SAML response and assertion",
             "Download the active Base64 signing certificate and transfer it "
             "through the approved customer channel for the Workday handoff",
-            "Keep the Workday Service Provider ID and the Entra Application "
-            "ID URI distinct",
+            "Record the configured Application ID URI without changing "
+            "working SSO to satisfy an assumed URI format",
             "Match the enterprise application to its app registration by "
             "Application ID rather than display name",
             "Expose the user_impersonation scope and authorize the Workday "
@@ -456,7 +461,7 @@ def build_entra_handoff(
         "target": target,
         "identifiers": {
             "workdaySamlEntityId": entity_id or None,
-            "entraAppIdUri": app_id_uri,
+            "entraAppIdUri": None,
         },
         "newSetupExampleServiceProviderId": workday_saml_entity_id(tenant),
         "permissions": {
@@ -600,8 +605,8 @@ def build_entra_handoff(
                     "Expose an API"
                 ),
                 "instruction": (
-                    "Confirm the api:// Application ID URI, user_impersonation "
-                    "scope, and connector "
+                    "Preserve the configured Application ID URI. Confirm the "
+                    "user_impersonation scope and that connector "
                     f"{WORKDAY_CONNECTOR_APP_ID} is authorized for that scope, "
                     "without copying the scope GUID."
                 ),
@@ -651,11 +656,30 @@ def build_entra_handoff(
                 ),
                 "exampleValue": "Copy the confirmed connector resource URI",
             },
+            {
+                "information": "Application ID URI",
+                "fields": ["applicationIdUri", "entraChecks.applicationIdUri"],
+                "portalLocation": (
+                    "App registrations -> the Workday registration with the "
+                    "same Application ID -> Expose an API"
+                ),
+                "instruction": (
+                    "Record the exact existing Application ID URI for this "
+                    "Workday integration. Do not derive it from the Application "
+                    "ID or select an alias by its format. If the value is "
+                    "missing or the intended resource is unclear, obtain "
+                    "administrator and connector-owner confirmation before "
+                    "changing working SSO. Supported HTTP/api alias arrangements "
+                    "require connector-owner confirmation."
+                ),
+                "exampleValue": "Copy the configured URI; do not use this text",
+            },
         ],
         "informationToReturn": [
             "Exact Workday application ID",
             "Administrator-confirmed SAML Identifier matching Workday's actual "
             "Service Provider ID, and all configured Reply URLs",
+            "Administrator-confirmed Application ID URI from that app registration",
             "Exact NameID source attribute and SAML signing option",
             "Active certificate thumbprint and expiration date, plus "
             "confirmation that its Base64 certificate was transferred through "
@@ -702,6 +726,7 @@ def build_entra_handoff(
 _ENTRA_CHECKS = {
     "samlIdentifier",
     "connectorResourceUri",
+    "applicationIdUri",
     "samlMode",
     "signingCertificate",
     "connectorPreauthorized",
@@ -735,6 +760,7 @@ def _normalize_entra_check(name: str, value: Any) -> dict[str, Any]:
     if name in {
         "samlIdentifier",
         "connectorResourceUri",
+        "applicationIdUri",
         "nameId",
         "samlSigningOption",
         "existingScopesPreserved",
@@ -813,6 +839,7 @@ def _normalize_entra_check(name: str, value: Any) -> dict[str, Any]:
     if name in {
         "samlIdentifier",
         "connectorResourceUri",
+        "applicationIdUri",
         "nameId",
         "samlSigningOption",
         "existingScopesPreserved",
@@ -828,6 +855,8 @@ def _normalize_entra_check(name: str, value: Any) -> dict[str, Any]:
             observed_value = _connector_resource_uri(observed_value)
         if name == "samlIdentifier":
             observed_value = _safe_nonsecret_text(observed_value, "SAML Identifier")
+        if name == "applicationIdUri":
+            observed_value = _application_id_uri(observed_value)
         if (
             name == "samlSigningOption"
             and observed_value.casefold()
@@ -937,21 +966,6 @@ def validate_entra_verification(
         )
     expected_entra_identifier = f"https://sts.windows.net/{expected_tenant_id}/"
     expected_login_url = f"https://login.microsoftonline.com/{expected_tenant_id}/saml2"
-    expected_app_uri = f"api://{application['appId']}"
-    if application["identifierUris"]:
-        observed_uris = {
-            _normalized_uri(value) for value in application["identifierUris"]
-        }
-        missing_uris = [
-            value
-            for value in (expected_app_uri,)
-            if _normalized_uri(value) not in observed_uris
-        ]
-        if missing_uris:
-            raise WorkdayConnectContractError(
-                "The reported Entra application is missing required "
-                "identifier URIs: " + ", ".join(missing_uris)
-            )
     checks = verification.get("checks")
     if not isinstance(checks, Mapping):
         raise WorkdayConnectContractError(
@@ -986,6 +1000,12 @@ def validate_entra_verification(
                 "The confirmed SAML Identifier is not configured on the selected "
                 "Workday enterprise application."
             )
+    app_id_uri = normalized_checks["applicationIdUri"]["observedValue"]
+    if identifier_uris is not None and app_id_uri not in application["identifierUris"]:
+        raise WorkdayConnectContractError(
+            "The confirmed Application ID URI is not present in the selected "
+            "Workday application's identifier URI evidence."
+        )
     selected_directory_value = verification.get("selectedDirectory")
     if selected_directory_value is None:
         selected_directory: Mapping[str, Any] = {}
@@ -1057,8 +1077,8 @@ def validate_entra_verification(
         )
     identifiers = {
         "entraAppId": application["appId"],
-        "entraAppIdUri": expected_app_uri,
         "connectorResourceUri": normalized_checks["connectorResourceUri"]["observedValue"],
+        "entraAppIdUri": app_id_uri,
         "microsoftEntraIdentifier": expected_entra_identifier,
         "entraLoginUrl": expected_login_url,
         "replyUrls": application["replyUrls"],
@@ -1077,6 +1097,7 @@ def validate_entra_verification(
         "connectorResourceUri": identifiers["connectorResourceUri"],
         "applicationReplyUrls": identifiers["replyUrls"],
         "samlIdentifier": entity_id,
+        "applicationIdUri": app_id_uri,
         "microsoftEntraIdentifier": expected_entra_identifier,
         "loginUrl": expected_login_url,
         "entraChecks": normalized_checks,
@@ -1090,9 +1111,8 @@ def validate_entra_verification(
         partial_evidence["replyUrl"] = reply_url
     if saml_identifiers is not None:
         partial_evidence["applicationSamlIdentifiers"] = saml_identifiers
-    partial_evidence["applicationIdentifierUris"] = (
-        application["identifierUris"] or [expected_app_uri]
-    )
+    if identifier_uris is not None:
+        partial_evidence["applicationIdentifierUris"] = application["identifierUris"]
     if selected_directory_name:
         partial_evidence["selectedDirectoryDisplayName"] = (
             selected_directory_name

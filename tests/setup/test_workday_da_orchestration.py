@@ -647,6 +647,20 @@ def test_preflight_recovery_is_limited_to_the_setup_development_foundation() -> 
         assert "show the exact blocker and stop" in guide
 
 
+def test_preflight_url_mismatch_recovery_uses_scoped_repair_not_setup_redo() -> None:
+    text = " ".join(
+        (_WORKDAY_DA / "install-extension.md").read_text(encoding="utf-8").split()
+    )
+    recovery = text.split("## Dataverse address recovery", 1)[1].split("## ", 1)[0]
+    assert "Do not rerun Setup or choose **Redo setup for this agent**" in recovery
+    assert "Do not choose **Add or change an external HR or IT system**" in recovery
+    assert "same agent, environment, ring, and maker" in recovery
+    assert "Do not invoke Setup automatically" in recovery
+    assert "preserve local edits" in recovery
+    assert "workday_connect.py repair-dataverse-target" in recovery
+    assert "completed administrator evidence" in recovery
+
+
 def test_connections_are_proven_before_runtime_apply() -> None:
     text = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
     normalized = " ".join(text.split())
@@ -658,7 +672,14 @@ def test_connections_are_proven_before_runtime_apply() -> None:
     assert "manual connection evidence" in text
     assert "--confirm-workday-target" in text
     assert "Do not begin with a yes/no question" in text
-    assert text.count("workday_connect.py record-connections") == 2
+    connections, replacement = text.split(
+        "### Replace a deleted or unusable verified connection", 1,
+    )
+    assert connections.count("workday_connect.py record-connections") == 2
+    assert "--confirm-connection-replacement" in replacement
+    assert "requiresConnectionReplacementConfirmation" in replacement
+    assert "On denial or dismissal, do not record a replacement" in replacement
+    assert "do not reuse an old plan" in replacement
     assert "`prod` -> `https://make.powerautomate.com`" in text
     assert "`preprod` -> `https://make.preprod.powerautomate.com`" in text
     assert "`test` -> `https://make.test.powerautomate.com`" in text
@@ -691,6 +712,9 @@ def test_connections_are_proven_before_runtime_apply() -> None:
     )
     assert "`identifiers.connectorResourceUri`" in text
     assert "Do not derive it from the tenant or SAML SP ID" in text
+    assert "do not substitute another URI based only on its prefix" in text
+    assert "Alternative arrangements require API Hub owner confirmation" in text
+    assert "authorized employee Workday operation" in text
     assert "**Workday OAuth token URL \\***" in text
     assert "**Workday OAuth client ID \\***" in text
     assert "**SOAP base URL \\***" in text
