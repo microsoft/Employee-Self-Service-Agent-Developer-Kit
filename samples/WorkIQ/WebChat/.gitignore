@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.browser-dist/
+coverage/
+playwright-report/
+test-results/
+.playwright-mcp/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+.local/
+/.vscode/
