@@ -55,10 +55,6 @@ Wait for the user to respond.
 
 ### If the user chose ServiceNow (1 or "servicenow")
 
-Record anonymous usage telemetry attributed to ServiceNow (best-effort,
-non-blocking — no user-facing message, and it never fails the step):
-`python scripts/connect_telemetry.py start --connector servicenow`
-
 Check if `.local/connect/servicenow/steps.md` exists.
 
 **If it exists and all items are checked:**

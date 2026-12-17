@@ -6,6 +6,7 @@ import json
 import adk_telemetry
 import pytest
 from auth_telemetry import auth_context, observe_auth, record_auth_result
+from fetch_and_setup import connect_auth_context
 
 
 @pytest.mark.parametrize(
@@ -40,6 +41,7 @@ def test_failed_sign_in_is_one_bounded_terminal_event(
     assert len(events) == 1
     assert events[0]["outcome"] == outcome
     assert events[0]["error_category"] == category
+    assert events[0]["block"] is True
     assert "secret" not in str(events)
 
 
@@ -133,7 +135,7 @@ def test_explicit_connect_context_overrides_process_inference(monkeypatch):
     assert events[0]["target_ring"] == "prod"
 
 
-def test_ca_connect_state_attributes_shared_auth(monkeypatch, tmp_path):
+def test_stale_ca_connect_state_does_not_attribute_shared_auth(monkeypatch, tmp_path):
     events = []
     state_dir = tmp_path / ".local" / "connect" / "servicenow"
     state_dir.mkdir(parents=True)
@@ -145,30 +147,6 @@ def test_ca_connect_state_attributes_shared_auth(monkeypatch, tmp_path):
                 "completed": False,
             }
         ),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
-    )
-    monkeypatch.setattr("sys.argv", ["scripts/fetch_and_setup.py"])
-
-    @observe_auth("dataverse")
-    def authenticate():
-        return "token"
-
-    assert authenticate() == "token"
-    assert events[0]["adk_capability"] == "connect"
-    assert events[0]["connector"] == "servicenow"
-    assert events[0]["step_id"] == "test"
-
-
-def test_corrupt_ca_connect_state_does_not_break_auth(monkeypatch, tmp_path):
-    events = []
-    state_dir = tmp_path / ".local" / "connect" / "servicenow"
-    state_dir.mkdir(parents=True)
-    (state_dir / "telemetry.json").write_text(
-        '{"completed_steps": "not-a-number"}',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -235,6 +213,52 @@ def test_attribution_provider_failure_does_not_change_auth(monkeypatch):
 
     assert events[0]["adk_capability"] == "discover"
     assert events[0]["correlation_id"] == ""
+
+
+def test_explicit_ca_connect_context_requires_matching_target(
+    monkeypatch,
+    tmp_path,
+):
+    events = []
+    state_path = tmp_path / "telemetry.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "correlation_id": "11111111-2222-4333-8444-555555555555",
+                "completed_steps": 3,
+                "completed": False,
+                "target_environment_url": "https://org.crm.dynamics.com",
+                "target_agent_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        adk_telemetry, "emit_auth_attempt", lambda **kw: events.append(kw)
+    )
+    monkeypatch.setattr("sys.argv", ["scripts/fetch_and_setup.py"])
+
+    @observe_auth("dataverse")
+    def authenticate():
+        return "token"
+
+    with connect_auth_context(
+        state_path,
+        "https://other.crm.dynamics.com",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    ):
+        authenticate()
+    with connect_auth_context(
+        state_path,
+        "https://org.crm.dynamics.com",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    ):
+        authenticate()
+
+    assert events[0]["adk_capability"] == "setup"
+    assert events[1]["adk_capability"] == "connect"
+    assert events[1]["connector"] == "servicenow"
+    assert events[1]["step_id"] == "test"
 
 
 @pytest.mark.parametrize(

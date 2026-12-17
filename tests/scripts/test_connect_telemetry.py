@@ -175,3 +175,28 @@ def test_identity_falls_back_to_foundation_state(monkeypatch, tmp_path):
     )
     assert emitted["validation_realm"] == "dev"
     assert emitted["target_ring"] == "prod"
+
+
+def test_default_prefixed_environment_id_is_normalized(monkeypatch, tmp_path):
+    _write_workspace(tmp_path, checked=0)
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["environmentId"] = "Default-dce48699-0c84-e96f-9e4c-1f23bd11cd06"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    lifecycle = []
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "emit_connect_lifecycle",
+        lambda event, **kwargs: lifecycle.append((event, kwargs)),
+    )
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "emit_capability_use",
+        lambda *args, **kwargs: None,
+    )
+
+    connect_telemetry.start(tmp_path)
+
+    assert lifecycle[0][1]["environment_id"] == (
+        "dce48699-0c84-e96f-9e4c-1f23bd11cd06"
+    )

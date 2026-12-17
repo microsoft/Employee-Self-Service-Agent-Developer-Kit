@@ -31,7 +31,7 @@ Read `.local/config.json` to get the agent details. Set:
 Run this command in the terminal:
 
 ```
-python scripts/fetch_and_setup.py --url "{ENV_URL}" --bot-id "{BOT_ID}" --name "{BOT_NAME}" --schema "{SCHEMA_NAME}" {--managed if IS_MANAGED is true}
+python scripts/fetch_and_setup.py --url "{ENV_URL}" --bot-id "{BOT_ID}" --name "{BOT_NAME}" --schema "{SCHEMA_NAME}" --connect-telemetry-state ".local/connect/servicenow/telemetry.json" {--managed if IS_MANAGED is true}
 ```
 
 Wait for the script to complete. Check the output for:

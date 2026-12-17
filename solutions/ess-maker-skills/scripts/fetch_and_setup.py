@@ -30,10 +30,13 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 
 # Add scripts/ to path so we can import auth
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from auth import authenticate, load_config, query_all
+from auth_telemetry import auth_context
 from http_errors import APIError
 
 
@@ -211,6 +214,38 @@ def fetch_all(env_url, token, bot_id, components=None):
     return components, template_configs, workflows
 
 
+def connect_auth_context(state_path, env_url, bot_id):
+    if state_path is None:
+        return nullcontext()
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        normalized_url = str(env_url).rstrip("/")
+        normalized_bot_id = str(bot_id).casefold()
+        if (
+            not isinstance(state, dict)
+            or state.get("completed")
+            or str(state.get("target_environment_url") or "").rstrip("/")
+            != normalized_url
+            or str(state.get("target_agent_id") or "").casefold()
+            != normalized_bot_id
+        ):
+            return nullcontext()
+        completed = min(max(0, int(state.get("completed_steps") or 0)), 3)
+        return auth_context(
+            adk_capability="connect",
+            connector="servicenow",
+            correlation_id=str(state.get("correlation_id") or ""),
+            step_id=(
+                "plugin-prerequisites",
+                "credential",
+                "topics",
+                "test",
+            )[completed],
+        )
+    except Exception:
+        return nullcontext()
+
+
 def save_temp_files(components, template_configs, workflows):
     """Write fetched data to temp JSON files. Returns paths dict."""
     os.makedirs(os.path.join("workspace", "agents"), exist_ok=True)
@@ -302,6 +337,11 @@ def main():
                         help="Agent is managed (read-only base)")
     parser.add_argument("--refresh", action="store_true",
                         help="Re-fetch from existing config (no full setup)")
+    parser.add_argument(
+        "--connect-telemetry-state",
+        type=Path,
+        help="Active Connect lifecycle state for explicitly scoped auth telemetry",
+    )
     args = parser.parse_args()
 
     # --- Refresh mode: reuse stored config, but let explicit CLI overrides
@@ -315,7 +355,8 @@ def main():
             print(f"Retargeting refresh to {env_url} (bot {bot_id})")
 
         print("Authenticating to Dataverse...")
-        token = authenticate(env_url)
+        with connect_auth_context(args.connect_telemetry_state, env_url, bot_id):
+            token = authenticate(env_url)
         print("Authenticated.\n")
 
         try:
@@ -345,7 +386,12 @@ def main():
     env_url = args.url.rstrip("/")
 
     print("Authenticating to Dataverse...")
-    token = authenticate(env_url)
+    with connect_auth_context(
+        args.connect_telemetry_state,
+        env_url,
+        args.bot_id,
+    ):
+        token = authenticate(env_url)
     print("Authenticated.\n")
 
     try:

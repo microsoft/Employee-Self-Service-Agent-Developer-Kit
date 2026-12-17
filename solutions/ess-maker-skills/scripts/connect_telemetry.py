@@ -84,12 +84,16 @@ def _identity(config_path: Path) -> dict[str, str]:
             ).strip()
         except OSError:
             pass
-    identity = {
-        "environment_id": str(
+    environment_id = str(
             config.get("environmentId")
             or environment.get("id")
             or ""
-        ),
+    )
+    if environment_id.casefold().startswith("default-"):
+        environment_id = environment_id[len("Default-"):]
+    identity = {
+        "environment_id": environment_id,
+        "environment_url": str(config.get("dataverseEndpoint") or "").rstrip("/"),
         "agent_id": str(agent.get("botId") or ""),
         "validation_realm": str(
             agent.get("realm")
@@ -158,7 +162,12 @@ def start(root: Path, *, emit_capability: bool = True) -> dict[str, Any]:
         )
 
     if _checked_steps(steps_path) == len(_PHASES):
-        if state and not state.get("completed"):
+        target_matches = bool(
+            state
+            and state.get("target_agent_id") == identity["agent_id"]
+            and state.get("target_environment_url") == identity["environment_url"]
+        )
+        if state and not state.get("completed") and target_matches:
             return sync(root)
         return state
 
@@ -188,6 +197,8 @@ def start(root: Path, *, emit_capability: bool = True) -> dict[str, Any]:
         "phase_started_at": _iso(started),
         "phase_elapsed_ms": 0,
         "completed": False,
+        "target_agent_id": identity["agent_id"],
+        "target_environment_url": identity["environment_url"],
     }
     _emit(state, identity, "invoked")
     _emit(state, identity, "phase_started", phase_index=observed)
@@ -245,13 +256,18 @@ def sync(root: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("start", "sync"))
+    parser.add_argument("action", choices=("capability", "start", "sync"))
     parser.add_argument("--connector", choices=("servicenow",), required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--no-capability", action="store_true")
     args = parser.parse_args()
     try:
-        if args.action == "start":
+        if args.action == "capability":
+            adk_telemetry.emit_capability_use(
+                "connect",
+                connector=args.connector,
+            )
+        elif args.action == "start":
             start(args.root, emit_capability=not args.no_capability)
         else:
             sync(args.root)

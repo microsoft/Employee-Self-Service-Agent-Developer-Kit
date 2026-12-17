@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 from contextlib import contextmanager
@@ -56,42 +55,6 @@ _SCRIPT_CAPABILITIES = {
     "workday_connect_realms.py": "connect",
     "workday_connect_runtime.py": "connect",
 }
-_CA_SERVICENOW_STEPS = (
-    "plugin-prerequisites",
-    "credential",
-    "topics",
-    "test",
-)
-
-
-def _ca_connect_attribution() -> dict[str, str]:
-    try:
-        if Path(sys.argv[0]).name.casefold() != "fetch_and_setup.py":
-            return {}
-        path = (
-            Path.cwd()
-            / ".local"
-            / "connect"
-            / "servicenow"
-            / "telemetry.json"
-        )
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(state, dict) or state.get("completed"):
-            return {}
-        completed = min(
-            max(0, int(state.get("completed_steps") or 0)),
-            len(_CA_SERVICENOW_STEPS) - 1,
-        )
-        return {
-            "adk_capability": "connect",
-            "connector": "servicenow",
-            "correlation_id": str(state.get("correlation_id") or ""),
-            "step_id": _CA_SERVICENOW_STEPS[completed],
-        }
-    except Exception:  # noqa: BLE001 - auth must not depend on telemetry state
-        return {}
-
-
 def _process_attribution() -> dict[str, str]:
     entry_point = Path(sys.argv[0])
     script = entry_point.name.casefold()
@@ -123,7 +86,6 @@ def _process_attribution() -> dict[str, str]:
         "validation_realm": "",
         "target_ring": "",
     }
-    attribution.update(_ca_connect_attribution())
     return attribution
 
 
@@ -231,6 +193,7 @@ def observe_auth(service: str):
                     adk_telemetry.emit_auth_attempt(
                         service=service,
                         duration_ms=max(0, int((time.monotonic() - started) * 1000)),
+                        block=True,
                         **attempt,
                     )
                 except Exception:  # noqa: BLE001 - auth must not depend on telemetry
