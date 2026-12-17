@@ -83,6 +83,7 @@ def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
         "event_timestamp": "",
         "journey_started_at": "",
         "tenant_id": "",
+        "defer_delivery": True,
     }
 
 
@@ -154,7 +155,7 @@ def test_projection_and_flush_are_fail_open(monkeypatch):
     )
     monkeypatch.setattr(
         adk_telemetry,
-        "flush",
+        "flush_deferred",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             RuntimeError("collector unavailable")
         ),

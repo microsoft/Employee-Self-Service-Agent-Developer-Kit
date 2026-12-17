@@ -45,6 +45,7 @@ from agentbuilder import (
 from auth_telemetry import auth_context
 from servicenow_connect_telemetry import (
     emit_lifecycle_event as emit_servicenow_lifecycle_event,
+    flush_lifecycle_telemetry as flush_servicenow_lifecycle_telemetry,
     prepare_lifecycle_projection,
 )
 
@@ -18978,7 +18979,7 @@ def _hoist_global_options(argv: list[str]) -> list[str]:
     return leading + rest if seen_command else list(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(
         _hoist_global_options(sys.argv[1:] if argv is None else list(argv))
     )
@@ -19390,6 +19391,13 @@ def main(argv: list[str] | None = None) -> int:
     output = _with_agent_rules(result, args.command, args)
     print(json.dumps(output, indent=2))
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        flush_servicenow_lifecycle_telemetry()
 
 
 if __name__ == "__main__":

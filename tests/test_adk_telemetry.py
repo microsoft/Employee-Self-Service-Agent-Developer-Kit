@@ -235,6 +235,59 @@ def test_script_error_respects_persisted_opt_out(captured_post):
     assert not captured_post
 
 
+def test_deferred_connect_lifecycle_is_durable_before_network(captured_post):
+    result = adk.emit_connect_lifecycle(
+        "invoked",
+        connector="servicenow",
+        correlation_id="11111111-2222-4333-8444-555555555555",
+        defer_delivery=True,
+    )
+
+    assert result["buffered"] is True
+    assert captured_post == []
+    buffered = [
+        json.loads(line)
+        for line in Path(adk.BUFFER_PATH).read_text(
+            encoding="utf-8"
+        ).splitlines()
+    ]
+    assert [event["name"] for event in buffered] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+
+    adk.flush_deferred()
+
+    assert [event["name"] for event in _captured_events(captured_post)] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+    assert not Path(adk.BUFFER_PATH).exists()
+
+
+@pytest.mark.parametrize("opt_out", ("environment", "persisted"))
+def test_deferred_flush_honors_opt_out_with_existing_queue(
+    captured_post,
+    monkeypatch,
+    opt_out,
+):
+    Path(adk.BUFFER_PATH).parent.mkdir(parents=True, exist_ok=True)
+    queued = adk.build_event("queued", {}, "o:test")
+    Path(adk.BUFFER_PATH).write_text(
+        json.dumps(queued) + "\n",
+        encoding="utf-8",
+    )
+    if opt_out == "environment":
+        monkeypatch.setenv("ESS_ADK_TELEMETRY", "off")
+    else:
+        adk.set_telemetry(False)
+
+    adk.flush_deferred()
+
+    assert captured_post == []
+    assert Path(adk.BUFFER_PATH).exists()
+
+
 def test_script_error_rejects_ca_and_unregistered_scripts(monkeypatch, captured_post):
     assert adk.emit_script_error("customer-script-with-secret", RuntimeError())["reason"] == "unsupported-script"
     monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "main-ca")
@@ -1900,7 +1953,7 @@ def test_journey_identity_chronology_and_unknown_dimensions(captured_post):
         "event_sequence": 9,
         "event_timestamp": "2026-11-24T08:00:00Z",
         "journey_started_at": "2026-11-23T08:00:00Z",
-        "environment_id": "7f7c8f9c-1234-4abc-9def-0123456789ab",
+        "environment_id": "dce48699-0c84-e96f-9e4c-1f23bd11cd06",
         "validation_realm": "dev",
         "target_ring": "preprod",
         "step_id": "servicenow-oidc",
