@@ -291,20 +291,25 @@ installing or updating another copy does not fix that managed installation.
 Use its original provisioning mechanism or ask IT to repair it.
 
 If PAC is absent, the helper installs the latest stable
-`Microsoft.PowerApps.CLI.Tool` distribution using the
-[documented per-user .NET global-tool method](https://learn.microsoft.com/power-platform/developer/howto/install-cli-net-tool),
-then verifies the actual installed executable. This route needs an SDK, not
+`Microsoft.PowerApps.CLI.Tool` distribution as a
+[per-user .NET tool](https://learn.microsoft.com/power-platform/developer/howto/install-cli-net-tool)
+in an ADK-private tool directory, then verifies it through a PAC-specific
+launcher. This route needs an SDK, not
 just a runtime. The helper verifies an architecture-matched SDK (10 or later)
 and .NET 10 execution runtime; if missing, it uses Microsoft's
 [`dotnet-install` script](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script)
 to provision the .NET 10 SDK/runtime under the current user's `.dotnet` folder
 without elevation. Existing NuGet/proxy policy remains in effect.
 
-The per-user tools directory is `%USERPROFILE%\.dotnet\tools` on Windows or
-`$HOME/.dotnet/tools` on macOS/Linux (`DOTNET_CLI_HOME` overrides the CLI home).
-The helper saves the tools/runtime environment in the Windows user environment
-or the user's shell startup files, and passes the verified environment to the
-installer's VS Code launch. Close **all** existing VS Code windows and restart;
+The launcher is under `%USERPROFILE%\.dotnet\tools\ess-adk-pac` on Windows or
+`$HOME/.dotnet/tools/ess-adk-pac` on macOS/Linux (`DOTNET_CLI_HOME` overrides the
+CLI home). Its `tool` subdirectory holds the actual PAC installation.
+Only the launcher's PATH entry is persisted and passed to installer-launched
+VS Code. `DOTNET_ROOT` and architecture-specific runtime settings apply only
+to the PAC child process; existing .NET applications keep their runtime
+discovery settings. The Windows launcher uses .NET Framework and is compiled
+with its built-in compiler, so it does not itself need the private .NET runtime.
+Close **all** existing VS Code windows and restart;
 on Codespaces, reconnect so the login-shell environment is refreshed.
 If environment persistence or refresh fails, PAC is not reported ready.
 
@@ -335,6 +340,15 @@ For an existing **.NET global-tool** copy, the supported manual update is:
 ```text
 dotnet tool update --global Microsoft.PowerApps.CLI.Tool
 ```
+
+For the ADK-private copy, use an SDK that supports PAC and target its `tool`
+directory instead:
+
+```text
+dotnet tool update --tool-path "<launcher-directory>/tool" Microsoft.PowerApps.CLI.Tool
+```
+
+Do not update an unrelated global copy to repair the ADK launcher.
 
 Verify the SDK/runtime first and recheck the selected executable afterward.
 For offline/policy-controlled machines, ask IT to provide compatible PAC and

@@ -79,7 +79,7 @@ PAC_ENVIRONMENT_FILE="$(mktemp)"
 PAC_READY=false
 if python "$SCRIPTS_DIR/install_pac_cli.py" --environment-file "$PAC_ENVIRONMENT_FILE"; then
     PAC_READY=true
-    for variable in PATH DOTNET_ROOT DOTNET_ROOT_X64 DOTNET_ROOT_ARM64; do
+    for variable in PATH; do
         if value=$(python -c \
             'import json,sys; print(json.load(open(sys.argv[1]))["environment"].get(sys.argv[2], ""))' \
             "$PAC_ENVIRONMENT_FILE" "$variable"); then

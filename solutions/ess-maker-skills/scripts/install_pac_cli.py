@@ -18,7 +18,7 @@ import sys
 import tempfile
 import urllib.request
 
-from install_workday_da_extension import PacCliError, resolve_pac_executable
+from install_workday_da_extension import PacCliError, adk_pac_directory, resolve_pac_executable
 from pac_cli_compatibility import (
     PAC_DISCOVERY_COMMANDS,
     PAC_INSTALL_COMMANDS,
@@ -37,13 +37,13 @@ class PacInstallError(RuntimeError):
     """PAC provisioning or persistent discovery could not be verified."""
 
 
-def _run(command, *, cwd, timeout=60):
+def _run(command, *, cwd, timeout=60, env=None):
     try:
         completed = subprocess.run(
             [str(part) for part in command], cwd=cwd,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout, check=False,
-            env=dict(os.environ, DOTNET_GENERATE_ASPNET_CERTIFICATE="false"),
+            env=dict(os.environ, **(env or {}), DOTNET_GENERATE_ASPNET_CERTIFICATE="false"),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PacInstallError(
@@ -145,7 +145,49 @@ def _ensure_sdk(cwd: Path) -> tuple[Path, dict[str, str]]:
     }
 
 
+def _create_pac_launcher(directory: Path, variables: dict[str, str], cwd: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        runtime = directory / "pac.runtime"
+        arch_variable = next(name for name in variables if name.startswith("DOTNET_ROOT_"))
+        runtime.write_text(
+            variables["DOTNET_ROOT"] + "\n" + arch_variable + "\n", encoding="utf-8",
+        )
+        windows = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        compilers = [
+            windows / "Microsoft.NET" / framework / "v4.0.30319" / "csc.exe"
+            for framework in ("Framework64", "Framework")
+        ]
+        compiler = next((candidate for candidate in compilers if candidate.is_file()), None)
+        if compiler is None:
+            raise PacInstallError(
+                "The Windows .NET Framework compiler is unavailable. "
+                "Ask IT to provision compatible PAC or repair .NET Framework."
+            )
+        launcher = directory / "pac.exe"
+        _run([
+            compiler, "/nologo", "/target:exe", "/platform:anycpu", f"/out:{launcher}",
+            Path(__file__).with_name("pac_launcher.cs"),
+        ], cwd=cwd)
+    else:
+        launcher = directory / "pac"
+        exports = "\n".join(
+            f"export {name}={shlex.quote(value)}" for name, value in variables.items()
+        )
+        launcher.write_text(
+            "#!/bin/sh\n" + exports + "\nexec "
+            + shlex.quote(str(directory / "tool" / "pac")) + ' "$@"\n',
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+    if not launcher.is_file():
+        raise PacInstallError("PAC was installed, but its runtime-isolated launcher was not created.")
+    return launcher
+
+
 def _persist_environment(directories: list[Path], variables: dict[str, str]) -> None:
+    if variables:
+        raise PacInstallError("Only PAC's PATH entry may be persisted; runtime overrides must stay local.")
     if sys.platform == "win32":
         import ctypes
         import winreg
@@ -158,8 +200,6 @@ def _persist_environment(directories: list[Path], variables: dict[str, str]) -> 
             for directory in directories:
                 path = _append_path(path, directory)
             winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, path)
-            for name, value in variables.items():
-                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
         result = ctypes.c_size_t()
         notify = ctypes.windll.user32.SendMessageTimeoutW
         notify.argtypes = [
@@ -177,10 +217,9 @@ def _persist_environment(directories: list[Path], variables: dict[str, str]) -> 
             (".zprofile", ".bash_profile") if sys.platform == "darwin"
             else (".profile", ".bashrc")
         )
-        lines = [f"export {name}={shlex.quote(value)}" for name, value in variables.items()]
-        lines.extend(
+        lines = [
             f'export PATH="$PATH":{shlex.quote(str(directory))}' for directory in directories
-        )
+        ]
         block = "\n# ESS ADK PAC environment\n" + "\n".join(lines) + "\n"
         for name in profiles:
             profile = Path.home() / name
@@ -211,7 +250,7 @@ def _verify_pac(pac: Path, cwd: Path) -> str:
 
 
 def ensure_pac(*, check_only: bool = False) -> dict:
-    """Reuse the selected PAC or provision a missing global tool; never sign in."""
+    """Reuse the selected PAC or provision a missing per-user tool; never sign in."""
     with tempfile.TemporaryDirectory(prefix="ess-pac-") as directory:
         cwd = Path(directory)
         variables = {}
@@ -227,20 +266,24 @@ def ensure_pac(*, check_only: bool = False) -> dict:
             except PacCliError:
                 if check_only:
                     raise PacInstallError("PAC CLI is not installed.")
-                dotnet, variables = _ensure_sdk(cwd)
-                os.environ.update(variables)
-                directories.append(dotnet.resolve().parent)
-                print("Installing PAC for the current user; no authentication profiles will be changed.")
-                _run(
-                    [dotnet, "tool", "install", "--global", PAC_TOOL],
-                    cwd=cwd, timeout=600,
-                )
+                dotnet, runtime_environment = _ensure_sdk(cwd)
+                directory = adk_pac_directory()
+                tool = directory / "tool" / ("pac.exe" if sys.platform == "win32" else "pac")
+                if not tool.is_file():
+                    print("Installing PAC for the current user; no authentication profiles will be changed.")
+                    _run(
+                        [dotnet, "tool", "install", "--tool-path", directory / "tool", PAC_TOOL],
+                        cwd=cwd, timeout=600, env=runtime_environment,
+                    )
+                _create_pac_launcher(directory, runtime_environment, cwd)
                 try:
                     pac = resolve_pac_executable()
                 except PacCliError as exc:
                     raise PacInstallError(
-                        f"Tool installation finished, but ADK cannot resolve PAC under {tools}."
+                        f"Tool installation finished, but ADK cannot resolve PAC under {directory}."
                     ) from exc
+        if pac.parent == adk_pac_directory():
+            directories = [pac.parent]
         version = _verify_pac(pac, cwd)
         if directories and not check_only:
             for entry in directories:
@@ -249,7 +292,7 @@ def ensure_pac(*, check_only: bool = False) -> dict:
                 _persist_environment(directories, variables)
             except OSError as exc:
                 raise PacInstallError(
-                    "PAC runs in this process, but its persistent PATH/runtime environment "
+                    "PAC runs in this process, but its persistent PATH environment "
                     "could not be saved. Ask IT to configure it, restart VS Code, and rerun."
                 ) from exc
             variables = dict(variables, PATH=os.environ["PATH"])
@@ -276,6 +319,8 @@ def main(argv=None) -> int:
             f"Installation guidance: {INSTALL_GUIDE}\n"
             f"For a missing global tool: dotnet tool install --global {PAC_TOOL}\n"
             f"For an existing global tool only: dotnet tool update --global {PAC_TOOL}\n"
+            "For an ADK-private tool, update with --tool-path pointing to the launcher's "
+            "'tool' directory instead of --global. "
             "The .NET SDK and matching execution runtime are required. Do not update a "
             "different PATH copy to repair a preferred managed copy. "
             "Restart all VS Code windows and recheck the selected executable with:\n"

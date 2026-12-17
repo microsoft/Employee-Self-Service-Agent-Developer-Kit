@@ -536,7 +536,7 @@ if [[ "$FLIGHTCHECK_ONLY" != "true" ]]; then
     PAC_ENVIRONMENT_FILE="$(mktemp)"
     if "$VENV_PATH/bin/python" "$PAC_INSTALLER" --environment-file "$PAC_ENVIRONMENT_FILE"; then
         PAC_READY=true
-        for variable in PATH DOTNET_ROOT DOTNET_ROOT_X64 DOTNET_ROOT_ARM64; do
+        for variable in PATH; do
             if value=$("$VENV_PATH/bin/python" -c \
                 'import json,sys; print(json.load(open(sys.argv[1]))["environment"].get(sys.argv[2], ""))' \
                 "$PAC_ENVIRONMENT_FILE" "$variable"); then

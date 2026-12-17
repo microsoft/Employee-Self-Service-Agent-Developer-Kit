@@ -1106,7 +1106,12 @@ if (-not $FlightCheckOnly) {
             if ($pacExit -eq 0) {
                 $pacResult = Get-Content -LiteralPath $pacEnvironmentFile -Raw | ConvertFrom-Json
                 foreach ($entry in $pacResult.environment.PSObject.Properties) {
-                    [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
+                    if ($entry.Name -ne 'PATH') {
+                        throw 'PAC setup returned an unexpected environment override.'
+                    }
+                }
+                if ($null -ne $pacResult.environment.PATH) {
+                    [Environment]::SetEnvironmentVariable('PATH', [string]$pacResult.environment.PATH, 'Process')
                 }
                 $pacReady = $true
                 Write-Ok "PAC verified at $($pacResult.pac)"

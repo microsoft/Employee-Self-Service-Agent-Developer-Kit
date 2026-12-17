@@ -37,6 +37,9 @@ def machine(tmp_path, monkeypatch):
 
     def run(command, **kwargs):
         calls.append((list(map(str, command)), kwargs))
+        for argument in map(str, command):
+            if argument.startswith("/out:"):
+                Path(argument[5:]).touch()
         return subprocess.CompletedProcess(command, 0, stdout=HELP, stderr="")
 
     monkeypatch.setattr(installer.subprocess, "run", run)
@@ -44,7 +47,7 @@ def machine(tmp_path, monkeypatch):
         installer, "_persist_environment",
         lambda paths, variables: saved.append((list(paths), dict(variables))),
     )
-    return SimpleNamespace(home=tmp_path, calls=calls, saved=saved)
+    return SimpleNamespace(home=tmp_path, calls=calls, saved=saved, run=run)
 
 
 def _missing():
@@ -110,8 +113,9 @@ def test_stale_managed_copy_is_checked_not_newer_path_copy(machine, monkeypatch)
     assert not machine.saved
 
 
-def test_missing_pac_installs_global_tool_and_verifies_selected_copy(machine, monkeypatch):
-    pac = machine.home / ".dotnet" / "tools" / "pac"
+def test_missing_pac_installs_private_tool_and_verifies_selected_copy(machine, monkeypatch):
+    directory = installer.adk_pac_directory()
+    pac = directory / ("pac.exe" if sys.platform == "win32" else "pac")
     resolutions = iter([None, None, pac])
 
     def resolve():
@@ -120,20 +124,28 @@ def test_missing_pac_installs_global_tool_and_verifies_selected_copy(machine, mo
     monkeypatch.setattr(installer, "resolve_pac_executable", resolve)
     dotnet = machine.home / ".dotnet" / "dotnet"
     monkeypatch.setattr(
-        installer, "_ensure_sdk", lambda *_: (dotnet, {"DOTNET_ROOT": str(dotnet.parent)}),
+        installer, "_ensure_sdk", lambda *_: (
+            dotnet, {
+                "DOTNET_ROOT": str(dotnet.parent), "DOTNET_ROOT_ARM64": str(dotnet.parent),
+            },
+        ),
     )
 
     result = installer.ensure_pac()
 
     assert machine.calls[0][0] == [
-        str(dotnet), "tool", "install", "--global", "Microsoft.PowerApps.CLI.Tool",
+        str(dotnet), "tool", "install", "--tool-path", str(directory / "tool"),
+        "Microsoft.PowerApps.CLI.Tool",
     ]
-    assert all(call[-1] == "help" for call, _ in machine.calls[1:])
+    assert machine.calls[0][1]["env"]["DOTNET_ROOT"] == str(dotnet.parent)
+    probes = [call for call, _ in machine.calls[1:] if not any(
+        argument.startswith("/out:") for argument in call
+    )]
+    assert probes and all(call[-1] == "help" for call in probes)
     assert str(pac.parent) in result["environment"]["PATH"].split(os.pathsep)
-    assert str(dotnet.parent) in result["environment"]["PATH"].split(os.pathsep)
-    assert machine.saved == [
-        ([pac.parent, dotnet.parent], {"DOTNET_ROOT": str(dotnet.parent)}),
-    ]
+    assert str(dotnet.parent) not in result["environment"]["PATH"].split(os.pathsep)
+    assert machine.saved == [([pac.parent], {})]
+    assert set(result["environment"]) == {"PATH"}
 
 
 def test_global_tool_outside_path_is_reused_and_made_persistent(machine, monkeypatch):
@@ -146,6 +158,49 @@ def test_global_tool_outside_path_is_reused_and_made_persistent(machine, monkeyp
     assert machine.saved == [([pac.parent], {})]
     assert str(pac.parent) in result["environment"]["PATH"].split(os.pathsep)
     assert all(call[-1] == "help" for call, _ in machine.calls)
+
+
+def test_retry_creates_missing_launcher_without_reinstalling_private_tool(machine, monkeypatch):
+    directory = installer.adk_pac_directory()
+    name = "pac.exe" if sys.platform == "win32" else "pac"
+    tool = directory / "tool" / name
+    tool.parent.mkdir(parents=True)
+    tool.touch()
+    resolutions = iter([None, None, directory / name])
+    monkeypatch.setattr(
+        installer, "resolve_pac_executable", lambda: next(resolutions) or _missing(),
+    )
+    monkeypatch.setattr(installer, "_ensure_sdk", lambda *_: (
+        machine.home / "dotnet",
+        {"DOTNET_ROOT": str(machine.home), "DOTNET_ROOT_X64": str(machine.home)},
+    ))
+    installer.ensure_pac()
+    assert not any(command[1:3] == ["tool", "install"] for command, _ in machine.calls)
+    assert machine.saved == [([directory], {})]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Native POSIX launcher execution")
+@pytest.mark.parametrize("system", ["darwin", "linux"])
+def test_posix_launcher_scopes_runtime_and_preserves_arguments(tmp_path, monkeypatch, system):
+    directory = tmp_path / "PAC with spaces"
+    tool = directory / "tool" / "pac"
+    tool.parent.mkdir(parents=True)
+    tool.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$DOTNET_ROOT" "$DOTNET_ROOT_X64" "$@"\nexit 23\n',
+        encoding="utf-8",
+    )
+    tool.chmod(0o755)
+    monkeypatch.setattr(installer.sys, "platform", system)
+    monkeypatch.setenv("DOTNET_ROOT", "original-runtime")
+    variables = {"DOTNET_ROOT": "/private runtime's root", "DOTNET_ROOT_X64": "/private runtime"}
+    launcher = installer._create_pac_launcher(directory, variables, tmp_path)
+    arguments = ["value with spaces", "literal&value", 'embedded"quote', ""]
+    completed = subprocess.run(
+        [str(launcher), *arguments], capture_output=True, text=True, timeout=30,
+    )
+    assert completed.returncode == 23
+    assert completed.stdout.splitlines() == [*variables.values(), *arguments]
+    assert os.environ["DOTNET_ROOT"] == "original-runtime"
 
 
 def test_check_only_never_installs_or_persists(machine, monkeypatch):
@@ -165,7 +220,10 @@ def test_installation_failures_never_report_ready(machine, monkeypatch, capsys, 
         installer, "resolve_pac_executable", lambda: next(resolutions) or _missing(),
     )
     monkeypatch.setattr(
-        installer, "_ensure_sdk", lambda *_: (machine.home / "dotnet", {}),
+        installer, "_ensure_sdk", lambda *_: (
+            machine.home / "dotnet",
+            {"DOTNET_ROOT": str(machine.home), "DOTNET_ROOT_X64": str(machine.home)},
+        ),
     )
     if failure == "persist":
         def persist(*_):
@@ -173,6 +231,8 @@ def test_installation_failures_never_report_ready(machine, monkeypatch, capsys, 
         monkeypatch.setattr(installer, "_persist_environment", persist)
     else:
         def run(command, **kwargs):
+            if any(str(argument).startswith("/out:") for argument in command):
+                return machine.run(command, **kwargs)
             code = 1 if failure == "install" or command[-1] == "help" else 0
             return subprocess.CompletedProcess(command, code, stdout="", stderr="")
         monkeypatch.setattr(installer.subprocess, "run", run)
@@ -239,16 +299,17 @@ def test_unix_environment_persistence_preserves_profiles_and_is_idempotent(
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(installer.sys, "platform", system)
     profile = tmp_path / (".zprofile" if system == "darwin" else ".profile")
-    profile.write_text("# existing company settings\n", encoding="utf-8")
+    original = "# existing company settings\nexport DOTNET_ROOT='/existing runtime'\n"
+    profile.write_text(original, encoding="utf-8")
     tools = tmp_path / "directory with spaces" / "tools"
-    variables = {"DOTNET_ROOT": str(tmp_path / ".dotnet")}
-    installer._persist_environment([tools], variables)
-    installer._persist_environment([tools], variables)
+    installer._persist_environment([tools], {})
+    installer._persist_environment([tools], {})
     text = profile.read_text(encoding="utf-8")
-    assert text.startswith("# existing company settings\n")
+    assert text.startswith(original)
     assert text.count("# ESS ADK PAC environment") == 1
     root_line = next(line for line in text.splitlines() if line.startswith("export DOTNET_ROOT="))
-    assert shlex.split(root_line)[1] == f"DOTNET_ROOT={variables['DOTNET_ROOT']}"
+    assert shlex.split(root_line)[1] == "DOTNET_ROOT=/existing runtime"
+    assert text.count("DOTNET_ROOT=") == 1
     assert f"export PATH=\"$PATH\":'{tools}'" in text
 
 
@@ -309,7 +370,7 @@ def test_windows_persistence_preserves_user_path_and_reports_refresh_failure(
     import winreg
     from contextlib import nullcontext
 
-    values = {"Path": r"%USERPROFILE%\company-tools"}
+    values = {"Path": r"%USERPROFILE%\company-tools", "DOTNET_ROOT": "existing-runtime"}
     monkeypatch.setattr(winreg, "CreateKey", lambda *_: nullcontext("key"))
     monkeypatch.setattr(winreg, "QueryValueEx", lambda _, name: (values[name], winreg.REG_EXPAND_SZ))
     monkeypatch.setattr(winreg, "SetValueEx", lambda _, name, _r, _t, value: values.update({name: value}))
@@ -320,30 +381,35 @@ def test_windows_persistence_preserves_user_path_and_reports_refresh_failure(
     monkeypatch.setattr(ctypes.windll.user32, "SendMessageTimeoutW", notification)
     tools = tmp_path / ".dotnet" / "tools"
     if notify:
-        installer._persist_environment([tools], {"DOTNET_ROOT": str(tmp_path)})
-        installer._persist_environment([tools], {"DOTNET_ROOT": str(tmp_path)})
+        installer._persist_environment([tools], {})
+        installer._persist_environment([tools], {})
         assert values["Path"].startswith(r"%USERPROFILE%\company-tools;")
         assert values["Path"].split(";").count(str(tools)) == 1
-        assert values["DOTNET_ROOT"] == str(tmp_path)
+        assert values["DOTNET_ROOT"] == "existing-runtime"
     else:
         with pytest.raises(installer.PacInstallError, match="Sign out and back in"):
             installer._persist_environment([tools], {})
 
 
-@pytest.mark.parametrize("flightcheck,exit_code", [(False, 0), (False, 1), (True, 0)])
+@pytest.mark.parametrize("flightcheck,exit_code,unexpected_override", [
+    (False, 0, False), (False, 1, False), (True, 0, False), (False, 0, True),
+])
 def test_windows_installer_applies_verified_environment_only_after_success(
-    tmp_path, flightcheck, exit_code,
+    tmp_path, flightcheck, exit_code, unexpected_override,
 ):
     shell = shutil.which("pwsh")
     if not shell:
         pytest.skip("PowerShell is not installed")
     helper = tmp_path / "solutions" / "ess-maker-skills" / "scripts" / "install_pac_cli.py"
     helper.parent.mkdir(parents=True)
+    environment = {"PATH": "verified-tools"}
+    if unexpected_override:
+        environment["DOTNET_ROOT"] = "must-not-be-exported"
     helper.write_text(
         "import json,sys\n"
         "from pathlib import Path\n"
         "Path(sys.argv[2]).write_text(json.dumps({"
-        "'pac':'verified-pac','environment':{'ESS_TEST_PAC':'verified'}}))\n"
+        f"'pac':'verified-pac','environment':{environment!r}" + "}))\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
     )
@@ -364,18 +430,20 @@ def test_windows_installer_applies_verified_environment_only_after_success(
         "function Write-Warn2 { param($text) }\n"
         "function Invoke-Native { param([scriptblock]$Command); & $Command }\n"
         + block
-        + "\n@{ready=$pacReady; environment=$env:ESS_TEST_PAC} | ConvertTo-Json -Compress\n",
+        + "\n@{ready=$pacReady; environment=$env:PATH; root=$env:DOTNET_ROOT} "
+        "| ConvertTo-Json -Compress\n",
         encoding="utf-8",
     )
     completed = subprocess.run(
         [shell, "-NoProfile", "-File", str(script)],
         capture_output=True, text=True, timeout=60, check=True,
-        env={key: value for key, value in os.environ.items() if key != "ESS_TEST_PAC"},
+        env=dict(os.environ, DOTNET_ROOT="existing-runtime"),
     )
     result = json.loads(completed.stdout)
-    expected_ready = not flightcheck and exit_code == 0
+    expected_ready = not flightcheck and exit_code == 0 and not unexpected_override
     assert result["ready"] is expected_ready
-    assert result["environment"] == ("verified" if expected_ready else None)
+    assert (result["environment"] == "verified-tools") is expected_ready
+    assert result["root"] == "existing-runtime"
 
 
 @pytest.mark.parametrize("target,flightcheck,exit_code", [
@@ -395,10 +463,11 @@ def test_bash_installers_apply_environment_only_after_verified_install(
     scripts = tmp_path / "solutions" / "ess-maker-skills" / "scripts"
     scripts.mkdir(parents=True)
     (scripts / "install_pac_cli.py").write_text(
-        "import json,sys\n"
+        "import json,os,sys\n"
         "from pathlib import Path\n"
         "Path(sys.argv[2]).write_text(json.dumps({"
-        "'environment':{'DOTNET_ROOT':'verified-runtime-root'}}))\n"
+        "'environment':{'PATH':(Path(os.environ['ESS_TEST_ROOT']) / 'discovery-path').read_text(),"
+        "'DOTNET_ROOT':'must-not-be-exported'}}))\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
     )
@@ -423,20 +492,29 @@ def test_bash_installers_apply_environment_only_after_verified_install(
         'VENV_PATH="$REPO_PATH/.venv"\n'
         'SCRIPTS_DIR="$REPO_PATH/solutions/ess-maker-skills/scripts"\n'
         'export PATH="$VENV_PATH/bin:$PATH"\n'
+        'printf "%s" "$PATH:/verified-pac-tools" > "$REPO_PATH/discovery-path"\n'
         f"FLIGHTCHECK_ONLY={str(flightcheck).lower()}\n"
         "step() { :; }\nwarn() { :; }\n"
         + block
-        + '\nprintf "\\nREADY=%s ROOT=%s\\n" "$PAC_READY" "${DOTNET_ROOT-}"\n',
+        + '\nprintf "\\nREADY=%s ROOT=%s PATH=%s\\n" "$PAC_READY" "${DOTNET_ROOT-}" "$PATH"\n',
         encoding="utf-8",
     )
     env = dict(os.environ, ESS_TEST_ROOT=str(tmp_path), ESS_TEST_PYTHON=sys.executable)
-    env.pop("DOTNET_ROOT", None)
+    env["DOTNET_ROOT"] = "existing-runtime"
     completed = subprocess.run(
         [shell, str(script)], env=env, capture_output=True, text=True, timeout=60, check=True,
     )
     expected_ready = not flightcheck and exit_code == 0
     assert f"READY={str(expected_ready).lower()} ROOT=" in completed.stdout
-    assert ("ROOT=verified-runtime-root" in completed.stdout) is expected_ready
+    assert "ROOT=existing-runtime" in completed.stdout
+    assert ("/verified-pac-tools" in completed.stdout) is expected_ready
+
+
+def test_persistence_rejects_runtime_overrides_without_writing(tmp_path):
+    profile = tmp_path / "profile"
+    with pytest.raises(installer.PacInstallError, match="runtime overrides must stay local"):
+        installer._persist_environment([profile], {"DOTNET_ROOT": "private-runtime"})
+    assert not profile.exists()
 
 
 def test_full_installers_provision_pac_but_flightcheck_does_not():
