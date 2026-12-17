@@ -401,19 +401,51 @@ def test_pending_store_never_persists_context_components_or_approval(tmp_path):
     assert store.consume(review["reviewId"])["request"]["entry"] == "direct"
 
 
-def test_only_one_concurrent_process_can_consume_a_review(tmp_path):
+@pytest.mark.parametrize("storage_locked", [False, True])
+def test_only_one_concurrent_process_can_consume_a_review(tmp_path, storage_locked):
     store = TopicReviewStore(tmp_path)
     review = store.create(REQUEST, "a" * 64)
-    command = (
-        f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); from pathlib import Path; "
-        "from manage_topics_approval import TopicReviewStore; "
-        f"TopicReviewStore(Path({str(tmp_path)!r})).consume({review['reviewId']!r})"
-    )
+    command = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(SCRIPTS)!r})
+from manage_topics_approval import TopicReviewError, TopicReviewStore
+try:
+    TopicReviewStore(Path({str(tmp_path)!r})).consume({review['reviewId']!r})
+except TopicReviewError as error:
+    print(error.reason)
+    raise SystemExit(1)
+"""
     def consume(_):
-        return subprocess.run([sys.executable, "-c", command], capture_output=True, timeout=20).returncode
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(consume, range(2)))
-    assert results.count(0) == 1
+        return subprocess.run(
+            [sys.executable, "-c", command], capture_output=True, text=True, timeout=20,
+        )
+    lock = sqlite3.connect(store.path) if storage_locked else None
+    try:
+        if lock is not None:
+            lock.execute("BEGIN IMMEDIATE")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(consume, range(2)))
+    finally:
+        if lock is not None:
+            lock.close()
+
+    successes = sum(result.returncode == 0 for result in results)
+    assert successes <= 1, results
+    for result in results:
+        assert (result.returncode, result.stdout.strip()) in (
+            (0, ""), (1, "review_unavailable"), (1, "review_storage_unavailable"),
+        ), results
+    if storage_locked or not successes:
+        assert all(
+            result.returncode == 1 and result.stdout.strip() == "review_storage_unavailable"
+            for result in results
+        ), results
+        # Nonblocking storage can deny both contenders without consuming the review.
+        assert store.consume(review["reviewId"])["request"]["action"] == REQUEST["action"]
+    with pytest.raises(TopicReviewError) as error:
+        store.consume(review["reviewId"])
+    assert error.value.reason == "review_unavailable"
 
 
 def test_corrupt_pending_review_is_consumed_without_execution(tmp_path):

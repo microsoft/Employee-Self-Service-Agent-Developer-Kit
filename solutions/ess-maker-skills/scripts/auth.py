@@ -39,9 +39,11 @@ from http_errors import APIError, raise_api_error  # noqa: E402
 from auth_telemetry import observe_auth, record_auth_result  # noqa: E402
 
 
-# Microsoft public client ID for Power Platform CLI / Dataverse delegated access.
+# ESS-owned public client for Dataverse delegated access.
+DATAVERSE_CLIENT_ID = "417219b4-3a7d-42a2-bdb1-972bd8281a02"
+
+# Preserve the legacy import value; auth paths select their resource explicitly.
 # Source: https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2
-# Scope: user_impersonation only (delegated, no admin consent).
 CLIENT_ID = "51f81489-12ee-4a9e-aaae-a2591f45987d"
 
 # ESS-owned public client for the Flow inspector's named delegated permission.
@@ -222,7 +224,7 @@ def authenticate(
             cache.deserialize(f.read())
 
     app = msal.PublicClientApplication(
-        CLIENT_ID, authority=authority, token_cache=cache
+        DATAVERSE_CLIENT_ID, authority=authority, token_cache=cache
     )
 
     # Try silent first (cached token from previous run).
@@ -258,7 +260,7 @@ def authenticate(
             account=selected_account,
         )
         app = msal.PublicClientApplication(
-            CLIENT_ID, authority=authority, token_cache=cache
+            DATAVERSE_CLIENT_ID, authority=authority, token_cache=cache
         )
         result = None
         authenticated_account = None
@@ -337,7 +339,7 @@ def _persist_token_cache(cache, cache_path):
     to other users on shared dev VMs. No-op when the cache is unchanged. Shared
     by ``authenticate`` (Dataverse scope) and ``get_flow_token`` (Flow scope),
     which write the same cache file. MSAL keys access tokens by client ID,
-    account, tenant, and scope, so the two clients' tokens coexist.
+    account, tenant, and scope, so Dataverse and Flow tokens coexist.
     """
     if not cache.has_state_changed:
         return
@@ -366,7 +368,7 @@ def _persist_token_cache(cache, cache_path):
 
 
 def clear_token_cache(env_url=None, *, cache=None, app=None, account=None):
-    """Remove only the rejected account from the shared MSAL token cache."""
+    """Remove the rejected Dataverse client's account using MSAL cache semantics."""
     cache_path = os.path.join(LOCAL_STATE_DIR, ".token_cache.bin")
     if cache is None:
         cache = msal.SerializableTokenCache()
@@ -382,7 +384,7 @@ def clear_token_cache(env_url=None, *, cache=None, app=None, account=None):
         tenant = discover_tenant(env_url)
         if app is None:
             app = msal.PublicClientApplication(
-                CLIENT_ID,
+                DATAVERSE_CLIENT_ID,
                 authority=f"https://login.microsoftonline.com/{tenant}",
                 token_cache=cache,
             )
@@ -396,7 +398,7 @@ def clear_token_cache(env_url=None, *, cache=None, app=None, account=None):
             return
         tenant = discover_tenant(env_url)
         app = msal.PublicClientApplication(
-            CLIENT_ID,
+            DATAVERSE_CLIENT_ID,
             authority=f"https://login.microsoftonline.com/{tenant}",
             token_cache=cache,
         )
@@ -411,10 +413,11 @@ def get_flow_token(env_url):
     The kit's ``authenticate`` acquires a *Dataverse*-scoped token; the Flow
     Management API (https://api.flow.microsoft.com) needs a different audience,
     so this acquires a Flow-scoped token (``FLOW_API_SCOPE``) using
-    ``FLOW_CLIENT_ID``, distinct from the Dataverse ``CLIENT_ID``. The tenant
-    and on-disk token cache are shared, but MSAL selects access tokens by
-    client ID, account, tenant, and scope. Silent acquisition is attempted
-    first; Dataverse sign-in alone does not guarantee silent Flow acquisition.
+    ``FLOW_CLIENT_ID``. Dataverse and Flow use the same ESS-owned public client,
+    tenant, and on-disk token cache, but request different resource scopes.
+    MSAL selects access tokens by client ID, account, tenant, and scope.
+    Silent acquisition is attempted first; Dataverse sign-in alone does not
+    guarantee silent Flow acquisition.
 
     ``env_url`` is used only to discover the tenant to sign into; the Flow scope
     itself is tenant-global.
