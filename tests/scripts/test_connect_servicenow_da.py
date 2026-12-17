@@ -5136,6 +5136,144 @@ def test_resolve_credential_read_failure_is_explicit_nonzero(
     assert recovery["owner"] == "ESS Maker / Agent Developer"
 
 
+IMPLICIT_CONNECTION_ID = "shared-service-now-00000000-0000-4000-8000-000000007777"
+
+
+def _implicit_record(display_name: str = "Implicit ServiceNow") -> dict:
+    record = _connection_record(display_name=display_name)
+    record["name"] = IMPLICIT_CONNECTION_ID
+    return record
+
+
+def _patch_credential_clients(
+    monkeypatch: pytest.MonkeyPatch,
+    records: list[dict],
+    bound_connection_id: str,
+) -> None:
+    class FakeConnectivity:
+        def list_connections(self) -> list[dict]:
+            return records
+
+        def get_connection(self, connection_id: str) -> dict:
+            return next(
+                record for record in records if record["name"] == connection_id
+            )
+
+    monkeypatch.setattr(
+        snow, "_connectivity_client", lambda _context: FakeConnectivity()
+    )
+    monkeypatch.setattr(
+        snow,
+        "_agentbuilder_client",
+        lambda _context: type(
+            "FakeAgentBuilder",
+            (),
+            {
+                "fetch_components": lambda self, _agent_id: _components(
+                    bound_connection_id
+                )
+            },
+        )(),
+    )
+
+
+def test_resolve_credential_offers_implicit_connection_next_to_guid_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _seed_admin_credential_requirements(tmp_path)
+    _patch_credential_clients(
+        monkeypatch,
+        [_connection_record(display_name="ServiceNow A"), _implicit_record()],
+        IMPLICIT_CONNECTION_ID,
+    )
+
+    choice = snow.resolve_credential_completion(_context())
+
+    assert choice["status"] == "choice-required"
+    assert len(choice["candidates"]) == 2
+    assert IMPLICIT_CONNECTION_ID not in json.dumps(choice)
+
+    implicit_key = snow._credential_selection_key(IMPLICIT_CONNECTION_ID)
+    assert implicit_key in [c["selectionKey"] for c in choice["candidates"]]
+    selected = snow.resolve_credential_completion(
+        _context(), selection_key=implicit_key
+    )
+
+    assert selected["status"] == "selected"
+    state = json.loads(_lifecycle_path(tmp_path).read_text(encoding="utf-8"))
+    assert state["evidence"]["credential"]["connectionId"] == (
+        IMPLICIT_CONNECTION_ID
+    )
+    assert state["evidence"]["agentConnection"]["kind"] == "binding-proof"
+
+
+def test_resolve_credential_records_unique_implicit_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _seed_admin_credential_requirements(tmp_path)
+    _patch_credential_clients(
+        monkeypatch, [_implicit_record()], IMPLICIT_CONNECTION_ID
+    )
+
+    result = snow.resolve_credential_completion(_context())
+
+    assert result["status"] == "selected"
+    state = json.loads(_lifecycle_path(tmp_path).read_text(encoding="utf-8"))
+    assert state["evidence"]["credential"]["connectionId"] == (
+        IMPLICIT_CONNECTION_ID
+    )
+
+
+def test_record_credential_with_implicit_id_requires_matching_saved_binding(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _seed_admin_credential_requirements(tmp_path)
+    _patch_credential_clients(
+        monkeypatch, [_implicit_record()], CONNECTION_ID
+    )
+
+    with pytest.raises(snow.ServiceNowConnectError, match="different ServiceNow"):
+        snow.record_credential_selection(_context(), IMPLICIT_CONNECTION_ID)
+
+    state = json.loads(_lifecycle_path(tmp_path).read_text(encoding="utf-8"))
+    assert "credential" not in state["evidence"]
+
+
+def test_connection_id_helpers_keep_guid_hash_and_accept_opaque_ids() -> None:
+    guid_key = snow._credential_selection_key(CONNECTION_ID)
+
+    assert guid_key == snow._credential_selection_key(
+        CONNECTION_ID.replace("-", "").upper()
+    )
+    assert snow._credential_selection_key(IMPLICIT_CONNECTION_ID) != guid_key
+    assert snow.normalize_connection_id(CONNECTION_ID) == (
+        CONNECTION_ID.replace("-", "")
+    )
+    assert snow.normalize_connection_id(f" {IMPLICIT_CONNECTION_ID} ") == (
+        IMPLICIT_CONNECTION_ID
+    )
+    with pytest.raises(snow.ServiceNowConnectError):
+        snow.normalize_connection_id(" ")
+
+
+def test_get_connection_url_quotes_opaque_ids_and_normalizes_guids() -> None:
+    client = snow.ConnectivityClient.__new__(snow.ConnectivityClient)
+    paths: list[str] = []
+    client._request = lambda _method, path: paths.append(path) or {}
+
+    client.get_connection(CONNECTION_ID.upper())
+    client.get_connection("shared-service-now-../x?y")
+
+    assert paths[0].endswith(f"/connections/{CONNECTION_ID.replace('-', '')}")
+    assert paths[1].endswith("/connections/shared-service-now-..%2Fx%3Fy")
+
+
 def test_resolve_credential_rejects_stale_selection_key(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
