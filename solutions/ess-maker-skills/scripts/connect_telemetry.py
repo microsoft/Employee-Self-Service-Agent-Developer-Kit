@@ -145,8 +145,12 @@ def _emit(
         event_sequence=int(state["sequence"]),
         event_timestamp=_iso(_now()),
         journey_started_at=str(state["started_at"]),
+        environment_id=identity["environment_id"],
+        agent_id=identity["agent_id"],
+        validation_realm=identity["validation_realm"],
+        target_ring=identity["target_ring"],
+        tenant_id=identity.get("tenant_id"),
         block=True,
-        **identity,
     )
 
 

@@ -74,6 +74,7 @@ def test_projects_service_now_checklist(monkeypatch, tmp_path):
     assert lifecycle[-1][1]["environment_id"] == (
         "dce48699-0c84-e96f-9e4c-1f23bd11cd06"
     )
+    assert "environment_url" not in lifecycle[-1][1]
     assert state["completed"] is True
 
 
