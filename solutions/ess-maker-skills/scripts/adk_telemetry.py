@@ -86,7 +86,8 @@ from flightcheck import telemetry as _fc  # noqa: E402
 #        declarative_agent | unknown) — ADO 7830949.
 # 1.8.0: privacy-safe DA script crash diagnostics (ADO 8169047).
 # 1.9.0: durable Connect step attribution and bounded shared auth outcomes.
-SCHEMA_VERSION = "1.9.0"
+# 1.10.0: requested Planner operations with bounded invocation source.
+SCHEMA_VERSION = "1.10.0"
 
 # Surfaces the ADK emits from (spec enum: sdk | cli | studio | docs). The
 # Python skill scripts are the CLI surface.
@@ -2439,6 +2440,7 @@ def emit_capability_use(
     adk_capability: str,
     *,
     connector: str = "",
+    invocation_source: str = "",
     surface: str = SURFACE_CLI,
     block: bool = False,
 ) -> dict[str, Any]:
@@ -2446,6 +2448,9 @@ def emit_capability_use(
     data = common_dimensions(surface, session_id=sid)
     data["adk_capability"] = normalize_capability(adk_capability)
     data["connector"] = normalize_connector(connector)
+    if invocation_source:
+        source = str(invocation_source).strip().lower()
+        data["invocation_source"] = source if source in ("direct", "delegated") else "unknown"
     return _emit(EVENT_CAPABILITY_USE, data, block=block)
 
 

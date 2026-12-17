@@ -38,6 +38,29 @@ lands in two places:
 Prod project id: `311254257bbc417e860c76781d4863c8`.
 Dev project id:  `08e397b2c6c243eeaeb341e111c36167`.
 
+## Planner capability measurement
+
+Planner capability usage is recorded once at admission of a requested planning
+operation, not by each `scripts/planner/cli.py` invocation. Incidental
+`setup-status`, `snapshot-config`, `capture-setup`, and `capture-discover` calls
+from other skills do not emit Planner usage. A genuine maker-approved planning
+handoff still counts. Continuations, phases, and retries of the same operation
+do not add another capability event; a new independent request does.
+
+Schema 1.10.0 adds optional `invocation_source` to the existing
+`adk.capability.use` event: `direct` or `delegated`, with other SDK inputs
+normalized to `unknown`. Omitted values leave existing callers' event-specific
+properties unchanged. This is bounded technical metadata, not user text, an
+identity, a task description, or a calling skill's free-form name. Apply the
+existing-table schema/classification review below when rolling out this
+optional field; no new event class is introduced.
+
+Historical Planner counts measured CLI calls, including housekeeping, and
+cannot be reinterpreted as requested planning operations. The source field is
+absent on those historical events; do not infer direct/delegated intent from
+its absence. This counting change does not alter session, API, or error
+emitters, imply a completed plan, or retroactively correct existing reports.
+
 ## Privacy tagging for new event classes
 
 **Every new telemetry event class requires a DataMap privacy-tagging review

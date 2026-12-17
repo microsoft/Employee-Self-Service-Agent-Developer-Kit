@@ -866,6 +866,33 @@ def test_disabled_emit_does_not_post(monkeypatch, captured_post):
     assert captured_post == []
 
 
+@pytest.mark.parametrize(("source", "expected"), [
+    ("direct", "direct"),
+    (" DELEGATED ", "delegated"),
+    ("customer text must not be collected", "unknown"),
+])
+def test_planner_invocation_source_is_bounded_and_not_copied_to_session(captured_post, source, expected):
+    adk.emit_capability_use("planner", invocation_source=source, block=True)
+    events = _captured_events(captured_post)
+    assert [event["name"] for event in events] == [adk.EVENT_SESSION_START, adk.EVENT_CAPABILITY_USE]
+    assert "invocation_source" not in events[0]["data"]
+    assert events[1]["data"]["invocation_source"] == expected
+    assert "customer text must not be collected" not in json.dumps(events)
+
+
+def test_unspecified_invocation_source_keeps_legacy_capability_shape(captured_post):
+    adk.emit_capability_use("setup", block=True)
+    assert "invocation_source" not in _last_activity(captured_post)["data"]
+
+
+def test_independent_planning_operations_are_not_deduplicated_by_session(captured_post):
+    adk.emit_capability_use("planner", invocation_source="direct", block=True)
+    adk.emit_capability_use("planner", invocation_source="delegated", block=True)
+    events = _activity_events(captured_post)
+    assert [event["data"]["invocation_source"] for event in events] == ["direct", "delegated"]
+    assert events[0]["data"]["session_id"] == events[1]["data"]["session_id"]
+
+
 # --- session + run index --------------------------------------------------
 def test_session_persists_then_rolls_after_window():
     sid1, new1 = adk.get_session()
@@ -3682,8 +3709,8 @@ def test_emit_flightcheck_error_carries_connector(captured_post, monkeypatch):
 
 
 def test_schema_version_bump_records_agent_type_dim():
-    # Retain agent_type and script errors alongside the additive journey/auth fields.
-    assert adk.SCHEMA_VERSION == "1.9.0"
+    # Retain earlier dimensions alongside optional Planner invocation attribution.
+    assert adk.SCHEMA_VERSION == "1.10.0"
 
 
 # --- emit_capability.py shim --connector plumbing -------------------------
