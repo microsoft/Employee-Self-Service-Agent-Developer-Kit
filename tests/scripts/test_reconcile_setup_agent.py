@@ -10,12 +10,10 @@ import pytest
 
 import reconcile_setup_agent as reconcile
 from agentbuilder import AgentBuilderError, AgentBuilderHTTPError, RING_CONFIG
-from http_errors import APIError
 
 
 ENVIRONMENT_ID = "00000000-0000-4000-8000-000000001111"
 AGENT_ID = "00000000-0000-4000-8000-000000002222"
-DATAVERSE_URL = "https://example.crm.dynamics.com"
 
 
 def _environment_host(ring: str = "prod") -> str:
@@ -176,22 +174,7 @@ def test_native_identity_summary_does_not_read_dataverse_aliases() -> None:
     assert result["productIdentity"]["observation"] == "field-absent"
 
 
-def test_dataverse_identity_summary_does_not_read_native_aliases() -> None:
-    result = reconcile._dataverse_identity_summary(
-        {
-            "displayName": "Alias display name",
-            "schemaName": "msdyn_copilotforemployeeselfservicehr",
-            "managedProperties": {"isManaged": True},
-        },
-        evidence="dataverse-direct",
-    )
-
-    assert result["identity"] == {}
-    assert "productFamily" not in result
-    assert result["productIdentity"]["observation"] == "field-absent"
-
-
-def test_native_probe_returns_identity_without_dataverse_probe(
+def test_native_probe_returns_selected_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -207,14 +190,6 @@ def test_native_probe_returns_identity_without_dataverse_probe(
             None,
         ),
     )
-    monkeypatch.setattr(
-        reconcile,
-        "_resolve_dataverse_url",
-        lambda *_args, **_kwargs: pytest.fail(
-            "Each probe must remain independent."
-        ),
-    )
-
     result = reconcile.reconcile_selected_agent(
         environment_id=ENVIRONMENT_ID,
         agent_id=AGENT_ID,
@@ -233,6 +208,50 @@ def test_native_probe_returns_identity_without_dataverse_probe(
             "isManaged": True,
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error"),
+    [
+        (["--probe", "dataverse"], "invalid choice: 'dataverse'"),
+        (
+            ["--probe", "native", "--dataverse-url", "https://example.crm.dynamics.com"],
+            "unrecognized arguments: --dataverse-url",
+        ),
+    ],
+)
+def test_setup_rejects_retired_dataverse_arguments_before_lookup(
+    arguments: list[str],
+    error: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        reconcile,
+        "reconcile_selected_agent",
+        lambda **_kwargs: pytest.fail("Rejected options must not inspect the agent."),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        reconcile.main([
+            "--environment-id", ENVIRONMENT_ID,
+            "--agent-id", AGENT_ID,
+            "--ring", "prod",
+            *arguments,
+        ])
+
+    assert exc.value.code == 2
+    assert error in capsys.readouterr().err
+
+
+def test_setup_rejects_retired_probe_before_target_validation() -> None:
+    with pytest.raises(ValueError, match="Probe must be 'native'"):
+        reconcile.reconcile_selected_agent(
+            environment_id="invalid-environment",
+            agent_id=AGENT_ID,
+            ring="prod",
+            probe="dataverse",
+        )
 
 
 def test_native_probe_uses_component_identity_first(
@@ -866,186 +885,6 @@ def test_native_transport_failure_is_uncertain_and_keeps_cause_chain(
     ]
 
 
-def test_environment_resolution_uses_user_scoped_api_and_selected_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed: dict[str, object] = {}
-
-    class FakeClient:
-        def __init__(self, tenant: str, *, ring: str) -> None:
-            observed["tenant"] = tenant
-            observed["ring"] = ring
-
-        def authenticate(self, preferred_username=None):
-            observed["account"] = preferred_username
-            return "token"
-
-        def list_environments_for_user(self):
-            return [
-                {
-                    "id": ENVIRONMENT_ID,
-                    "url": f"{DATAVERSE_URL}/",
-                }
-            ]
-
-    monkeypatch.setattr(reconcile, "PowerPlatformClient", FakeClient)
-
-    result = reconcile._resolve_dataverse_url(
-        ENVIRONMENT_ID,
-        "maker@example.com",
-        "test",
-    )
-
-    assert result == DATAVERSE_URL
-    assert observed == {
-        "tenant": "organizations",
-        "ring": "test",
-        "account": "maker@example.com",
-    }
-
-
-@pytest.mark.parametrize(
-    ("status_code", "outcome"),
-    [(401, "authentication-required"), (403, "access-denied")],
-)
-def test_environment_resolution_preserves_permission_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    status_code: int,
-    outcome: str,
-) -> None:
-    class FakeClient:
-        def __init__(self, _tenant: str, *, ring: str) -> None:
-            assert ring == "prod"
-            pass
-
-        def authenticate(self, preferred_username=None):
-            return "token"
-
-        def list_environments_for_user(self):
-            return {
-                "_error": "insufficient_permissions",
-                "_status": status_code,
-            }
-
-    monkeypatch.setattr(reconcile, "PowerPlatformClient", FakeClient)
-
-    result = reconcile.probe_dataverse_identity(
-        environment_id=ENVIRONMENT_ID,
-        agent_id=AGENT_ID,
-    )
-
-    assert result["outcome"] == outcome
-    assert result["stage"] == "environment-resolution"
-    assert result["error"]["statusCode"] == status_code
-
-
-def test_missing_dataverse_url_is_uncertain_not_not_found(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        reconcile,
-        "_resolve_dataverse_url",
-        lambda *_args, **_kwargs: None,
-    )
-
-    result = reconcile.probe_dataverse_identity(
-        environment_id=ENVIRONMENT_ID,
-        agent_id=AGENT_ID,
-    )
-
-    assert result["outcome"] == "uncertain"
-    assert result["stage"] == "environment-resolution"
-    assert (
-        result["error"]["causes"][0]["type"]
-        == "EnvironmentUrlNotResolved"
-    )
-
-
-def test_dataverse_lookup_is_exact_and_preserves_selected_fields(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    observed: dict[str, object] = {}
-
-    def fake_authenticate(env_url, preferred_username=None):
-        observed["auth"] = (env_url, preferred_username)
-        return "token"
-
-    def fake_dataverse_get(env_url, token, path, params):
-        observed["query"] = (env_url, token, path, params)
-        return {
-            "botid": AGENT_ID,
-            "name": "Employee Self-Service IT",
-            "schemaname": "msdyn_CopilotForEmployeeSelfServiceDAIT",
-            "ismanaged": True,
-        }
-
-    monkeypatch.setattr(reconcile, "authenticate", fake_authenticate)
-    monkeypatch.setattr(reconcile, "dataverse_get", fake_dataverse_get)
-
-    result = reconcile.probe_dataverse_identity(
-        environment_id=ENVIRONMENT_ID,
-        agent_id=AGENT_ID,
-        account="maker@example.com",
-        dataverse_url=DATAVERSE_URL,
-    )
-
-    assert observed["auth"] == (DATAVERSE_URL, "maker@example.com")
-    assert observed["query"] == (
-        DATAVERSE_URL,
-        "token",
-        f"bots({AGENT_ID})",
-        {"$select": "botid,name,schemaname,ismanaged"},
-    )
-    assert result == {
-        "backend": "dataverse",
-        "outcome": "found",
-        "evidence": "dataverse-direct",
-        "productFamily": "solution-backed-ess",
-        "identity": {
-            "displayName": "Employee Self-Service IT",
-            "schemaName": "msdyn_CopilotForEmployeeSelfServiceDAIT",
-            "isManaged": True,
-        },
-    }
-
-
-@pytest.mark.parametrize(
-    ("status_code", "outcome"),
-    [
-        (401, "authentication-required"),
-        (403, "access-denied"),
-        (404, "not-found"),
-        (503, "uncertain"),
-    ],
-)
-def test_dataverse_probe_preserves_http_failure_class(
-    monkeypatch: pytest.MonkeyPatch,
-    status_code: int,
-    outcome: str,
-) -> None:
-    monkeypatch.setattr(
-        reconcile,
-        "_read_dataverse_agent",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            APIError(
-                status_code=status_code,
-                message="Dataverse lookup failed",
-                tip="",
-            )
-        ),
-    )
-
-    result = reconcile.probe_dataverse_identity(
-        environment_id=ENVIRONMENT_ID,
-        agent_id=AGENT_ID,
-        dataverse_url=DATAVERSE_URL,
-    )
-
-    assert result["backend"] == "dataverse"
-    assert result["outcome"] == outcome
-    assert result["error"]["statusCode"] == status_code
-
-
 def test_compatible_kit_result_is_release_pinned_and_side_by_side() -> None:
     windows = reconcile.compatible_kit_result("Windows")
     posix = reconcile.compatible_kit_result("Darwin")
@@ -1106,6 +945,61 @@ def test_cli_emits_one_bounded_known_native_result(
     assert result["backend"] == "native"
     assert result["outcome"] == "found"
     assert result["productFamily"] == "da-ga"
+
+
+def test_cli_accepts_native_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_probe(*args: object) -> tuple[dict[str, str], str, None]:
+        assert args[:4] == (ENVIRONMENT_ID, AGENT_ID, "prod", "maker@example.com")
+        return (
+            {"schemaName": "gptagent_copilotforemployeeselfservicehr"},
+            "minimalbot-components",
+            None,
+        )
+
+    monkeypatch.setattr(reconcile, "_probe_native_agent", fake_probe)
+
+    exit_code = reconcile.main(
+        [
+            "--probe", "native",
+            "--environment-id", ENVIRONMENT_ID,
+            "--agent-id", AGENT_ID,
+            "--ring", "prod",
+            "--account", "maker@example.com",
+        ]
+    )
+
+    result = json.loads(capsys.readouterr().out.removeprefix(reconcile.RESULT_PREFIX))
+    assert exit_code == 0
+    assert result["backend"] == "native"
+    assert result["outcome"] == "found"
+    assert result["productFamily"] == "da-ga"
+
+
+def test_cli_rejects_partial_native_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        reconcile,
+        "reconcile_selected_agent",
+        lambda **_kwargs: pytest.fail("Invalid probe options must not inspect the agent."),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        reconcile.main(
+            [
+                "--probe", "n",
+                "--environment-id", ENVIRONMENT_ID,
+                "--agent-id", AGENT_ID,
+                "--ring", "prod",
+            ]
+        )
+
+    assert exc.value.code == 2
+    assert "invalid choice: 'n'" in capsys.readouterr().err
 
 
 def test_cli_rejects_probe_without_exact_identity(

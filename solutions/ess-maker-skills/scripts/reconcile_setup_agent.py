@@ -25,9 +25,6 @@ from agentbuilder import (
     normalize_environment_id,
     validate_environment_host,
 )
-from auth import AuthExpiredError, authenticate, dataverse_get
-from flightcheck.powerplatform_client import PowerPlatformClient
-from http_errors import APIError
 
 
 SOLUTION_BACKED_ESS_PREFIX = "msdyn_copilotforemployeeselfservice"
@@ -40,11 +37,6 @@ _RELEASE_MANIFEST = (
     / "product-line-releases.json"
 )
 _SAFE_RELEASE_VALUE = re.compile(r"^[A-Za-z0-9._-]+$")
-_GUID_AT_END = re.compile(
-    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
-    r"[0-9a-f]{4}-[0-9a-f]{12})$",
-    re.IGNORECASE,
-)
 
 
 class NativeIdentityIncomplete(AgentBuilderError):
@@ -277,56 +269,6 @@ def _probe_native_agent(
     return bot, "minimalbot-components", None
 
 
-def _resolve_dataverse_url(
-    environment_id: str,
-    account: str | None,
-    ring: str = "prod",
-) -> str | None:
-    client = PowerPlatformClient("organizations", ring=ring or "prod")
-    client.authenticate(preferred_username=account)
-    raw_environments = client.list_environments_for_user()
-    if isinstance(raw_environments, dict) and "_error" in raw_environments:
-        raise APIError(
-            status_code=int(raw_environments.get("_status") or 0),
-            resource_name="environment",
-            operation="read",
-        )
-
-    target = _normalize_guid(environment_id, "Environment ID")
-    for environment in raw_environments:
-        raw_id = str(environment.get("id") or "")
-        match = _GUID_AT_END.search(raw_id)
-        if not match:
-            continue
-        candidate = str(uuid.UUID(match.group(1)))
-        if candidate != target:
-            continue
-        instance_url = str(environment.get("url") or "").rstrip("/")
-        if instance_url:
-            return instance_url
-        domain_name = str(environment.get("domainName") or "").strip()
-        if domain_name:
-            return f"https://{domain_name}".rstrip("/")
-    return None
-
-
-def _read_dataverse_agent(
-    env_url: str,
-    agent_id: str,
-    account: str | None,
-) -> dict[str, Any]:
-    token = authenticate(env_url, preferred_username=account)
-    record = dataverse_get(
-        env_url,
-        token,
-        f"bots({agent_id})",
-        {"$select": "botid,name,schemaname,ismanaged"},
-    )
-    if not isinstance(record, dict):
-        raise ValueError("Dataverse agent lookup returned an invalid shape.")
-    return record
-
-
 def _exception_evidence(exc: BaseException) -> dict[str, Any]:
     chain: list[dict[str, str]] = []
     current: BaseException | None = exc
@@ -488,68 +430,6 @@ def _native_identity_summary(
     )
 
 
-def _dataverse_identity_summary(
-    agent: dict[str, Any],
-    *,
-    evidence: str,
-) -> dict[str, Any]:
-    identity: dict[str, Any] = {}
-    display_name = agent.get("name")
-    if isinstance(display_name, str) and display_name.strip():
-        identity["displayName"] = display_name.strip()
-    managed = agent.get("ismanaged")
-    if isinstance(managed, bool):
-        identity["isManaged"] = managed
-
-    if "schemaname" not in agent:
-        product_identity = _uncertain_product_identity(
-            evidence,
-            "field-absent",
-            "SchemaNameFieldAbsent",
-            "The Dataverse bot record did not include schemaname.",
-        )
-        return _found_identity_result(
-            "dataverse", evidence, identity, None, product_identity
-        )
-
-    raw_schema_name = agent["schemaname"]
-    if raw_schema_name is None:
-        identity["schemaName"] = None
-        product_identity = _uncertain_product_identity(
-            evidence,
-            "null",
-            "SchemaNameNull",
-            "The Dataverse bot record returned a null schemaname.",
-        )
-        return _found_identity_result(
-            "dataverse", evidence, identity, None, product_identity
-        )
-    if not isinstance(raw_schema_name, str):
-        product_identity = _uncertain_product_identity(
-            evidence,
-            "invalid-type",
-            "SchemaNameInvalidType",
-            "The Dataverse bot record returned a non-string schemaname.",
-        )
-        return _found_identity_result(
-            "dataverse", evidence, identity, None, product_identity
-        )
-
-    schema_name = raw_schema_name.strip()
-    identity["schemaName"] = schema_name
-    product_identity = None
-    if not schema_name:
-        product_identity = _uncertain_product_identity(
-            evidence,
-            "empty",
-            "SchemaNameEmpty",
-            "The Dataverse bot record returned an empty schemaname.",
-        )
-    return _found_identity_result(
-        "dataverse", evidence, identity, schema_name, product_identity
-    )
-
-
 def probe_native_identity(
     *,
     environment_id: str,
@@ -598,74 +478,6 @@ def probe_native_identity(
     return result
 
 
-def probe_dataverse_identity(
-    *,
-    environment_id: str,
-    agent_id: str,
-    ring: str = "prod",
-    account: str | None = None,
-    dataverse_url: str | None = None,
-) -> dict[str, Any]:
-    normalized_environment = _normalize_guid(environment_id, "Environment ID")
-    normalized_agent = _normalize_guid(agent_id, "Agent ID")
-    resolved_url = dataverse_url
-    if not resolved_url:
-        try:
-            resolved_url = _resolve_dataverse_url(
-                normalized_environment,
-                account,
-                ring,
-            )
-        except (
-            APIError,
-            OSError,
-            RuntimeError,
-            ValueError,
-            requests.RequestException,
-        ) as exc:
-            return _failure_result(
-                "dataverse",
-                exc,
-                stage="environment-resolution",
-            )
-    if not resolved_url:
-        return {
-            "backend": "dataverse",
-            "outcome": "uncertain",
-            "stage": "environment-resolution",
-            "error": {
-                "causes": [
-                    {
-                        "type": "EnvironmentUrlNotResolved",
-                        "message": (
-                            "The exact Dataverse URL was not available from "
-                            "the user-scoped environment list."
-                        ),
-                    }
-                ]
-            },
-        }
-
-    try:
-        agent = _read_dataverse_agent(
-            resolved_url.rstrip("/"),
-            normalized_agent,
-            account,
-        )
-    except (
-        APIError,
-        AuthExpiredError,
-        OSError,
-        ValueError,
-        requests.RequestException,
-    ) as exc:
-        return _failure_result("dataverse", exc)
-    return _dataverse_identity_summary(
-        agent,
-        evidence="dataverse-direct",
-    )
-
-
 def reconcile_selected_agent(
     *,
     environment_id: str,
@@ -675,29 +487,20 @@ def reconcile_selected_agent(
     kit_root: Path = Path("."),
     host: str | None = None,
     api_version: str = "2024-10-01",
-    dataverse_url: str | None = None,
     probe: str,
 ) -> dict[str, Any]:
-    """Run one independent, read-only identity probe."""
-    if probe == "native":
-        return probe_native_identity(
-            environment_id=environment_id,
-            agent_id=agent_id,
-            ring=ring,
-            account=account,
-            kit_root=kit_root,
-            host=host,
-            api_version=api_version,
-        )
-    if probe == "dataverse":
-        return probe_dataverse_identity(
-            environment_id=environment_id,
-            agent_id=agent_id,
-            ring=ring,
-            account=account,
-            dataverse_url=dataverse_url,
-        )
-    raise ValueError("Probe must be 'native' or 'dataverse'.")
+    """Run the read-only native identity probe."""
+    if probe != "native":
+        raise ValueError("Probe must be 'native'.")
+    return probe_native_identity(
+        environment_id=environment_id,
+        agent_id=agent_id,
+        ring=ring,
+        account=account,
+        kit_root=kit_root,
+        host=host,
+        api_version=api_version,
+    )
 
 
 def known_native_identity(schema_name: str) -> dict[str, Any]:
@@ -737,7 +540,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Probe one selected agent before DA-GA setup."
     )
     operation = parser.add_mutually_exclusive_group(required=True)
-    operation.add_argument("--probe", choices=("native", "dataverse"))
+    operation.add_argument("--probe", choices=("native",))
     operation.add_argument("--known-native-schema")
     operation.add_argument("--compatible-kit", action="store_true")
     parser.add_argument("--environment-id")
@@ -747,7 +550,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kit-root", type=Path, default=Path("."))
     parser.add_argument("--host")
     parser.add_argument("--api-version", default="2024-10-01")
-    parser.add_argument("--dataverse-url")
     parser.add_argument(
         "--operating-system",
         choices=("Windows", "Darwin", "Linux"),
@@ -778,7 +580,6 @@ def main(argv: list[str] | None = None) -> int:
                 kit_root=args.kit_root,
                 host=args.host,
                 api_version=args.api_version,
-                dataverse_url=args.dataverse_url,
                 probe=args.probe or "",
             )
     except ValueError as exc:

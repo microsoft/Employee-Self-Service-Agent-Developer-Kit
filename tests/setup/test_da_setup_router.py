@@ -330,17 +330,13 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "complete its kit-switch handoff" in normalized_prompt
     assert "python scripts/reconcile_setup_agent.py" in reconciliation
     assert '--known-native-schema "{RETURNED_SCHEMA_NAME}"' in reconciliation
-    assert "--probe dataverse" in reconciliation
+    assert "--probe dataverse" not in reconciliation
     assert "--probe native" in reconciliation
-    assert reconciliation.index("Run the Dataverse probe") < (
-        reconciliation.index("Run the native MinimalBot probe")
+    assert "`agentBackend` hint is not authoritative" in normalized_reconciliation
+    assert "Use only the native probe below for this setup identity check" in (
+        normalized_reconciliation
     )
-    assert "`agentBackend` query value is an ordering hint only" in reconciliation
-    assert "`dataverse` means run the Dataverse probe first" in reconciliation
-    assert "`cosmos` means run the native probe first" in reconciliation
-    assert "Run the second probe even when the first probe returns `found`" in (
-        reconciliation
-    )
+    assert "exact agent identity" in normalized_reconciliation
     assert "DA_SETUP_PRODUCT_RECONCILIATION_JSON:" in reconciliation
     assert "`authentication-required`" in reconciliation
     assert "`access-denied`" in reconciliation
@@ -353,9 +349,10 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "msdyn_copilotforemployeeselfservice*" in reconciliation
     assert "gptagent_copilotforemployeeselfservice*" in reconciliation
     assert "classic CA and DA-Preview variants" in reconciliation
-    assert "When both probes returned `found`" in reconciliation
-    assert "When both probes returned `not-found`" in reconciliation
-    assert "Preserve a backend-hint mismatch as internal evidence" in reconciliation
+    assert "When the native probe returned `not-found`" in reconciliation
+    assert "Stop before realm inspection and use the recovery choices below" in (
+        normalized_reconciliation
+    )
     assert _ALM_ENROLLMENT.is_file()
     assert "## Preview optional ALM enrollment" not in reconciliation
     assert "Unresolved exact native candidate" not in enrollment
@@ -393,7 +390,7 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
         "or successful import"
     ) in " ".join(prod_to_dev.split())
     assert "For a native `found` DA-GA observation" in reconciliation
-    assert "For a Dataverse-only `found` DA-GA observation" in reconciliation
+    assert "For a Dataverse-only `found` DA-GA observation" not in reconciliation
     assert (
         "An omitted field or a null, empty, or invalid schema value is "
         "unresolved product identity"
@@ -402,8 +399,8 @@ def test_setup_reconciles_every_selected_agent_before_da_only_work() -> None:
     assert "productIdentity.outcome: uncertain" in reconciliation
     assert "As a temporary compatibility exception" not in reconciliation
     assert (
-        "Preserve the schema-identity source, observation, and error internally."
-        in reconciliation
+        "preserve its schema-identity evidence and stop"
+        in normalized_reconciliation
     )
     for mismatch_state in (
         "**Choose the starting point and target environment** as complete",
