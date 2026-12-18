@@ -92,7 +92,11 @@ Use the X509 public key provided by Microsoft Entra to create a new key in Workd
 
 ### Task 2: Edit tenant setup - security
 
-1. Configure your redirection URL.
+1. Preserve an existing working browser sign-on redirect. It is separate from
+   Entra's Reply URL/ACS; equality is not required for the connector's
+   SAML-bearer path. Preserve multiple Entra Reply URLs without selecting a
+   first/default value for bearer validation. For a separate browser SSO test,
+   an explicitly supplied ACS must match a registered Entra Reply URL.
 ![Screenshot of the page where you configure the redirection URL](../media/ess/workday-2.png)
 1. Enable OAUTH 2.0 clients and SAML authentication by choosing **Yes** in the **OAuth 2.0 Clients Enabled** and **Enable SAML Authentication** sections.
 1. Configure SAML Identity Provider. Verify the following fields if SSO is already configured for Workday with Microsoft Entra:
@@ -108,6 +112,13 @@ Use the X509 public key provided by Microsoft Entra to create a new key in Workd
 |Do Not Deflate SP-initiated Request |Select this checkbox to ensure that Workday doesn't deflate the message again if the IdP deflates the authentication request message. |
 |Always require IdP Authentication  |Don't select. |
 |IdP SSO Service URL                |Enter the URL to which Workday sends SAML authentication requests. You can get this URL from your SAML IdP. </br>For Microsoft Entra, you can get this URL from the **Login URL** field. |
+
+For existing SSO, capture the actual Workday SP ID and the administrator-confirmed
+matching Entra Identifier on the selected enterprise application. Do not derive
+the required value from the tenant name or rewrite working SSO. When multiple
+Identifiers exist, record the confirmed matching value, not the first/default.
+Record the connector resource URI separately; matching SAML identifiers do not
+prove that arbitrary resource-URI aliases are interchangeable.
 
 ### Task 3: Create Generic Users and Integration System User
 

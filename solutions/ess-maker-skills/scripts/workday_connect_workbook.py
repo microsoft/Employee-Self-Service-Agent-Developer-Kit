@@ -698,7 +698,8 @@ def read_administrator_workbook(path: Path) -> str:
     worksheet_lines = []
     for row in rows[1:]:
         label = row.get(1, "").strip()
-        answer = " ".join(row.get(5, "").splitlines()).strip()
+        separator = "\n" if label == "Reply URLs" else " "
+        answer = separator.join(row.get(5, "").splitlines()).strip()
         if not label and not answer:
             continue
         if not label:

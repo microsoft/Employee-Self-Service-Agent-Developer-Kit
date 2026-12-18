@@ -23,7 +23,6 @@ from workday_connect_contract_common import (
     _validated_worksheet_values,
     required_text as _required_text,
 )
-from workday_connect_model import workday_saml_entity_id
 
 
 WORKDAY_AUTHENTICATION_POLICY_OUTCOMES = {
@@ -86,6 +85,8 @@ WORKDAY_ADMIN_WORKSHEET_LABELS = (
     "Rollout",
     "API client access",
     "Required employee access",
+    "Workday Service Provider ID",
+    "Browser sign-on redirect URL",
 )
 _WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS = (
     "API client",
@@ -113,7 +114,10 @@ WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES = {
     "Domain mappings": "Additional scenario domains",
 }
 WORKDAY_ADMIN_WORKSHEET_CHOICES = {
-    "SAML row settings": {"Yes, all four values match exactly": "verified"},
+    "SAML row settings": {
+        "Yes, issuer, SP ID, and SSO URL match exactly": "verified",
+        "Yes, all four values match exactly": "verified",
+    },
     "Certificate": {
         "The certificate transferred from the completed Entra handoff": "verified",
         "The new certificate created from the Entra Base64 file": "verified",
@@ -181,7 +185,7 @@ def parse_workday_admin_return_worksheet(
         label="Workday administrator return worksheet",
         multiline_labels=frozenset({"Additional scenario domains"}),
         optional_labels=frozenset(
-            _WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS
+            (*_WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS, "Browser sign-on redirect URL")
         ),
         label_aliases=WORKDAY_ADMIN_WORKSHEET_LABEL_ALIASES,
     )
@@ -190,6 +194,9 @@ def parse_workday_admin_return_worksheet(
         values,
         choices=WORKDAY_ADMIN_WORKSHEET_CHOICES,
         validators={
+            "Browser sign-on redirect URL": lambda value: _absolute_https_url(
+                value, "Browser sign-on redirect URL"
+            ),
             "OAuth token URL": lambda value: _validated_workday_endpoint(
                 value, f"/ccx/oauth2/{tenant}/token", "Workday OAuth token URL"
             ),
@@ -201,16 +208,14 @@ def parse_workday_admin_return_worksheet(
             ),
             "Additional scenario domains": _optional_domain_mappings,
         },
-        optional_labels=frozenset(_WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS),
+        optional_labels=frozenset(
+            (*_WORKDAY_ADMIN_LEGACY_OPTIONAL_WORKSHEET_LABELS, "Browser sign-on redirect URL")
+        ),
     )
     identifiers = state.get("identifiers") or {}
     response: dict[str, Any] = {
         "identityProviderOutcome": "verified-entra-issuer",
-        "enabledServiceProviderId": _required_text(
-            identifiers,
-            "workdaySamlEntityId",
-            "Verified Workday Service Provider ID",
-        ),
+        "enabledServiceProviderId": validated["Workday Service Provider ID"],
         "certificateSelectionOutcome": ("entra-signing-certificate-selected"),
         "certificateValidityOutcome": ("matches-verified-entra-certificate"),
         "oauthClientId": validated["OAuth client ID"],
@@ -225,16 +230,13 @@ def parse_workday_admin_return_worksheet(
             "entraLoginUrl",
             "Verified Microsoft Entra Login URL",
         ),
-        "signOnRedirectUrl": _required_text(
-            identifiers,
-            "replyUrl",
-            "Verified Microsoft Entra Reply URL",
-        ),
         "rolloutType": validated["Rollout"],
         "publicWorkerReportsOutcome": validated["Required employee access"],
         "integrationPermissionsGetOutcome": validated["Required employee access"],
         "functionalAreaScopes": list(WORKDAY_REQUIRED_FUNCTIONAL_AREA_SCOPES),
     }
+    if validated.get("Browser sign-on redirect URL"):
+        response["signOnRedirectUrl"] = validated["Browser sign-on redirect URL"]
     for label, key in (
         ("API client", "apiClientOutcome"),
         ("Network readiness", "networkReadinessOutcome"),
@@ -252,17 +254,11 @@ def build_workday_admin_packet(
     scope = state.get("scope") or {}
     identifiers = state.get("identifiers") or {}
     tenant = _required_text(scope, "workdayTenant", "Workday tenant")
-    expected_entity_id = workday_saml_entity_id(tenant)
     entity_id = _required_text(
         identifiers,
         "workdaySamlEntityId",
         "Workday SAML Service Provider ID",
     )
-    if _normalized_uri(entity_id) != _normalized_uri(expected_entity_id):
-        raise WorkdayConnectContractError(
-            "The Workday SAML Service Provider ID does not match the selected "
-            "Workday tenant."
-        )
     entra_app_id_uri = _required_text(
         identifiers,
         "entraAppIdUri",
@@ -277,11 +273,6 @@ def build_workday_admin_packet(
         identifiers,
         "entraLoginUrl",
         "Microsoft Entra Login URL",
-    )
-    reply_url = _required_text(
-        identifiers,
-        "replyUrl",
-        "Microsoft Entra Reply URL",
     )
     signing_certificate = identifiers.get("signingCertificate")
     if not isinstance(signing_certificate, Mapping):
@@ -327,7 +318,7 @@ def build_workday_admin_packet(
             "entraApplicationIdUri": entra_app_id_uri,
             "expectedIdentityProviderIssuer": expected_issuer,
             "loginUrl": login_url,
-            "replyUrl": reply_url,
+            "replyUrls": list(identifiers.get("replyUrls") or []),
             "certificateValidTo": certificate_valid_to,
         },
         "identityProviderQuestion": {
@@ -365,13 +356,13 @@ def build_workday_admin_packet(
         "issuerConfirmationQuestion": {
             "question": (
                 "In the enabled Microsoft Entra SAML row, do the Issuer, "
-                "Service Provider ID, identity-provider SSO service URL, and "
-                "sign-on redirect URL exactly match "
-                f"{expected_issuer}, {entity_id}, {login_url}, and "
-                f"{reply_url}?"
+                "Service Provider ID, and identity-provider SSO service URL "
+                f"exactly match {expected_issuer}, {entity_id}, and {login_url}? "
+                "Preserve the browser sign-on redirect; it need not equal an "
+                "Entra Reply URL."
             ),
             "options": [
-                "Yes, all four values match exactly",
+                "Yes, issuer, SP ID, and SSO URL match exactly",
                 "No, one or more values are different",
                 "I'm not sure",
             ],
@@ -394,14 +385,16 @@ def build_workday_admin_packet(
             "already transferred during the completed Entra handoff, select "
             "it on the Microsoft Entra SAML row, and compare its expiration "
             "date",
-            f"Set the Workday Service Provider ID to {entity_id}",
+            f"Confirm the actual Workday Service Provider ID matches the "
+            f"administrator-confirmed Entra Identifier {entity_id}; preserve working SSO",
             "Enable OAuth 2.0 Clients and SAML in Tenant Setup - Security",
             "Reuse an approved signed-in employee API client when it already "
             "matches the required contract; otherwise register one with "
             "Client Grant Type SAML Bearer, the required functional areas, "
             "and Include Workday Owned Scope set to Yes",
             f"Set the Workday identity-provider SSO service URL to {login_url}",
-            f"Set the Workday sign-on redirect URL to {reply_url}",
+            "Preserve Workday's browser sign-on redirect and Entra's Reply URLs; "
+            "do not require equality for the SAML-bearer connector path",
             "Choose whether the rollout covers the entire workforce or a "
             "limited/test employee security group",
             "Grant Get on Worker Data: Public Worker Reports and "
@@ -418,14 +411,37 @@ def build_workday_admin_packet(
                     "identityProviderOutcome",
                     "enabledServiceProviderId",
                     "identityProviderSsoServiceUrl",
-                    "signOnRedirectUrl",
                 ],
                 "portalLocation": "Edit Tenant Setup - Security -> SAML Setup",
                 "instruction": (
                     "Compare the enabled Microsoft Entra row with the Issuer, "
-                    "Service Provider ID, SSO URL, and redirect URL in this handoff."
+                    "Service Provider ID, and SSO URL in this handoff. Do not "
+                    "compare the browser redirect to Entra's Reply URLs."
                 ),
-                "exampleValue": "Yes, all four values match exactly",
+                "exampleValue": "Yes, issuer, SP ID, and SSO URL match exactly",
+                "successfulAnswers": ["Yes, issuer, SP ID, and SSO URL match exactly"],
+            },
+            {
+                "information": "Workday Service Provider ID",
+                "fields": ["enabledServiceProviderId"],
+                "portalLocation": "Edit Tenant Setup - Security -> SAML Setup",
+                "instruction": (
+                    "Copy the actual SP ID from the enabled Microsoft Entra row. "
+                    "It must match the administrator-confirmed Entra Identifier, "
+                    "not a value derived from the tenant name."
+                ),
+                "exampleValue": entity_id,
+            },
+            {
+                "information": "Browser sign-on redirect URL",
+                "fields": ["signOnRedirectUrl"],
+                "portalLocation": "Edit Tenant Setup - Security -> SAML Setup",
+                "instruction": (
+                    "Record the existing browser sign-on redirect if configured; "
+                    "otherwise leave blank. Preserve it, including a working "
+                    "My Apps launcher. It need not equal an Entra Reply URL."
+                ),
+                "exampleValue": "https://myapps.microsoft.com/signin/workday",
             },
             {
                 "information": "Certificate",
@@ -586,7 +602,6 @@ def build_workday_admin_packet(
                 "clientGrantType",
                 "includeWorkdayOwnedScope",
                 "identityProviderSsoServiceUrl",
-                "signOnRedirectUrl",
                 "rolloutType",
                 "publicWorkerReportsOutcome",
                 "integrationPermissionsGetOutcome",
@@ -617,13 +632,16 @@ def build_workday_admin_packet(
     }
     if certificate_valid_from:
         packet["referenceValues"]["certificateValidFrom"] = certificate_valid_from
+    packet["captureInstructions"].sort(
+        key=lambda instruction: WORKDAY_ADMIN_WORKSHEET_LABELS.index(instruction["information"])
+    )
     for instruction in packet["captureInstructions"]:
         label = instruction["information"]
         if label in WORKDAY_ADMIN_WORKSHEET_CHOICES:
             choices = WORKDAY_ADMIN_WORKSHEET_CHOICES[label]
             if label == "Authentication policy":
                 choices = _AUTHENTICATION_POLICY_CHOICES
-            instruction["successfulAnswers"] = list(choices)
+            instruction.setdefault("successfulAnswers", list(choices))
     return packet
 
 
@@ -827,16 +845,19 @@ def validate_workday_admin_response(
             "Microsoft Entra issuer confirmation."
         )
     active_identity_provider_issuer = expected_issuer
-    expected_entity_id = workday_saml_entity_id(tenant)
+    expected_entity_id = _required_text(
+        state.get("identifiers") or {}, "workdaySamlEntityId",
+        "Administrator-confirmed Entra SAML Identifier",
+    )
     observed_entity_id = _required_text(
         response,
         "enabledServiceProviderId",
         "Enabled Workday Service Provider ID",
     )
-    if _normalized_uri(observed_entity_id) != _normalized_uri(expected_entity_id):
+    if observed_entity_id != expected_entity_id:
         raise WorkdayConnectContractError(
             "The enabled Workday Service Provider ID does not match the "
-            "selected Workday tenant."
+            "administrator-confirmed Entra SAML Identifier."
         )
     endpoints = _validated_workday_endpoints(response, tenant)
     required = {
@@ -845,7 +866,6 @@ def validate_workday_admin_response(
         "clientGrantType",
         "includeWorkdayOwnedScope",
         "identityProviderSsoServiceUrl",
-        "signOnRedirectUrl",
     }
     values = {key: _required_text(response, key, key) for key in required}
     if (
@@ -886,14 +906,8 @@ def validate_workday_admin_response(
         "entraLoginUrl",
         "Verified Microsoft Entra Login URL",
     )
-    expected_reply_url = _required_text(
-        state.get("identifiers") or {},
-        "replyUrl",
-        "Verified Microsoft Entra Reply URL",
-    )
     for field, expected in (
         ("identityProviderSsoServiceUrl", expected_login_url),
-        ("signOnRedirectUrl", expected_reply_url),
     ):
         observed = _absolute_https_url(response.get(field), field)
         if _normalized_uri(observed) != _normalized_uri(expected):
@@ -1021,7 +1035,6 @@ def validate_workday_admin_response(
             "clientGrantType": values["clientGrantType"],
             "includeWorkdayOwnedScope": values["includeWorkdayOwnedScope"],
             "identityProviderSsoServiceUrl": values["identityProviderSsoServiceUrl"],
-            "signOnRedirectUrl": values["signOnRedirectUrl"],
             "rolloutType": values["rolloutType"],
             "publicWorkerReportsOutcome": values["publicWorkerReportsOutcome"],
             "integrationPermissionsGetOutcome": values[
@@ -1040,7 +1053,6 @@ def validate_workday_admin_response(
             "clientGrantType": values["clientGrantType"],
             "includeWorkdayOwnedScope": values["includeWorkdayOwnedScope"],
             "identityProviderSsoServiceUrl": values["identityProviderSsoServiceUrl"],
-            "signOnRedirectUrl": values["signOnRedirectUrl"],
             "rolloutType": values["rolloutType"],
             "publicWorkerReportsOutcome": values["publicWorkerReportsOutcome"],
             "integrationPermissionsGetOutcome": values[
@@ -1049,6 +1061,12 @@ def validate_workday_admin_response(
             "functionalAreaScopes": functional_area_scopes,
         },
     }
+    if response.get("signOnRedirectUrl"):
+        redirect_url = _absolute_https_url(
+            response["signOnRedirectUrl"], "Workday browser sign-on redirect URL"
+        )
+        result["evidence"]["signOnRedirectUrl"] = redirect_url
+        result["partialEvidence"]["signOnRedirectUrl"] = redirect_url
     for field, value in (
         ("networkReadinessOutcome", network_readiness_outcome),
         ("apiClientOutcome", api_client_outcome),
