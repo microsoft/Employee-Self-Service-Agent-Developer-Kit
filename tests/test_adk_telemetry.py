@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import uuid
 
 import pytest
 
@@ -57,6 +59,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(adk, "RUNS_PATH", str(cfg_dir / "flightcheck-runs.json"))
     monkeypatch.setattr(adk, "_SYNC", True)
     monkeypatch.setattr(adk, "_IDENTITY", {"instance_id": "", "tenant_id": "", "tenant_name": ""})
+    monkeypatch.setattr(_fc, "_TOOLKIT_RELEASE_LINE_PATH", str(tmp_path / "toolkit-release.json"))
 
     # Isolate the persisted tenant-name cache (.local/.tenant_name) to tmp so
     # tests never read/write the repo's real .local dir. adk_telemetry calls
@@ -92,6 +95,15 @@ def _isolate(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(var, raising=False)
     return cfg_dir
+
+
+@pytest.mark.parametrize("release_line,expected", [("da", "declarative_agent"), ("ca", "custom_agent")])
+def test_common_dimensions_use_distribution_family_without_relabeling_branch(tmp_path, monkeypatch, release_line, expected):
+    (tmp_path / "toolkit-release.json").write_text(json.dumps({"releaseLine": release_line}), encoding="utf-8")
+    monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "other")
+    dims = adk.common_dimensions("cli")
+    assert dims["agent_type"] == expected
+    assert dims["toolkit_git_branch"] == "other"
 
 
 @pytest.fixture
@@ -501,8 +513,8 @@ def test_common_dimensions_agent_type_maps_from_branch(monkeypatch):
 
 
 def test_adk_schema_version_bumped_for_agent_type():
-    """Version-gate the new dimension so dashboards can pin on schema 1.6.0."""
-    assert adk.SCHEMA_VERSION == "1.6.0"
+    """Version-gate the shared Connect and authentication event fields."""
+    assert adk.SCHEMA_VERSION == "1.9.0"
 
 
 def test_build_event_is_common_schema_4_0():
@@ -688,6 +700,47 @@ def test_buffer_flushes_on_next_successful_emit(monkeypatch):
     # The buffered event was replayed (its own POST) plus the live event.
     flushed_names = [e["name"] for envs in posted for e in envs]
     assert "adk.capability.use" in flushed_names
+
+
+def test_buffer_flush_does_not_block_queuing_new_auth_outcome(monkeypatch):
+    adk._buffer_append([
+        adk.build_event("adk.existing", {"outcome": "success"}, "o:tok")
+    ])
+    collector_entered = threading.Event()
+    release_collector = threading.Event()
+
+    def _blocked_post(ikey, envs):
+        collector_entered.set()
+        assert release_collector.wait(2)
+        return 200
+
+    monkeypatch.setattr(_fc, "_post", _blocked_post)
+    flush_thread = threading.Thread(target=adk._buffer_flush, args=("ikey",))
+    flush_thread.start()
+    assert collector_entered.wait(1)
+
+    queued = threading.Event()
+
+    def _queue_auth():
+        adk.emit_auth_attempt(
+            service="dataverse",
+            outcome="success",
+            defer_delivery=True,
+        )
+        queued.set()
+
+    auth_thread = threading.Thread(target=_queue_auth)
+    auth_thread.start()
+    try:
+        assert queued.wait(1)
+    finally:
+        release_collector.set()
+        flush_thread.join(2)
+        auth_thread.join(2)
+
+    with open(adk.BUFFER_PATH, "r", encoding="utf-8") as f:
+        names = [json.loads(line)["name"] for line in f if line.strip()]
+    assert names == ["adk.auth.attempt"]
 
 
 def test_buffer_oversize_drops_oldest_and_accepts_newest(monkeypatch):
@@ -2106,6 +2159,61 @@ def test_emit_capability_use_unknown_connector_bucketed(captured_post, monkeypat
     assert captured_post[0][1][0]["data"]["connector"] == adk.CONNECTOR_UNKNOWN
 
 
+def test_emit_connect_lifecycle_preserves_power_platform_environment_id(
+    captured_post,
+    monkeypatch,
+):
+    monkeypatch.setenv("ESS_ADK_ARIA_ENV", "dev")
+    adk.emit_connect_lifecycle(
+        "phase_completed",
+        connector="servicenow",
+        phase="maker_validation",
+        outcome="success",
+        correlation_id="56aa555d-9430-4e5a-b880-3c67bbf33770",
+        environment_id="dce48699-0c84-e96f-9e4c-1f23bd11cd06",
+        event_sequence=7,
+        event_timestamp="2026-12-17T01:02:03+00:00",
+        journey_started_at="2026-12-17T00:00:00+00:00",
+        block=True,
+    )
+
+    data = captured_post[0][1][0]["data"]
+    assert data["environment_id"] == "dce48699-0c84-e96f-9e4c-1f23bd11cd06"
+    assert data["event_sequence"] == 7
+    assert data["event_id"] == str(
+        uuid.uuid5(
+            uuid.UUID("56aa555d-9430-4e5a-b880-3c67bbf33770"),
+            "7",
+        )
+    )
+
+
+def test_emit_auth_attempt_bounds_attribution(captured_post, monkeypatch):
+    monkeypatch.setenv("ESS_ADK_ARIA_ENV", "dev")
+    adk.emit_auth_attempt(
+        service="dataverse",
+        method="interactive",
+        outcome="success",
+        tenant_id="935884d7-bdee-469b-a461-fcc530a3ac83",
+        adk_capability="connect",
+        connector="servicenow",
+        validation_realm="dev",
+        target_ring="prod",
+        step_id="credential",
+        block=True,
+    )
+
+    data = captured_post[0][1][0]["data"]
+    assert data["auth_service"] == "dataverse"
+    assert data["auth_method"] == "interactive"
+    assert data["outcome"] == "success"
+    assert data["adk_capability"] == "connect"
+    assert data["connector"] == "servicenow"
+    assert data["validation_realm"] == "dev"
+    assert data["target_ring"] == "prod"
+    assert data["step_id"] == "credential"
+
+
 def test_emit_flightcheck_run_carries_connector(captured_post, monkeypatch):
     monkeypatch.setenv("ESS_ADK_ARIA_ENV", "dev")
     adk.emit_flightcheck_run(agent_id="a1", connector="servicenow", block=True)
@@ -2128,7 +2236,7 @@ def test_emit_flightcheck_error_carries_connector(captured_post, monkeypatch):
 def test_schema_version_bump_records_connector_dim():
     # The connector dimension was added in 1.4.0. Older cubes / dashboards
     # can version-gate on this to know whether "connector" will be present.
-    assert adk.SCHEMA_VERSION == "1.6.0"
+    assert adk.SCHEMA_VERSION == "1.9.0"
 
 
 # --- emit_capability.py shim --connector plumbing -------------------------

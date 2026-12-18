@@ -759,6 +759,8 @@ also add:
 Update `.local/connect/servicenow/steps.md` — change step 2 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 **Message:**
 
 ✅ Certificate connection secured — both apps registered, OIDC

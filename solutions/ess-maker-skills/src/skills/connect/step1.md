@@ -55,10 +55,6 @@ Wait for the user to respond.
 
 ### If the user chose ServiceNow (1 or "servicenow")
 
-Record anonymous usage telemetry attributed to ServiceNow (best-effort,
-non-blocking — no user-facing message, and it never fails the step):
-`python scripts/emit_capability.py connect --connector servicenow`
-
 Check if `.local/connect/servicenow/steps.md` exists.
 
 **If it exists and all items are checked:**
@@ -115,6 +111,8 @@ value. Set `status` to `"in-progress"`. Reset all pack statuses in
 Update `.local/connect/servicenow/steps.md` — reset steps 2, 3, and 4 from
 `- [x]` to `- [ ]`.
 
+Run `python scripts/connect_telemetry.py start --connector servicenow --no-capability`.
+
 Update `.local/config.json` — remove the `connections.ServiceNow` entry (it
 will be re-created by step 4 with the new auth type after verification).
 
@@ -138,7 +136,9 @@ other values. Then route by the new SNOW_AUTH:
 - If `certificate` → read `src/skills/connect/servicenow/step2-certificate.md`
 - If `oauth2` → read `src/skills/connect/servicenow/step2-oauth2.md`
 - If `federated` → read `src/skills/connect/servicenow/step2-graph.md`
-- If `basic` → mark step 2 complete, read `src/skills/connect/servicenow/step3-basic.md`
+- If `basic` → mark step 2 complete, run
+  `python scripts/connect_telemetry.py sync --connector servicenow`, then read
+  `src/skills/connect/servicenow/step3-basic.md`
 
 **If the user chose 3 (reconnect from scratch):**
 
@@ -148,6 +148,8 @@ Delete `.local/connect/servicenow/config.json`.
 
 Copy `src/skills/connect/servicenow/steps.md` to
 `.local/connect/servicenow/steps.md`.
+
+Run `python scripts/connect_telemetry.py start --connector servicenow --no-capability`.
 
 **Message:**
 
@@ -173,13 +175,20 @@ Read `.local/connect/servicenow/config.json` to restore saved values
 (INSTANCE_NAME, SNOW_USAGE, SNOW_AUTH, etc.). Then find the first unchecked
 step and route as follows:
 
+If `connectorType` is `powerplatform` or `both`, first run
+`python scripts/connect_telemetry.py start --connector servicenow --no-capability`
+to record the resumed Actions invocation. If `connectorType` is `graph`, do
+not start the four-step Actions tracker.
+
 - **Step 1 unchecked** → read `src/skills/connect/servicenow/step1.md`
 - **Step 2 unchecked** → check `authType` in config.json:
   - If `entra` → read `src/skills/connect/servicenow/step2-entra.md`
   - If `certificate` → read `src/skills/connect/servicenow/step2-certificate.md`
   - If `oauth2` → read `src/skills/connect/servicenow/step2-oauth2.md`
   - If `federated` → read `src/skills/connect/servicenow/step2-graph.md`
-  - If `basic` → mark step 2 complete, then route to step 3
+  - If `basic` → mark step 2 complete, run
+    `python scripts/connect_telemetry.py sync --connector servicenow`, then
+    route to step 3
 - **Step 3 unchecked** → check `authType` in config.json:
   - If `entra` → read `src/skills/connect/servicenow/step3-entra.md`
   - If `certificate` → read `src/skills/connect/servicenow/step3-certificate.md`

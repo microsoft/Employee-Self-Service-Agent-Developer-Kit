@@ -155,6 +155,12 @@ If SNOW_CONNECTOR is `powerplatform` or `both`:
   If SNOW_USAGE is `itsm` or `both`, add `"itsm": "pending"` to packs.
   If SNOW_USAGE is `hrsd` or `both`, add `"hrsd": "pending"` to packs.
 
+Record anonymous usage telemetry (best-effort, no user-facing message):
+- If SNOW_CONNECTOR is `powerplatform` or `both`, run
+  `python scripts/connect_telemetry.py start --connector servicenow`.
+- If SNOW_CONNECTOR is `graph`, run
+  `python scripts/connect_telemetry.py capability --connector servicenow`.
+
 ---
 
 ## 1.4 — Set up the ServiceNow MCP server
@@ -214,6 +220,8 @@ query_table(table="sys_user", query="user_name=admin", fields="sys_id,user_name,
 Update `.local/connect/servicenow/steps.md` — change step 1 from
 `- [ ]` to `- [x]`.
 
+Run `python scripts/connect_telemetry.py sync --connector servicenow`.
+
 **Message:**
 
 ✅ Instance configured — connected to `{INSTANCE_NAME}`.
@@ -253,6 +261,7 @@ Route by SNOW_AUTH for the Power Platform connector:
 
 - If SNOW_AUTH is `basic`:
   Update step 2 from `- [ ]` to `- [x]` in `.local/connect/servicenow/steps.md`.
+  Run `python scripts/connect_telemetry.py sync --connector servicenow`.
   Read `src/skills/connect/servicenow/step3-basic.md` and follow it.
 
 When the Power Platform flow completes (step 4 finishes), check
