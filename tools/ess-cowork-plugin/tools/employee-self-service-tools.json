@@ -1,0 +1,33 @@
+{
+  "name": "ask_employee_self_service",
+  "description": "Send a scoped HR, IT, benefits, or workplace-policy question to the Employee Self Service Declarative Agent (Core).",
+  "annotations": {
+    "title": "Ask Employee Self Service",
+    "readOnlyHint": true,
+    "destructiveHint": false
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "question": {
+        "type": "string",
+        "description": "The specific HR, IT, benefits, or workplace-policy question to ask."
+      },
+      "context": {
+        "type": "string",
+        "description": "Only the context required to answer the question. Do not include unrelated conversation history."
+      },
+      "category": {
+        "type": "string",
+        "description": "Optional category or policy scope, e.g. HR, IT, benefits."
+      },
+      "response_format": {
+        "type": "string",
+        "enum": ["summary", "structured_analysis"],
+        "default": "structured_analysis",
+        "description": "Whether to return a short summary or a structured analysis with considerations and citations."
+      }
+    },
+    "required": ["question"]
+  }
+}
