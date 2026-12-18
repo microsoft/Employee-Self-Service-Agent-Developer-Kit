@@ -193,6 +193,14 @@ jobs:
         -r solutions/ess-maker-plugins/starter-package-upgrades/server/requirements.txt
         playwright==1.64.0
 
+    - name: Set up .NET for the upgrade editor
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Restore the upgrade editor's Microsoft Object Model
+      run: dotnet restore solutions/ess-maker-plugins/starter-package-upgrades/server/object-model/ObjectModel.csproj --locked-mode
+
     - name: Install the offline UI test browser
       run: python -m playwright install --with-deps chromium
 
@@ -288,6 +296,14 @@ jobs:
       run: |
         pip install -r solutions/ess-maker-skills/scripts/requirements.txt
         pip install -e .[test]
+
+    - name: Set up .NET for the upgrade editor
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Restore the upgrade editor's Microsoft Object Model
+      run: dotnet restore solutions/ess-maker-plugins/starter-package-upgrades/server/object-model/ObjectModel.csproj --locked-mode
 
     - name: Run lifecycle script test suite
       run: >-

@@ -156,7 +156,7 @@ def test_one_connection_never_collects_or_waits_for_another_connections_work():
     assert other_check == {"status": "nothing_pending"}
 
 
-def test_a_call_that_never_got_the_lock_never_runs_later_but_sign_in_needs_no_lock():
+def test_a_call_that_never_got_the_lock_never_runs_later_but_sign_in_and_suggestions_need_no_lock():
     async def scenario():
         lock, calls = threading.Lock(), []
         runner = BudgetedRunner(lock, budget=0.1)
@@ -165,13 +165,15 @@ def test_a_call_that_never_got_the_lock_never_runs_later_but_sign_in_needs_no_lo
             with pytest.raises(UpgradeError) as raised:
                 await runner.call("select", {"agentId": "a"}, lambda: calls.append("ran") or {}, owner="a")
             signed = await runner.call("connect", {}, lambda: {"status": "sign_in_pending"}, kind="signin", owner="a")
+            drafted = await runner.call("suggest", {}, lambda: {"mergedContent": "Merged"}, kind="suggest", owner="a")
         finally:
             lock.release()
         await asyncio.sleep(0.2)
-        return raised.value.code, calls, signed
+        return raised.value.code, calls, signed, drafted
 
-    code, calls, signed = asyncio.run(scenario())
+    code, calls, signed, drafted = asyncio.run(scenario())
     assert (code, calls, signed) == ("operation_in_progress", [], {"status": "sign_in_pending"})
+    assert drafted == {"mergedContent": "Merged"}
 
 
 # ----- per-connection browser sign-in ------------------------------------------------
@@ -264,7 +266,7 @@ def sign_in(registry: ConnectionRegistry, connection: Any, app: FakeBrowserApp, 
     return registry.connect(connection, **arguments)
 
 
-def test_a_browser_sign_in_shows_its_link_at_once_and_finishes_on_a_later_call(tmp_path):
+def test_a_browser_sign_in_finishes_in_the_callback_before_the_status_read(tmp_path):
     app = FakeBrowserApp()
     registry, logs, _ended = make_registry(tmp_path, app)
     connection = registry.get("session-a")
@@ -272,8 +274,10 @@ def test_a_browser_sign_in_shows_its_link_at_once_and_finishes_on_a_later_call(t
     first = registry.connect(connection)
     again = registry.connect(connection)
     waiting = registry.status(connection)
+    assert connection.manager().status()["status"] == "not_connected"
     outcome = registry.complete(returned(app))
-    done = registry.connect(connection)
+    assert connection.manager().status()["status"] == "signed_in"
+    done = registry.status(connection)
 
     link = app.flows[0]["auth_uri"]
     assert first["pending"] is True and first["signInUrl"] == link and first["signInPort"] == 8766
@@ -284,6 +288,7 @@ def test_a_browser_sign_in_shows_its_link_at_once_and_finishes_on_a_later_call(t
     assert app.flows[0]["prompt"] == "select_account" and "login_hint" not in app.flows[0]
     assert again["signInUrl"] == link and "hasn't handed the sign-in back" in again["message"] and len(app.flows) == 1
     assert waiting["signIn"]["status"] == "pending" and waiting["status"] == "not_connected"
+    assert waiting["signIn"]["message"] == again["message"]
     assert outcome == "finished" and app.redeemed == [{"state": "state-0001", "code": "private-code"}]
     assert done["status"] == "signed_in" and done["identity"]["account"] == MAKER
     assert (done["mode"], done["credentialStorage"]) == ("remote", STORAGE_CONNECTION)
@@ -486,6 +491,54 @@ def test_switching_account_starts_a_new_sign_in_and_keeps_the_old_one_until_it_f
     assert registry.status(connection)["identity"]["account"] == MAKER
 
 
+def test_status_reports_failed_switch_without_replacing_the_previous_target(tmp_path):
+    app = FakeBrowserApp()
+    registry, _logs, _ended = make_registry(tmp_path, app, allowed_accounts=(MAKER,), allowed_tenants=(TENANT,))
+    connection = registry.get("session-a")
+    sign_in(registry, connection, app)
+    state = connection.state.load()
+    connection.state.save({**state, "environment": {"id": "env"}, "agent": {"id": "agent"}}, state)
+    previous, cache = connection.state.load(), connection.cache
+
+    registry.connect(connection, switch_account=True)
+    app.tenant = OTHER_TENANT
+    assert registry.complete(returned(app)) == "failed"
+    with pytest.raises(UpgradeError) as raised:
+        registry.status(connection)
+    assert raised.value.code == "account_not_allowed"
+    assert connection.state.load() == previous and connection.cache is cache
+
+    app.tenant = TENANT
+    registry.connect(connection, switch_account=True)
+    assert registry.complete(returned(app)) == "finished"
+    assert registry.status(connection)["status"] == "signed_in"
+    assert connection.cache is not cache and connection.state.load()["connectionId"] != previous["connectionId"]
+
+
+@pytest.mark.parametrize("cancel", ["close", "replace", "expire"])
+def test_browser_response_cannot_adopt_an_account_after_link_invalidation(tmp_path, monkeypatch, cancel):
+    app, clock = FakeBrowserApp(), Clock()
+    registry, _logs, _ended = make_registry(tmp_path, app, clock=clock)
+    connection = registry.get("session-a")
+    registry.connect(connection)
+    redeem = app.acquire_token_by_auth_code_flow
+
+    def invalidate_during_redemption(flow, response):
+        if cancel == "close":
+            registry.end("session-a")
+        elif cancel == "replace":
+            registry.connect(connection, account="another@contoso.test")
+        else:
+            clock.now += remote_connections.SIGN_IN_SECONDS
+        return redeem(flow, response)
+
+    monkeypatch.setattr(app, "acquire_token_by_auth_code_flow", invalidate_during_redemption)
+    assert registry.complete(returned(app)) == ("expired" if cancel == "expire" else "unknown")
+    assert connection.manager().status()["identity"] is None
+    if cancel == "replace":
+        assert registry.status(connection)["signIn"]["signInUrl"] == app.flows[-1]["auth_uri"]
+
+
 @pytest.mark.parametrize("error", ["invalid_client", "unauthorized_client"])
 def test_an_app_refused_after_sign_in_ends_the_new_link_loop(tmp_path, error):
     # The maker signs in, but Microsoft won't issue the app a token. A new link can't succeed, so none is offered.
@@ -553,15 +606,25 @@ def test_a_remote_tool_without_an_mcp_session_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_remote", BudgetedRunner(server._operation_lock, budget=5))
     monkeypatch.setattr(server, "_connections", make_registry(tmp_path, FakeBrowserApp())[0])
 
-    result = asyncio.run(server.connect_upgrade_account())
+    remote = server.create_server(remote=True)
+    result = asyncio.run(remote.call_tool("connect_upgrade_account", {}))
 
     assert result.isError and result.structuredContent["error"]["code"] == "session_required"
 
 
-def test_remote_and_local_servers_expose_the_same_tools():
-    def describe(tools):
-        return {tool.name: (tool.inputSchema, tool.annotations, tool.meta) for tool in tools}
+def test_remote_link_tool_cannot_fall_back_to_interactive_local_sign_in(monkeypatch):
+    monkeypatch.setattr(server, "_remote", None)
+    remote = server.create_server(remote=True)
+    result = asyncio.run(remote.call_tool("connect_upgrade_account", {}))
+    assert result.isError and result.structuredContent["error"]["code"] == "session_required"
 
-    remote = server.create_server(instructions_addendum=" Remote.")
-    assert describe(asyncio.run(remote.list_tools())) == describe(asyncio.run(server.mcp.list_tools()))
-    assert remote.instructions.endswith(" Remote.")
+
+def test_apply_enabled_remote_server_still_requires_target_selection_and_confirmation():
+    remote = server.create_server(remote=True, apply_available=True)
+    tools = {tool.name: tool for tool in asyncio.run(remote.list_tools())}
+    assert not tools["list_upgrade_agents"].inputSchema["properties"]
+    assert not tools["open_starter_package_upgrade"].inputSchema["properties"]
+    assert not tools["review_starter_package_upgrade"].annotations.readOnlyHint
+    apply = tools["apply_starter_package_upgrade"]
+    assert not apply.annotations.readOnlyHint and apply.annotations.destructiveHint
+    assert apply.inputSchema["properties"]["confirmed"]["default"] is False

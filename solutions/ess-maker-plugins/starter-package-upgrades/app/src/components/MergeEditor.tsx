@@ -9,12 +9,12 @@ import { ChangeSet, Compartment, EditorState, StateEffect, Text, type Extension 
 import { drawSelection, EditorView, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
-import { itemName } from "../model/store";
+import { entryName } from "../model/store";
 import { mergeSources } from "../model/projection";
-import type { Item } from "../model/types";
+import type { Item, Suggestion } from "../model/types";
 import {
-  activeSpan, conflictsFrom, containedScroll, LEGEND_LABELS, markReviewed, reveal, setActive, showSpan, TONE_LABELS, TONES,
-  toneOf, trackConflicts, type Tone,
+  activeSpan, conflictsFrom, containedScroll, LEGEND_LABELS, markReviewed, markSuggested, reveal, setActive, showSpan,
+  suggestedConflicts, TONE_LABELS, TONES, toneOf, trackConflicts, type Tone,
 } from "./conflicts";
 
 const markdownLanguage = new Language(defineLanguageFacet(), markdownParser.configure(GFM), [], "markdown");
@@ -70,7 +70,7 @@ export function MergeEditor({ entry, narrow, dark, target }: {
       lineNumbers(), highlightSpecialChars(), drawSelection(), syntaxHighlighting(classHighlighter),
       languageFor(entry.language), EditorView.lineWrapping, compartment.current.of(themeFor(currentDark.current)),
     ];
-    const name = itemName(entry);
+    const name = entryName(entry);
     if (narrow) {
       const view = new EditorView({
         parent: parent.current,
@@ -115,12 +115,17 @@ export function MergeEditor({ entry, narrow, dark, target }: {
 }
 
 type Pick = "maker" | "template" | "both";
-interface Controls { show: (index: number, scroll?: { sources?: boolean; result?: boolean }) => void; choose: (pick: Pick) => void }
+interface Controls {
+  show: (index: number, scroll?: { sources?: boolean; result?: boolean }) => void;
+  choose: (pick: Pick) => void;
+  suggest: (text: string) => { filled: number; ignored: number };
+}
 interface Progress { active: number; reviewed: number; tone: Tone }
 
-export function CustomMergeEditor({ entry, value, dark, target, onChange, onReady }: {
+export function CustomMergeEditor({ entry, value, dark, target, onChange, onReady, suggestion, onSuggestion }: {
   entry: Item; value: string; dark: boolean; target: string;
   onChange: (text: string) => void; onReady: (ready: boolean) => void;
+  suggestion?: Suggestion | null; onSuggestion?: (id: number, filled: number, ignored: number) => void;
 }) {
   const sources = useMemo(() => mergeSources(entry), [entry]);
   const conflicts = useMemo(() => conflictsFrom(
@@ -130,8 +135,9 @@ export function CustomMergeEditor({ entry, value, dark, target, onChange, onRead
   const editors = useRef<EditorView[]>([]);
   const controls = useRef<Controls | null>(null);
   const theme = useRef(new Compartment());
-  const current = useRef({ value, dark, onChange, onReady });
-  current.current = { value, dark, onChange, onReady };
+  const applied = useRef(0);
+  const current = useRef({ value, dark, onChange, onReady, onSuggestion });
+  current.current = { value, dark, onChange, onReady, onSuggestion };
   const [progress, setProgress] = useState<Progress>({ active: 0, reviewed: 0, tone: "unreviewed" });
 
   useLayoutEffect(() => {
@@ -150,7 +156,7 @@ export function CustomMergeEditor({ entry, value, dark, target, onChange, onRead
       const to = changes.mapPos(Math.min(conflict.toA, sources.maker.length), 1);
       return { from, to, reviewed: initial.slice(from, to) !== conflict.maker };
     });
-    const name = itemName(entry);
+    const name = entryName(entry);
     const marks = trackConflicts(conflicts, tracked);
     const pickFrom = (side: "a" | "b") => EditorView.domEventHandlers({
       mousedown(event, view) {
@@ -176,7 +182,8 @@ export function CustomMergeEditor({ entry, value, dark, target, onChange, onRead
           const { tracked: ranges, active } = update.state.field(marks);
           const range = ranges[active];
           const next: Progress = { active, reviewed: ranges.filter(item => item.reviewed).length,
-            tone: range ? toneOf(update.state.doc.sliceString(range.from, range.to), conflicts[active], range.reviewed) : "unreviewed" };
+            tone: range ? toneOf(update.state.doc.sliceString(range.from, range.to), conflicts[active], range.reviewed, range.suggested)
+              : "unreviewed" };
           setProgress(previous => previous.active === next.active && previous.reviewed === next.reviewed
             && previous.tone === next.tone ? previous : next);
           if (update.docChanged) current.current.onChange(update.state.doc.toString());
@@ -212,8 +219,22 @@ export function CustomMergeEditor({ entry, value, dark, target, onChange, onRead
       show(active);
     }
 
+    /** Fill each conflict the maker hasn't reviewed with the draft's text there, as one undoable step. */
+    function suggest(text: string) {
+      const { texts, ignored } = suggestedConflicts(sources.maker, text, conflicts);
+      const { tracked: ranges, active } = result.state.field(marks);
+      const filled = ranges.map((range, index) => index)
+        .filter(index => !ranges[index].reviewed && result.state.doc.sliceString(ranges[index].from, ranges[index].to) !== texts[index]);
+      if (filled.length) {
+        result.dispatch({ changes: filled.map(index => ({ from: ranges[index].from, to: ranges[index].to, insert: texts[index] })),
+          effects: markSuggested.of(filled), userEvent: "input.merge.suggest", annotations: isolateHistory.of("full") });
+        show(filled.includes(active) ? active : filled[0]);
+      }
+      return { filled: filled.length, ignored };
+    }
+
     editors.current = [comparison.a, comparison.b, result];
-    controls.current = { show, choose };
+    controls.current = { show, choose, suggest };
     show(0);
     current.current.onReady(true);
     return () => {
@@ -225,6 +246,13 @@ export function CustomMergeEditor({ entry, value, dark, target, onChange, onRead
   useLayoutEffect(() => {
     for (const editor of editors.current) editor.dispatch({ effects: theme.current.reconfigure(themeFor(dark)) });
   }, [dark]);
+
+  useLayoutEffect(() => {
+    if (!suggestion || suggestion.id === applied.current || suggestion.selectionId !== entry.selectionId || !controls.current) return;
+    applied.current = suggestion.id;
+    const { filled, ignored } = controls.current.suggest(suggestion.text);
+    current.current.onSuggestion?.(suggestion.id, filled, ignored);
+  }, [suggestion, entry.selectionId]);
 
   const { active, reviewed, tone } = progress, count = conflicts.length;
   return <div className="custom-merge">

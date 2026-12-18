@@ -216,11 +216,17 @@ class ConnectionManager:
         self._save({**state, "environments": choices}, state)
         return {"environments": choices, "selectionRequired": True}
 
+    @staticmethod
+    def _listed_environment(state: dict[str, Any], environment_id: str) -> dict[str, Any]:
+        wanted = _guid(environment_id, "Environment")
+        found = next((row for row in state.get("environments", []) if row["id"] == wanted), None)
+        if found is None:
+            raise UpgradeError("invalid_selection", "List environments, then choose an ID from that list.")
+        return found
+
     def select_environment(self, environment_id: str) -> dict[str, Any]:
         state = self._load()
-        wanted = _guid(environment_id, "Environment")
-        if not any(row["id"] == wanted for row in state.get("environments", [])):
-            raise UpgradeError("invalid_selection", "List environments, then choose an ID from that list.")
+        wanted = self._listed_environment(state, environment_id)["id"]
         choices = self._environments(state, self._identity(state))
         selected = next((row for row in choices if row["id"] == wanted), None)
         if selected is None:
@@ -239,36 +245,60 @@ class ConnectionManager:
         return self.api(derive_environment_host(environment["id"], state["ring"]), identity.token,
                         ring=state["ring"], tenant_id=identity.tenant_id)
 
-    def list_agents(self) -> dict[str, Any]:
+    def list_agents(self, environment_id: str | None = None) -> dict[str, Any]:
         state = self._load()
-        client = self._client(state)
+        scope = state if environment_id is None else {**state, "environment": self._listed_environment(state, environment_id)}
+        client = self._client(scope)
+        environment = scope["environment"]
         choices = [
             {"id": _guid(card.get("botId"), "Agent"), "name": card.get("fullBotName") or card.get("botId"),
              "eligible": _dev(card), "reason": None if _dev(card) else "Only ALM-enrolled Dev agents can be upgraded."}
             for card in client.list_minimal_bots()
         ]
-        self._save({**state, "agents": choices}, state)
-        return {"environment": state["environment"], "agents": choices, "selectionRequired": True}
+        if environment_id is None:
+            self._save({**state, "agents": choices}, state)
+        else:
+            # Discovery for a single preview must not replace the inventory used by select_agent.
+            inventory = {"environmentId": environment["id"], "agents": choices}
+            self._save({**state, "previewInventory": inventory}, state)
+        return {"environment": environment, "agents": choices, "selectionRequired": True}
+
+    @staticmethod
+    def _listed_agent(inventory: dict[str, Any], agent_id: str) -> str:
+        wanted = _guid(agent_id, "Agent")
+        if not any(row["id"] == wanted and row["eligible"] for row in inventory.get("agents", [])):
+            raise UpgradeError("invalid_selection", "List agents, then choose an eligible Dev agent from that list.")
+        return wanted
 
     def select_agent(self, agent_id: str) -> dict[str, Any]:
         state = self._load()
-        wanted = _guid(agent_id, "Agent")
-        if not any(row["id"] == wanted and row["eligible"] for row in state.get("agents", [])):
-            raise UpgradeError("invalid_selection", "List agents, then choose an eligible Dev agent from that list.")
+        wanted = self._listed_agent(state, agent_id)
         agent, _ = validate_agent(self._client(state), wanted)
         self._save({**state, "agent": agent, "connectionId": uuid.uuid4().hex}, state)
         return self.status()
 
-    def connect(self, *, account: str | None = None) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    def connect(
+        self, *, account: str | None = None, preview_target: tuple[str, str] | None = None,
+    ) -> tuple[Any, dict[str, Any], dict[str, Any]]:
         state = self._load()
         if not state.get("identity"):
             raise UpgradeError("connection_required", "Connect your account, then select an environment and an agent.")
         if account and account.casefold() != state["identity"]["account"].casefold():
             raise UpgradeError("identity_mismatch", "Reconnect to select that account; a review cannot switch accounts.")
-        if not state.get("agent"):
+        if preview_target is not None:
+            environment_id, agent_id = preview_target
+            environment = self._listed_environment(state, environment_id)
+            inventory = state.get("previewInventory", {})
+            if inventory.get("environmentId") != environment["id"]:
+                raise UpgradeError("invalid_selection", "List agents in the chosen environment before previewing.")
+            wanted, schema = self._listed_agent(inventory, agent_id), None
+            state = {**state, "environment": environment}
+        elif state.get("agent"):
+            wanted, schema = state["agent"]["id"], state["agent"]["schemaName"]
+        else:
             raise UpgradeError("agent_required", "List environments and agents, then select the agent to upgrade.")
         client = self._client(state)
-        agent, components = validate_agent(client, state["agent"]["id"], state["agent"]["schemaName"])
+        agent, components = validate_agent(client, wanted, schema)
         if self._load().get("connectionId") != state["connectionId"]:
             raise UpgradeError("target_changed", "The selected target changed while loading. Start a new review.")
         target = {

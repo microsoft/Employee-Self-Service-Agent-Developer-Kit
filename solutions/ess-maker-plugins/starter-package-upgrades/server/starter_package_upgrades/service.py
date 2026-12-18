@@ -39,11 +39,14 @@ from starter_package_upgrades.contract import (
 )
 from starter_package_upgrades.documents import (
     build_documents,
+    compose_parts,
     custom_change_set,
     fingerprint,
     live_rows,
+    parse_merge,
     public_document,
     rebuild_documents,
+    review_items,
     row_key,
 )
 from starter_package_upgrades.errors import SERVER_FAILURE, UPGRADE_REJECTIONS, UpgradeError
@@ -156,6 +159,37 @@ def _public_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _parts_of(documents: dict[str, dict[str, Any]], selection_id: str) -> list[dict[str, Any]]:
+    folded = selection_id.casefold()
+    return [
+        document for document in documents.values()
+        if isinstance(document.get("parentSelectionId"), str) and document["parentSelectionId"].casefold() == folded
+    ]
+
+
+def _fold_parts(
+    preview: Preview, documents: dict[str, dict[str, Any]], resolved: dict[str, Decision], parts: dict[str, Decision],
+) -> dict[str, Decision]:
+    """Every part needs the maker's choice; a split conflict's choices become its one service decision."""
+    missing = [
+        document["selectionId"] for document in documents.values()
+        if document.get("parentSelectionId") and document["selectionId"].casefold() not in parts
+    ]
+    if missing:
+        decided = {key.casefold() for key in resolved}
+        missing = [item.selection_id for item in preview.conflict_items if item.selection_id.casefold() not in decided] + missing
+        raise UpgradeContractError("decisions_incomplete", "Every conflict needs a decision: " + ", ".join(missing))
+    folded = dict(resolved)
+    for key, decision in resolved.items():
+        parent = documents.get(key.casefold())
+        split = _parts_of(documents, key) if parent is not None else []
+        if split:
+            folded[key] = compose_parts(
+                [(parent, decision), *[(part, parts[part["selectionId"].casefold()]) for part in split]]
+            )
+    return folded
+
+
 class UpgradeService:
     def __init__(
         self,
@@ -195,8 +229,12 @@ class UpgradeService:
 
     # ----- shared helpers -------------------------------------------------
 
-    def _connect(self) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    def _connect(self, preview_target: tuple[str, str] | None = None) -> tuple[Any, dict[str, Any], dict[str, Any]]:
         try:
+            if preview_target is not None:
+                if self.connection is None or self.apply_available:
+                    raise UpgradeError("invalid_selection", "Select the environment and agent before opening this review.")
+                return self.connection.manager().connect(account=self.account, preview_target=preview_target)
             return self._connect_fn(self.root, self.account)
         except UpgradeError:
             raise
@@ -248,14 +286,14 @@ class UpgradeService:
             raise UpgradeError(
                 "attempt_pending",
                 UpgradeStateError.MESSAGES["attempt_pending"],
-                details={"attempt": _public_attempt(attempt)},
+                details={"attempt": _public_attempt(attempt), "target": _target_summary(target)},
             )
 
     def _view(self, session_id: str, target: dict[str, Any], preview: Preview, documents: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "sessionId": session_id,
             "target": _target_summary(target),
-            "upgrade": preview.summary(),
+            "upgrade": {**preview.summary(), "conflicts": review_items(preview, documents)},
             "documents": [public_document(document) for document in documents],
             "resolutions": [resolution.value for resolution in MAKER_RESOLUTIONS],
         }
@@ -263,9 +301,9 @@ class UpgradeService:
     # ----- operations -----------------------------------------------------
 
     @_maker_errors
-    def open(self) -> dict[str, Any]:
+    def open(self, *, preview_target: tuple[str, str] | None = None) -> dict[str, Any]:
         """Read the upgrade preview and the maker's live rows. Never writes to the agent."""
-        client, target, components = self._connect()
+        client, target, components = self._connect(preview_target)
         self._refuse_pending(target)
         self._require_clean_workspace()
         raw, preview = self._preview(client, target)
@@ -282,6 +320,29 @@ class UpgradeService:
     def get_session(self, session_id: str) -> dict[str, Any]:
         session, preview = self._load_session(session_id)
         return self._view(session_id, session["target"], preview, session["documents"])
+
+    @_maker_errors
+    def merge_document(self, session_id: str, selection_id: str) -> dict[str, Any]:
+        """The owner's saved merge sources. Host-only fields included; never reads the agent."""
+        session, _preview = self._load_session(session_id)
+        document = next(
+            (item for item in session["documents"] if item["selectionId"].casefold() == str(selection_id).casefold()),
+            None,
+        )
+        if document is None:
+            raise UpgradeError("unknown_selection", "That item isn't in this upgrade review. Start a new review.")
+        if not document.get("mergeable"):
+            raise UpgradeError(
+                "custom_unsupported", "A merged version isn't available for this item. Choose a version instead.",
+            )
+        return document
+
+    def parse_merge(self, session_id: str, selection_id: str, text: str) -> dict[str, Any]:
+        document = self.merge_document(session_id, selection_id)
+        try:
+            return {"selectionId": document["selectionId"], "mergedContent": parse_merge(document, text)}
+        except UpgradeContractError as exc:
+            raise UpgradeError(exc.code, str(exc)) from exc
 
     def _load_session(self, session_id: str) -> tuple[dict[str, Any], Preview]:
         """Load a saved review with its documents built again from the rows it captured."""
@@ -302,41 +363,60 @@ class UpgradeService:
             raise UpgradeError("invalid_decision", "Decisions must be a list.")
 
         resolved: dict[str, Decision] = {}
+        parts: dict[str, Decision] = {}
         expected_items: dict[str, dict[str, Any]] = {}
         try:
             for entry in decisions:
                 resolution = maker_resolution(entry)
                 selection_id = entry["selectionId"]
                 document = documents.get(selection_id.casefold())
-                if selection_id in resolved:
+                if selection_id in resolved or selection_id.casefold() in parts:
                     raise UpgradeContractError("duplicate_selection", f"{selection_id!r} is decided more than once.")
                 replacement = None
                 if resolution is Resolution.USE_CUSTOM:
                     if document is None:
                         raise UpgradeContractError("unknown_selection", f"{selection_id!r} isn't in this preview.")
                     replacement = custom_change_set(document, entry["mergedContent"])
-                resolved[selection_id] = Decision(resolution, replacement)
-                if document is not None:
-                    expected_items[document["selectionId"]] = self._expected(document, resolution, replacement)
-            body = build_apply_body(preview, resolved)
+                if document is not None and document.get("parentSelectionId"):
+                    parts[selection_id.casefold()] = Decision(resolution, replacement)
+                else:
+                    resolved[selection_id] = Decision(resolution, replacement)
+            folded = _fold_parts(preview, documents, resolved, parts)
+            body = build_apply_body(preview, folded)
         except UpgradeContractError as exc:
             raise UpgradeError(exc.code, str(exc)) from exc
+
+        def decided(selection_id: str, choices: dict[str, Decision]) -> Decision:
+            return next(value for key, value in choices.items() if key.casefold() == selection_id.casefold())
+
+        for document in documents.values():
+            parent_id = document.get("parentSelectionId")
+            decision = decided(parent_id or document["selectionId"], folded)
+            own = parts[document["selectionId"].casefold()] if parent_id else decided(document["selectionId"], resolved)
+            expected_items[document["selectionId"]] = {
+                **self._expected(document, decision.resolution, decision.custom_change_set),
+                "resolution": own.resolution.value,
+            }
 
         conflicts = []
         for item in preview.conflict_items:
             document = documents.get(item.selection_id.casefold()) or {}
-            decision = next(
-                value for key, value in resolved.items() if key.casefold() == item.selection_id.casefold()
-            )
-            conflicts.append(
-                {
-                    "selectionId": item.selection_id,
-                    "displayName": document.get("displayName") or item.display_name or item.schema_name,
-                    "kind": document.get("kind"),
-                    "resolution": decision.resolution.value,
-                    "templateDeleted": bool(document.get("templateDeleted")),
-                }
-            )
+            decision = decided(item.selection_id, folded)
+            conflict = {
+                "selectionId": item.selection_id,
+                "displayName": document.get("displayName") or item.display_name or item.schema_name,
+                "kind": document.get("kind"),
+                "resolution": decision.resolution.value,
+                "templateDeleted": bool(document.get("templateDeleted")),
+            }
+            split = _parts_of(documents, item.selection_id)
+            if split:
+                conflict["parts"] = [
+                    {"selectionId": part["selectionId"], "kind": part["kind"],
+                     "resolution": expected_items[part["selectionId"]]["resolution"]}
+                    for part in [document, *split]
+                ]
+            conflicts.append(conflict)
         summary = {
             "target": _target_summary(session["target"]),
             "currentVersion": preview.template_current_version,

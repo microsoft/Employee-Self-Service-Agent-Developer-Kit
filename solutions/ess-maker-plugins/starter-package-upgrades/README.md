@@ -25,6 +25,22 @@ an organization certificate) before starting the host, or add the mirror as the
 default `[[index]]` in uv's user `uv.toml`. uv doesn't read pip's `pip.ini` or
 `pip.conf`, so a mirror configured only for pip still leaves uv on PyPI.
 
+**For structured comparisons and merges**, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+matching the server's Python architecture. From this plugin folder on the
+server computer or Codespace, restore the pinned Microsoft Object Model once:
+
+```sh
+dotnet restore server/object-model/ObjectModel.csproj --locked-mode
+```
+
+This uses NuGet.org and the user's NuGet package cache (`NUGET_PACKAGES` if
+set). Alternatively, set `ESS_ADK_OBJECT_MODEL_PACKAGES` to the existing ADK
+Object Model `packages` directory with the same versions. Restart the server
+after setup. Cowork uses the server's installation, not the browser's.
+Preview never downloads assemblies. If the runtime or packages are missing,
+affected items explain how to restore them and still offer both original
+versions; plain-text instructions don't need .NET.
+
 One plugin serves every supported host. Each host reads its own manifest
 (`plugin.json` + `mcp.json`, `.claude-plugin/plugin.json` + `.mcp.json`, or
 `agency.json`) from the same files. `python scripts/build.py` in `solutions/ess-maker-plugins`
@@ -120,18 +136,30 @@ Ask the assistant to connect for a starter package upgrade. The plugin:
 6. Shows the summary of what the update would do. Applying isn't available yet.
 
 An explicitly empty Preview conflicts array is the only clean-upgrade path. The
-comparison shows both versions read only: YAML for topics, connection
-references and environment variables, and text for instructions. The panel
-converts the service's JSON for display only; no .NET or Object Model packages
-are needed. **Open merge editor** shows both read-only sources above an editable
+comparison shows both versions read only: Copilot Studio YAML for topics,
+capabilities, connection references and environment variables, and text for
+instructions. The server uses the Microsoft Object Model for the comparison,
+the merge editor and AI drafts. **Open merge editor** shows both read-only sources above an editable
 result, with per-conflict keep/use/both controls and **Use merged version**.
 Each pane scrolls on its own. Moving to a conflict, or clicking it in either
 source or in the result, outlines it in both sources and the result without
 moving the rest of the review. The result labels each conflict with the choice
 made so far and counts how many have been reviewed.
-Structured instructions retain their expression objects as editable YAML.
+Structured instructions show expressions such as `{System.User.DisplayName}`.
+Use double braces for literal braces. The server parses the text back into a
+structured `TemplateLine` and checks each edit against its original component.
+If only one side is structured, the editor shows literal braces on the plain
+side doubled so merging won't turn them into expressions.
+When the agent's capabilities, such as people search (`searchPeople`), differ
+from the template's, they're a separate **Agent capabilities** item next to
+**Instructions**. The two choices are applied together as the agent
+configuration's one decision. Because the agent has one of each, selecting
+**Instructions** or **Agent capabilities** shows its comparison and version
+choices right away, in place of a list; topics and other items open from a list.
 Template deletions, unsupported kinds and unavailable content do not offer custom
-merging. The server preserves the previewed row's identity and validates the
+merging. For a capability with a null value, choose either original version;
+the editor can't distinguish that value from `false` in YAML.
+The server preserves the previewed row's identity and validates the
 edited content; live custom-apply compatibility remains a release gate.
 The panel follows the host's light or dark theme, keeps inline views within the
 host's height limit, and opens the review full screen where the host offers it.
@@ -141,6 +169,39 @@ needs environment access and agent editor rights.
 The starter-package capability and API contract must be deployed for that target.
 An install does not enable a feature flag, grant consent, or establish customer
 rollout. The default service ring is `prod`, distinct from the agent's Dev realm.
+
+### AI merge suggestions
+
+In the merge editor, **Suggest with GitHub Copilot** drafts a merged version of
+the item you're merging. It fills only the conflicts you haven't reviewed, marks
+them **Suggested**, and lists anything that needs your judgment. Changes outside
+the highlighted conflicts are dropped, and one undo removes the whole
+suggestion. A suggestion is never saved or applied: you review it, use the
+merged version, and confirm the review as for any other edit.
+
+- **Account and usage.** The server uses the GitHub Copilot SDK with the GitHub
+  account you're signed in to GitHub Copilot with, so each suggestion counts
+  toward your Copilot usage. Your organization must allow the Copilot CLI. If
+  you aren't signed in, the app says so; sign in to the Copilot CLI and try again.
+- **Data.** Only that item's two versions go to GitHub Copilot. The session has
+  no tools and is deleted afterward. The draft is validated like an edited
+  version before the editor shows it.
+- **Remote mode is personal.** Even when you open the editor in Cowork, the
+  SDK uses the Copilot CLI sign-in on your server computer or codespace.
+  Neither your Microsoft connection nor your Dev Tunnels login selects that
+  GitHub account. Keep the plugin private, restrict `--allow-account` to your
+  Microsoft account, and don't share a server with suggestions enabled.
+  Restart the server after updating it and open a new review. The startup
+  banner shows whether suggestions are on.
+- **Slow suggestions.** The editor polls for the same draft for about 3 minutes.
+  If it's still drafting, select **Suggest with GitHub Copilot** again in a
+  minute. Closing the editor stops polling, not work already running on the
+  server. A late reply won't edit a reopened conflict.
+- **First use.** The SDK downloads its pinned, checksum-verified runtime (about
+  150 MB) into its per-user cache, so the first suggestion can take a few
+  minutes. If that first attempt fails, try again.
+- **Settings.** `ESS_UPGRADE_AI_SUGGESTIONS=0` turns suggestions off.
+  `ESS_UPGRADE_AI_MODEL` picks a model; by default GitHub Copilot chooses.
 
 ## State, retries, and credentials
 
@@ -234,14 +295,16 @@ Each time you want to work:
    uv run --python 3.12 --script solutions/ess-maker-plugins/starter-package-upgrades/server/server.py --serve --tunnel devtunnel --allow-account you@contoso.com
    ```
 
-   Dev Tunnels signs in with your GitHub account: the one GitHub CLI
-   (`gh`) is signed in with, or the one you name with
-   `--tunnel-account <GitHub username>`. The first time, it opens your browser
-   to sign in to GitHub. Dev Tunnels keeps that sign-in for several days, so
-   later starts don't ask. If Dev Tunnels is signed in with another account,
-   the server asks before signing it out. If the browser signs in with a
-   different GitHub account, the server signs Dev Tunnels out again and
-   publishes nothing.
+   Dev Tunnels signs in with your GitHub account. The first time, it opens
+   your browser to sign in to GitHub: use the GitHub account you work with,
+   such as the one you use for GitHub Copilot, which needn't be the account
+   GitHub CLI (`gh`) uses. Dev Tunnels keeps that sign-in for several days, so
+   later starts don't ask, and the terminal shows which account it uses. To
+   require one account, add `--tunnel-account <GitHub username>`: the server
+   then asks before replacing another Dev Tunnels sign-in, and if the browser
+   signs in with a different GitHub account, it signs Dev Tunnels out again and
+   publishes nothing. Without it, the server asks only before replacing a
+   sign-in that isn't a GitHub account.
 2. The terminal shows the connector URL,
    `https://<tunnel>-8765.<region>.devtunnels.ms/starter-package-upgrades/mcp`.
    It stays the same from one start to the next, unless you change `--port` or
@@ -321,9 +384,10 @@ accepts your sign-in but won't issue the app a token, connecting reports
 
 What protects you:
 
-- Anyone with the URL can reach the server, but tools act only as the account
-  signed in on that connection. A connection never sees another connection's
-  sign-in, reviews or merge text.
+- Anyone with the URL can reach the server. Copilot Studio requests use the
+  Microsoft account signed in on that connection. A connection never sees
+  another connection's sign-in, reviews or merge text. [AI merge suggestions](#ai-merge-suggestions)
+  use the server's GitHub Copilot account across all connections.
 - A sign-in finishes only in a browser whose `localhost:8766` reaches the
   server: on the computer that runs it, or one that forwards the port to your
   codespace. So other people can't sign in on your server even if they have its
@@ -354,8 +418,8 @@ work twice. An apply is never started twice: when it's still running, check the
 result instead.
 
 Options: `--tunnel devtunnel` to publish the server from your computer, with
-`--tunnel-account <GitHub username>` for the GitHub account Dev Tunnels signs
-in with (default: GitHub CLI's signed-in account); `--port` or
+`--tunnel-account <GitHub username>` to require that GitHub account for the
+Dev Tunnels sign-in (default: any GitHub account you sign in with); `--port` or
 `ESS_UPGRADE_PORT` (default 8765); `--sign-in-port` or
 `ESS_UPGRADE_SIGN_IN_PORT` (default 8766; forward the same port number);
 `--public-url` or `ESS_UPGRADE_PUBLIC_URL` for an address you publish another
@@ -489,16 +553,28 @@ on mobile:
 - **Sign-in.** The connector has no authorization, so Cowork shows no sign-in
   window. Cowork shows a sign-in link in chat; it opens Microsoft's sign-in
   page in your browser, which hands the sign-in back to the server through
-  your forwarded port 8766. The review app opens after you've signed in and
-  selected an agent.
+  local or forwarded port 8766. The server verifies the account there.
+  Cowork checks the result without asking you to connect again.
+- **Tool approvals.** For a preview, Cowork can pass your chosen environment
+  and agent IDs directly to the read-only tools. This doesn't change the
+  connection's saved target. The review summary doesn't stage an update.
+  [Cowork controls approval prompts](https://learn.microsoft.com/copilot/cowork/cowork-plugin-development#mcp-annotation-and-confirmation-management)
+  and may still ask, depending on policy. Setting a saved target, settling
+  or dismissing an earlier upgrade, and staging or applying an update when
+  available are writes. Where offered, **Approve** > **Approve & don't ask again**
+  covers [similar actions in this conversation](https://learn.microsoft.com/copilot/cowork/use-cowork#approve-actions).
+  It doesn't replace Microsoft sign-in or your explicit confirmation to
+  apply an upgrade or dismiss an unresolved result.
 - **Large previews and slow steps.** Cowork passes at most 64 KiB of a tool
   result to the app. A preview with conflicts is usually larger, so the app
   loads the review itself. A step that outlasts the server's tool budget
   (25 seconds by default) shows as still running. An apply that's still running
-  offers only **Check result**.
+  offers only **Check result**. If **Suggest with GitHub Copilot** exceeds the
+  budget, the editor polls for the draft in the same MCP session.
 
-Not verified yet: uploading and running the package in Cowork end to end. Don't
-distribute it as a supported Cowork plugin until that's verified.
+The browser tests simulate Cowork's widget bridge against the remote server.
+Uploading and running the package in Cowork end to end hasn't been verified.
+Don't distribute it as a supported Cowork plugin until that's verified.
 
 References: [GitHub plugin reference](https://docs.github.com/en/copilot/reference/plugin-and-marketplace-reference),
 [Copilot app customization](https://docs.github.com/en/copilot/how-tos/github-copilot-app/customize-github-copilot-app),

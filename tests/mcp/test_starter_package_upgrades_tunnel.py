@@ -39,12 +39,12 @@ def _ok(value: Any = None, code: int = 0, stderr: str = "") -> SimpleNamespace:
 
 @dataclass
 class FakeCli:
-    """Just enough of the devtunnel and gh CLIs, as their JSON output looked in a live run."""
+    """Just enough of the devtunnel CLI, as its JSON output looked in a live run. GitHub CLI is on the path, but
+    the provider must never ask it which account to use."""
 
     who: tuple[str, str] | None = ("github", "octo")
     after_login: tuple[str, str] | None = ("github", "octo")
     login_code: int = 0
-    gh_login: str | None = "octo"
     tunnels: list[str] = field(default_factory=lambda: [TUNNEL])
     ports: dict[int, dict[str, str]] = field(default_factory=dict)
     anonymous: set[int] = field(default_factory=set)
@@ -54,8 +54,7 @@ class FakeCli:
     def __call__(self, args: list[str], *, interactive: bool = False, timeout: float | None = None) -> Any:
         args = list(args)
         self.calls.append(args)
-        if args[0] == GH:
-            return _ok(f"{self.gh_login}\n") if self.gh_login else _ok(code=1, stderr="not logged in")
+        assert args[0] == CLI, f"unexpected command: {args}"
         rest = args[1:]
         if interactive:
             assert rest == ["user", "login", "--github"]
@@ -168,7 +167,7 @@ READY = ["Hosting port: 8765\n", f"Ready to accept connections for tunnel: {TUNN
 
 
 def make(cli: FakeCli, *, account: str | None = None, answer: bool = False, host: FakeHost | None = None,
-         installed: bool = True, gh: bool = True, **options: Any):
+         installed: bool = True, **options: Any):
     logs: list[str] = []
     questions: list[str] = []
     spawned: list[list[str]] = []
@@ -181,7 +180,7 @@ def make(cli: FakeCli, *, account: str | None = None, answer: bool = False, host
         spawned.append(list(args))
         return host or FakeHost(READY)
 
-    paths = {"devtunnel": CLI if installed else None, "gh": GH if gh else None}
+    paths = {"devtunnel": CLI if installed else None, "gh": GH}
     tunnel = DevTunnel(TunnelContext(log=logs.append, ask=ask, account=account), run=cli, spawn=spawn,
                        which=paths.get, label="ess-adk-test", **options)
     return tunnel, SimpleNamespace(logs=logs, questions=questions, spawned=spawned)
@@ -201,7 +200,8 @@ def test_a_cached_github_sign_in_reuses_the_tunnel_and_adds_one_port_that_keeps_
     assert cli.commands() == ["user show", "list --labels", "port list", "port create"]
     assert cli.ports == {8765: {"protocol": "http", "hostRequestHeader": "unchanged", "originRequestHeader": "unchanged"}}
     assert cli.anonymous == set() and seen.questions == [] and seen.spawned == []
-    assert "tunnel   Dev Tunnels is signed in as octo (GitHub)" in seen.logs
+    assert ("tunnel   Dev Tunnels is signed in as octo (GitHub). To use another GitHub account, start the server "
+            "with --tunnel-account <username>.") in seen.logs
     assert f"tunnel   using persistent tunnel {TUNNEL}" in seen.logs
     assert "signed in as octo on GitHub" in tunnel.summary and TUNNEL in tunnel.summary
 
@@ -245,40 +245,41 @@ def test_without_a_labelled_tunnel_one_is_created_and_then_reused():
     assert any("created persistent tunnel brave-owl-zz99yy8.usw2" in line for line in seen.logs)
 
 
-def test_the_expected_account_comes_from_the_flag_before_github_cli():
-    cli = FakeCli(who=("github", "Octo-Org"), gh_login="someone-else")
-    tunnel, _seen = make(cli, account="@octo-org")
+def test_a_named_account_is_matched_without_regard_to_case():
+    cli = FakeCli(who=("github", "Octo-Org"))
+    tunnel, seen = make(cli, account="@octo-org")
 
     tunnel.prepare(8765)
 
-    assert tunnel.account == "octo-org" and not any(call[0] == GH for call in cli.calls)
+    assert tunnel.account == "octo-org" and seen.questions == []
+    assert "tunnel   Dev Tunnels is signed in as octo-org (GitHub)." in seen.logs
 
 
-def test_without_github_cli_or_a_flag_the_server_asks_for_the_account():
-    tunnel, _seen = make(FakeCli(gh_login=None))
-    with pytest.raises(UpgradeError) as missing:
-        tunnel.prepare(8765)
-    assert missing.value.code == "tunnel_account_required" and "--tunnel-account" in missing.value.message
-
-    tunnel, _seen = make(FakeCli(), gh=False)
-    with pytest.raises(UpgradeError) as no_gh:
-        tunnel.prepare(8765)
-    assert no_gh.value.code == "tunnel_account_required"
-
+def test_a_named_account_must_be_a_github_username():
     tunnel, _seen = make(FakeCli(), account="not a login!")
     with pytest.raises(UpgradeError) as invalid:
         tunnel.prepare(8765)
     assert invalid.value.code == "invalid_setting"
 
 
-def test_signed_out_dev_tunnels_signs_in_with_github_in_the_browser():
-    cli = FakeCli(who=None)
+def test_signed_out_dev_tunnels_keeps_whichever_github_account_the_browser_signs_in_with():
+    cli = FakeCli(who=None, after_login=("github", "octo_contoso"))
     tunnel, seen = make(cli)
 
     tunnel.prepare(8765)
 
     assert [CLI, "user", "login", "--github"] in cli.calls
-    assert seen.questions == []
+    assert tunnel.account == "octo_contoso" and cli.who == ("github", "octo_contoso")
+    assert seen.questions == [] and "user logout" not in cli.commands()
+    assert any("sign in to Dev Tunnels with GitHub in the browser" in line for line in seen.logs)
+
+
+def test_a_named_account_is_asked_for_in_the_browser():
+    cli = FakeCli(who=None)
+    tunnel, seen = make(cli, account="octo")
+
+    tunnel.prepare(8765)
+
     assert any("sign in to Dev Tunnels as GitHub account octo in the browser" in line for line in seen.logs)
 
 
@@ -290,8 +291,8 @@ def test_another_account_is_replaced_only_when_the_maker_agrees():
         tunnel.prepare(8765)
 
     assert declined.value.code == "tunnel_account_mismatch" and "Nothing is published" in declined.value.message
-    assert seen.questions == ["Dev Tunnels is signed in as maker@contoso.com (Microsoft), not GitHub account octo. "
-                              "Sign it out and sign in as octo?"]
+    assert seen.questions == ["Dev Tunnels is signed in as maker@contoso.com (Microsoft), not a GitHub account. "
+                              "Sign it out and sign in with GitHub?"]
     assert cli.who == ("microsoft", "maker@contoso.com") and cli.commands() == ["user show"]
 
     agreed, _seen = make(cli, answer=True)
@@ -300,9 +301,21 @@ def test_another_account_is_replaced_only_when_the_maker_agrees():
     assert cli.who == ("github", "octo")
 
 
-def test_a_browser_sign_in_with_another_github_account_is_signed_out_again():
+def test_a_named_account_replaces_another_github_sign_in_only_when_the_maker_agrees():
+    cli = FakeCli(who=("github", "octo-personal"))
+    tunnel, seen = make(cli, account="octo", answer=False)
+
+    with pytest.raises(UpgradeError) as declined:
+        tunnel.prepare(8765)
+
+    assert declined.value.code == "tunnel_account_mismatch" and "--tunnel-account" in declined.value.message
+    assert seen.questions == ["Dev Tunnels is signed in as octo-personal (GitHub), not GitHub account octo. "
+                              "Sign it out and sign in as octo?"]
+
+
+def test_a_browser_sign_in_with_another_github_account_than_the_named_one_is_signed_out_again():
     cli = FakeCli(who=None, after_login=("github", "octo-personal"))
-    tunnel, _seen = make(cli)
+    tunnel, _seen = make(cli, account="octo")
 
     with pytest.raises(UpgradeError) as wrong:
         tunnel.prepare(8765)
@@ -311,6 +324,17 @@ def test_a_browser_sign_in_with_another_github_account_is_signed_out_again():
     assert "pass --tunnel-account octo-personal" in wrong.value.message
     assert cli.who is None and cli.commands()[-1] == "user logout"
     assert not any(call[1] in ("list", "create", "port") for call in cli.calls if call[0] == CLI)
+
+
+def test_a_browser_sign_in_that_isnt_github_publishes_nothing():
+    cli = FakeCli(who=None, after_login=("microsoft", "maker@contoso.com"))
+    tunnel, _seen = make(cli)
+
+    with pytest.raises(UpgradeError) as failed:
+        tunnel.prepare(8765)
+
+    assert failed.value.code == "tunnel_sign_in_failed"
+    assert cli.who is None and cli.commands() == ["user show", "user login", "user show", "user logout"]
 
 
 def test_an_unfinished_browser_sign_in_publishes_nothing():

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
+import threading
 from typing import Any
 
 from mcp.server.fastmcp.exceptions import ToolError
@@ -36,11 +37,14 @@ TOOLS = {
     "select_upgrade_agent": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "open_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "get_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
-    "review_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "review_starter_package_upgrade": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     "check_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "dismiss_starter_package_upgrade": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
 }
 APPLY_HINTS = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False}
+SUGGEST = "suggest_starter_package_merge"
+PARSE = "parse_starter_package_merge"
+SUGGEST_HINTS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
 
 
 class FakeService:
@@ -87,6 +91,20 @@ class FakeService:
         self._record("dismiss", confirmed)
         return {"status": "dismissed", "message": "Dismissed."}
 
+    def merge_document(self, session_id: str, selection_id: str) -> dict[str, Any]:
+        self._record("merge_document", session_id, selection_id)
+        return {"selectionId": selection_id}
+
+
+class FakeSuggestions:
+    def __init__(self) -> None:
+        self.documents: list[dict[str, Any]] = []
+
+    async def __call__(self, document: dict[str, Any], provider: Any) -> dict[str, Any]:
+        self.documents.append(document)
+        assert provider == "maker-provider"
+        return {"selectionId": document["selectionId"], "mergedContent": "Merged", "rationale": "", "unresolved": []}
+
 
 @pytest.fixture(autouse=True)
 def unbound(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -117,21 +135,40 @@ def with_apply() -> Any:
 def test_tools_share_one_surface_with_the_review_app() -> None:
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
 
-    assert set(tools) == set(TOOLS)
+    assert set(tools) == {*TOOLS, SUGGEST, PARSE}
+    assert tools[PARSE].meta["ui"]["visibility"] == ["app"]
+    assert tools[PARSE].annotations.readOnlyHint and tools[PARSE].annotations.idempotentHint
+    assert not tools[PARSE].annotations.openWorldHint and not tools[PARSE].annotations.destructiveHint
     for name, hints in TOOLS.items():
         assert tools[name].meta["ui"]["visibility"] == ["model", "app"]
         annotations = tools[name].annotations.model_dump()
         assert {key: annotations[key] for key in hints} == hints, name
         assert annotations["openWorldHint"] is False
+        assert annotations["title"] and "_" not in annotations["title"]
     assert tools["open_starter_package_upgrade"].meta["ui"]["resourceUri"] == server.APP_RESOURCE_URI
+    # Only the review app asks for AI suggestions; the model never sees the tool.
+    assert tools[SUGGEST].meta["ui"]["visibility"] == ["app"]
+    annotations = tools[SUGGEST].annotations.model_dump()
+    assert {key: annotations[key] for key in SUGGEST_HINTS} == SUGGEST_HINTS
+
+
+def test_ai_suggestions_can_be_turned_off(monkeypatch: pytest.MonkeyPatch, fake: FakeService) -> None:
+    monkeypatch.setenv("ESS_UPGRADE_AI_SUGGESTIONS", "0")
+    mcp = server.create_server()
+
+    assert SUGGEST not in {tool.name for tool in asyncio.run(mcp.list_tools())}
+    assert call("open_starter_package_upgrade").structuredContent["suggestionsAvailable"] is False
 
 
 def test_apply_is_offered_only_when_available_and_defaults_to_unconfirmed() -> None:
     tools = {tool.name: tool for tool in asyncio.run(with_apply().list_tools())}
 
-    assert set(tools) == {*TOOLS, "apply_starter_package_upgrade"}
+    assert set(tools) == {*TOOLS, SUGGEST, PARSE, "apply_starter_package_upgrade"}
     annotations = tools["apply_starter_package_upgrade"].annotations.model_dump()
     assert {key: annotations[key] for key in APPLY_HINTS} == APPLY_HINTS
+    review = tools["review_starter_package_upgrade"].annotations
+    assert review.readOnlyHint is False and review.idempotentHint is False
+    assert "Stage" in review.title
     for name in ("apply_starter_package_upgrade", "dismiss_starter_package_upgrade"):
         assert tools[name].inputSchema["properties"]["confirmed"]["default"] is False
     assert "apply_starter_package_upgrade" in with_apply().instructions
@@ -264,6 +301,47 @@ def test_unexpected_failures_hide_details(monkeypatch: pytest.MonkeyPatch) -> No
     assert result.isError
     assert result.structuredContent["error"]["code"] == "internal_error"
     assert "secret-value" not in result.content[0].text
+
+
+# ----- AI suggestions ----------------------------------------------------------
+
+SUGGESTION = {"sessionId": "session-1", "selectionId": "instructions:ess.gpt.default"}
+
+
+def test_suggestion_drafts_from_the_saved_item_and_saves_nothing(monkeypatch: pytest.MonkeyPatch, fake: FakeService) -> None:
+    drafts = FakeSuggestions()
+    monkeypatch.setattr(server.suggestions, "suggest_merge", drafts)
+    monkeypatch.setattr(server, "_suggestion_provider", "maker-provider")
+
+    result = call(SUGGEST, SUGGESTION)
+
+    assert not result.isError
+    assert result.structuredContent["mergedContent"] == "Merged"
+    assert fake.calls == [("merge_document", "session-1", SUGGESTION["selectionId"])]
+    assert drafts.documents == [{"selectionId": SUGGESTION["selectionId"]}]
+    assert "Nothing was saved or applied" in result.content[0].text
+
+
+@pytest.mark.parametrize("setting", ["disabled", "busy"])
+def test_suggestions_run_one_at_a_time_unless_turned_off(
+    monkeypatch: pytest.MonkeyPatch, fake: FakeService, setting: str,
+) -> None:
+    lock = threading.Lock()
+    monkeypatch.setattr(server, "_suggestion_lock", lock)
+    if setting == "disabled":
+        monkeypatch.setenv("ESS_UPGRADE_AI_SUGGESTIONS", "0")
+    else:
+        lock.acquire()
+
+    try:
+        result = asyncio.run(server.mcp.call_tool(SUGGEST, SUGGESTION))
+    finally:
+        if lock.locked():
+            lock.release()
+
+    assert result.isError
+    assert result.structuredContent["error"]["code"] == ("suggestion_busy" if setting == "busy" else "suggestion_unavailable")
+    assert fake.calls == []
 
 
 # ----- standalone binding ------------------------------------------------------

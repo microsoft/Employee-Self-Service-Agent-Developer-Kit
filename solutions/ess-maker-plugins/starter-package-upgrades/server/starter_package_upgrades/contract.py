@@ -13,6 +13,8 @@ from typing import Any, Mapping
 class ComponentType(str, Enum):
     TOPIC = "topic"
     AGENT_INSTRUCTIONS = "instructions"
+    # A review part of the agent's configuration conflict: its metadata.gptCapabilities.
+    AGENT_CAPABILITIES = "agentCapabilities"
     CONNECTION_REFERENCE = "connectionReference"
     ENVIRONMENT_VARIABLE_VALUE = "environmentVariable"
 

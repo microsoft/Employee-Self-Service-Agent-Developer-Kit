@@ -195,6 +195,27 @@ def test_extracted_zip_cli_runs_without_pythonpath_or_a_repository(tmp_path):
     assert not (installed / ".local").exists()
 
 
+def test_extracted_zip_can_edit_structured_instructions_without_an_adk_checkout(tmp_path):
+    _, installed = extract(tmp_path)
+    script = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from starter_package_upgrades.contract import parse_preview
+from starter_package_upgrades.documents import build_documents, parse_merge, public_document
+preview, live = json.load(sys.stdin)
+documents = build_documents(parse_preview(preview), live)
+doc = next(d for d in documents if d["kind"] == "instructions")
+text = public_document(doc)["template"]
+assert "{System.User.DisplayName}" in text
+assert parse_merge(doc, text) == doc["templateContent"]
+"""
+    result = subprocess.run(
+        [sys.executable, "-E", "-P", "-c", script, str(installed / "server")],
+        input=json.dumps([preview_payload(), live_components()]), cwd=tmp_path, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_extracted_zip_real_stdio_protocol_without_sign_in(tmp_path):
     _, installed = extract(tmp_path)
 
@@ -207,7 +228,9 @@ def test_extracted_zip_real_stdio_protocol_without_sign_in(tmp_path):
             await client.initialize()
             tools = await client.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert len(names) == 11 and "apply_starter_package_upgrade" not in names
+            assert len(names) == 13 and "apply_starter_package_upgrade" not in names
+            assert "parse_starter_package_merge" in names
+            assert "suggest_starter_package_merge" in names
             resource = (await client.list_resources()).resources[0]
             assert resource.mimeType == "text/html;profile=mcp-app"
             assert "<!doctype html>" in (await client.read_resource(resource.uri)).contents[0].text

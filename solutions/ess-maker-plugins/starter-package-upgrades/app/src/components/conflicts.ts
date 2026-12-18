@@ -1,13 +1,14 @@
-import type { Chunk } from "@codemirror/merge";
-import { EditorSelection, StateEffect, StateField, type Range, type Text } from "@codemirror/state";
+import { Chunk } from "@codemirror/merge";
+import { EditorSelection, StateEffect, StateField, Text, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 
-export type Tone = "unreviewed" | "maker" | "template" | "both" | "edited";
+export type Tone = "unreviewed" | "suggested" | "maker" | "template" | "both" | "edited";
 
-export const TONES: readonly Tone[] = ["unreviewed", "maker", "template", "both", "edited"];
+export const TONES: readonly Tone[] = ["unreviewed", "suggested", "maker", "template", "both", "edited"];
 
 export const TONE_LABELS: Record<Tone, string> = {
   unreviewed: "Not reviewed · your version",
+  suggested: "Suggested by GitHub Copilot · not reviewed",
   maker: "Your version",
   template: "Template version",
   both: "Both · yours, then template",
@@ -15,7 +16,8 @@ export const TONE_LABELS: Record<Tone, string> = {
 };
 
 export const LEGEND_LABELS: Record<Tone, string> = {
-  unreviewed: "Not reviewed", maker: "Your version", template: "Template version", both: "Both", edited: "Edited by hand",
+  unreviewed: "Not reviewed", suggested: "Suggested", maker: "Your version", template: "Template version", both: "Both",
+  edited: "Edited by hand",
 };
 
 export interface Conflict {
@@ -23,7 +25,8 @@ export interface Conflict {
   maker: string; template: string; both: string;
 }
 
-export interface Tracked { from: number; to: number; reviewed: boolean }
+/** Where a conflict sits in the merged result. A suggested conflict holds GitHub Copilot's text until the maker reviews it. */
+export interface Tracked { from: number; to: number; reviewed: boolean; suggested?: boolean }
 
 export interface MergeMarks { tracked: readonly Tracked[]; active: number; decorations: DecorationSet }
 
@@ -36,11 +39,34 @@ export function conflictsFrom(chunks: readonly Chunk[], maker: string, template:
   });
 }
 
-export function toneOf(text: string, conflict: Conflict, reviewed: boolean): Tone {
-  if (!reviewed) return "unreviewed";
+export function toneOf(text: string, conflict: Conflict, reviewed: boolean, suggested = false): Tone {
+  if (!reviewed) return suggested && text !== conflict.maker ? "suggested" : "unreviewed";
   if (text === conflict.maker) return "maker";
   if (text === conflict.template) return "template";
   return text === conflict.both ? "both" : "edited";
+}
+
+/**
+ * GitHub Copilot's text for each conflict: the draft's line changes that fall inside a conflict, applied to the
+ * maker's text there. Changes anywhere else are counted and dropped, so a draft can't change what isn't highlighted.
+ */
+export function suggestedConflicts(maker: string, draft: string, conflicts: readonly Conflict[]):
+  { texts: string[]; ignored: number } {
+  const changes = Chunk.build(Text.of(maker.split("\n")), Text.of(draft.split("\n")));
+  const end = (position: number) => Math.min(position, maker.length);
+  const owned = changes.map(change => conflicts.findIndex(conflict => change.fromA === change.toA
+    ? change.fromA >= conflict.fromA && change.fromA <= conflict.toA
+    : change.fromA >= conflict.fromA && change.toA <= conflict.toA));
+  const texts = conflicts.map((conflict, index) => {
+    let text = "", position = conflict.fromA;
+    changes.forEach((change, at) => {
+      if (owned[at] !== index) return;
+      text += maker.slice(position, end(change.fromA)) + draft.slice(change.fromB, Math.min(change.toB, draft.length));
+      position = end(change.toA);
+    });
+    return text + maker.slice(position, end(conflict.toA));
+  });
+  return { texts, ignored: owned.filter(index => index < 0).length };
 }
 
 // ----- scrolling -------------------------------------------------------------
@@ -102,6 +128,8 @@ export const activeSpan = StateField.define<DecorationSet>({
 
 export const setActive = StateEffect.define<number>();
 export const markReviewed = StateEffect.define<number>();
+/** The conflicts a GitHub Copilot draft just filled. */
+export const markSuggested = StateEffect.define<readonly number[]>();
 
 /** A chip above each conflict in the merged result. Selecting it places the caret in that conflict. */
 class ConflictHeader extends WidgetType {
@@ -140,7 +168,7 @@ class ConflictHeader extends WidgetType {
 function marksFor(doc: Text, conflicts: readonly Conflict[], tracked: readonly Tracked[], active: number): MergeMarks {
   const decorations: Range<Decoration>[] = [];
   tracked.forEach((range, index) => {
-    const tone = toneOf(doc.sliceString(range.from, range.to), conflicts[index], range.reviewed);
+    const tone = toneOf(doc.sliceString(range.from, range.to), conflicts[index], range.reviewed, range.suggested);
     const current = index === active ? " cm-conflict-active" : "";
     const empty = range.to <= range.from;
     const first = doc.lineAt(range.from);
@@ -169,11 +197,14 @@ export function trackConflicts(conflicts: readonly Conflict[], initial: readonly
           }));
         }
         tracked = tracked.map((range, index) => ({ from: tr.changes.mapPos(range.from, -1),
-          to: tr.changes.mapPos(range.to, 1), reviewed: range.reviewed || edited.has(index) }));
+          to: tr.changes.mapPos(range.to, 1), reviewed: range.reviewed || edited.has(index), suggested: range.suggested }));
       }
       for (const effect of tr.effects) {
         if (effect.is(setActive)) active = effect.value;
         if (effect.is(markReviewed)) tracked = tracked.map((range, index) => index === effect.value ? { ...range, reviewed: true } : range);
+        if (effect.is(markSuggested)) {
+          tracked = tracked.map((range, index) => effect.value.includes(index) ? { ...range, suggested: true } : range);
+        }
       }
       return tracked === value.tracked && active === value.active ? value : marksFor(tr.state.doc, conflicts, tracked, active);
     },

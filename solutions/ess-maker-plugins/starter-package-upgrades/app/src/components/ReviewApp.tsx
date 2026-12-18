@@ -7,13 +7,13 @@ import {
 import { m365DarkTheme, m365LightTheme } from "@fluentui-copilot/tokens";
 import {
   ArrowLeft20Regular, ArrowRight20Regular, Checkmark16Regular, ChevronRight20Regular, Dismiss20Regular,
-  FullScreenMaximize20Regular, FullScreenMinimize20Regular,
+  FullScreenMaximize20Regular, FullScreenMinimize20Regular, Sparkle16Regular,
 } from "@fluentui/react-icons";
 import type { HostController } from "../host/controller";
 import { IN_FLIGHT_STATUSES, NEW_REVIEW_CODES, UNCERTAIN_STATUSES } from "../model/codes";
 import { ERROR_MESSAGES, ERROR_TITLES, errorMessage, errorRecovery } from "../model/constants";
-import { componentGroup, itemName, type ReviewStore } from "../model/store";
-import type { Item, ItemCheck, Resolution, ReviewState, Upgrade, UpgradeError, UpgradeResult } from "../model/types";
+import { componentGroup, entryName, itemName, soleSetting, type ReviewStore } from "../model/store";
+import type { Item, ItemCheck, Resolution, ReviewState, Suggestion, Upgrade, UpgradeError, UpgradeResult } from "../model/types";
 import { useAppStyles } from "../styles";
 
 const MergeEditor = lazy(() => import("./MergeEditor").then(module => ({ default: module.MergeEditor })));
@@ -231,32 +231,73 @@ function statusText(state: ReviewState, entry: Item): string {
   return "No version selected";
 }
 
-function ConflictBrowser({ state, store, fromSummary = false }: Props & { fromSummary?: boolean }) {
+function ConflictBrowser({ state, store, host, fromSummary = false }: Props & { fromSummary?: boolean }) {
   const groups = groupsOf(state);
   const selected = state.group && groups.has(state.group) ? state.group : groups.keys().next().value || "";
-  return <div className="conflict-browser"><GroupNav state={state} selected={selected} onSelect={group => store.setGroup(group)} />
-    <ul className="component-rows" aria-label={selected}>{(groups.get(selected) || []).map(index => {
-      const entry = state.entries[index];
-      return <li key={entry.selectionId}><Button appearance="subtle" type="button" id={`item-${index}`}
-        disabled={state.busy} onClick={() => store.selectEntry(index, fromSummary)}>
-        <span className="row-text"><span className="row-title">{itemName(entry)}</span>
-          <span className="row-status">{statusText(state, entry)}</span></span><ChevronRight20Regular className="icon" />
-      </Button></li>;
-    })}</ul>
+  const sole = soleSetting(state.entries, selected);
+  return <div className={sole === null ? "conflict-browser" : "conflict-browser has-detail"}>
+    <GroupNav state={state} selected={selected} onSelect={group => store.setGroup(group)} />
+    {sole !== null ? <SettingDetail state={state} store={store} host={host} index={sole} fromSummary={fromSummary} />
+      : <ul className="component-rows" aria-label={selected}>{(groups.get(selected) || []).map(index => {
+        const entry = state.entries[index];
+        return <li key={entry.selectionId}><Button appearance="subtle" type="button" id={`item-${index}`}
+          disabled={state.busy} onClick={() => store.selectEntry(index, fromSummary)}>
+          <span className="row-text"><span className="row-title">{entryName(entry)}</span>
+            <span className="row-status">{statusText(state, entry)}</span></span><ChevronRight20Regular className="icon" />
+        </Button></li>;
+      })}</ul>}
   </div>;
 }
 
-function Choices({ state, store, entry }: { state: ReviewState; store: ReviewStore; entry: Item }) {
+/** An agent setting has one item, so its group shows the comparison itself and records a choice as it's made. */
+function SettingDetail({ state, store, host, index, fromSummary }: Props & { index: number; fromSummary: boolean }) {
+  const entry = state.entries[index];
+  return <section className="detail" aria-labelledby="setting-heading"><div className="detail-header">
+    <span className="row-text setting-title"><Text as="h2" size={400} weight="semibold" id="setting-heading">{entryName(entry)}</Text>
+      <span className="row-status" id="setting-status">{statusText(state, entry)}</span></span>
+    <Choices state={state} entry={entry} choice={state.decisions.get(entry.selectionId)}
+      onPick={resolution => void store.decide(index, resolution, fromSummary)} />
+  </div>
+    <ComparisonContent state={state} host={host} entry={entry} onMerge={() => store.openMerge(index, fromSummary)} />
+  </section>;
+}
+
+function Choices({ state, entry, choice, onPick }: {
+  state: ReviewState; entry: Item; choice?: Resolution; onPick: (resolution: Resolution) => void;
+}) {
   const styles = useReviewStyles();
-  const choice = state.pendingChoices.get(entry.selectionId) || state.decisions.get(entry.selectionId);
   const options: [Resolution, string][] = [["KeepMaker", "Keep your version"], ["TakeTemplate", "Use template version"]];
-  return <div className="choice-actions" role="group" aria-label={`Version to use for ${itemName(entry)}`}>
+  return <div className="choice-actions" role="group" aria-label={`Version to use for ${entryName(entry)}`}>
     {options.map(([resolution, label]) => <Button key={resolution} appearance="secondary"
       className={mergeClasses("chip", choice === resolution && styles.selected)}
       type="button" id={`pick-${resolution}`} aria-pressed={choice === resolution} disabled={state.busy}
-      icon={choice === resolution ? <Checkmark16Regular /> : undefined} onClick={() => store.choose(resolution)}>
+      icon={choice === resolution ? <Checkmark16Regular /> : undefined} onClick={() => onPick(resolution)}>
       {label}</Button>)}
   </div>;
+}
+
+function ComparisonContent({ state, host, entry, onMerge, merged = false }: {
+  state: ReviewState; host: HostController; entry: Item; onMerge: () => void; merged?: boolean;
+}) {
+  const view = useSyncExternalStore(host.subscribe, host.getSnapshot);
+  return <>
+    {entry.mergeable && <div className="actions">
+      {merged && state.decisions.get(entry.selectionId) === "UseCustom" && <span className="small">Merged version selected</span>}
+      <Action disabled={state.busy} onClick={onMerge}>
+        {state.mergedContents.has(entry.selectionId) ? "Edit merged version" : "Open merge editor"}
+      </Action>
+    </div>}
+    {entry.message && <p className="small muted">{entry.message}</p>}
+    {entry.templateDeleted && <Notice tone="warning" title="The template removes this item"><p>Using the template version deletes it from your agent, including anything nested under it.</p></Notice>}
+    {(entry.maker == null || (entry.template == null && !entry.templateDeleted)) &&
+      <Notice tone="info" title={ERROR_TITLES.comparison}><p>{entry.reasonMessage || ERROR_MESSAGES.comparison_unavailable}</p></Notice>}
+    {entry.maker != null && (entry.template != null || entry.templateDeleted) &&
+      <ComparisonBoundary key={entry.selectionId}>
+        <Suspense fallback={<div id="merge-host" className="merge-host"><Spinner label="Loading comparison" /></div>}>
+          <MergeEditor entry={entry} narrow={view.narrow} dark={view.dark} target={versionText(state.view?.upgrade, "target")} />
+        </Suspense>
+      </ComparisonBoundary>}
+  </>;
 }
 
 function Available({ state, store, host }: Props) {
@@ -307,7 +348,6 @@ function Review({ state, store, host }: Props) {
 
 function Comparison({ state, store, host }: Props) {
   const entry = state.entries[state.index];
-  const view = useSyncExternalStore(host.subscribe, host.getSnapshot);
   if (!entry) return null;
   const choice = state.pendingChoices.get(entry.selectionId) || state.decisions.get(entry.selectionId);
   return <><Header state={state} host={host} title="Review conflicts before updating" />
@@ -317,29 +357,15 @@ function Comparison({ state, store, host }: Props) {
       <div className="component-picker"><Label htmlFor="pick-component">Component</Label>
         <Select id="pick-component" disabled={state.busy} value={String(state.index)}
           onChange={event => store.selectEntry(Number(event.target.value))}>
-          {state.entries.map((item, index) => <option key={item.selectionId} value={index}>{itemName(item)} · {statusText(state, item)}</option>)}
+          {state.entries.map((item, index) => <option key={item.selectionId} value={index}>{entryName(item)} · {statusText(state, item)}</option>)}
         </Select></div></aside>
       <section className="detail" aria-labelledby="detail-heading"><div className="detail-header">
         <Button className="icon-button" appearance="subtle" type="button" id="back-to-list" aria-label="Back to the list"
           title="Back to the list" disabled={state.busy} icon={<ArrowLeft20Regular />} onClick={() => store.leaveComparison()} />
-        <Text as="h2" size={400} weight="semibold" id="detail-heading" tabIndex={-1}>{itemName(entry)}</Text><Choices state={state} store={store} entry={entry} />
+        <Text as="h2" size={400} weight="semibold" id="detail-heading" tabIndex={-1}>{entryName(entry)}</Text>
+        <Choices state={state} entry={entry} choice={choice} onPick={resolution => store.choose(resolution)} />
       </div>
-        {entry.mergeable && <div className="actions">
-          {state.decisions.get(entry.selectionId) === "UseCustom" && <span className="small">Merged version selected</span>}
-          <Action disabled={state.busy} onClick={() => store.beginMerge()}>
-            {state.mergedContents.has(entry.selectionId) ? "Edit merged version" : "Open merge editor"}
-          </Action>
-        </div>}
-        {entry.message && <p className="small muted">{entry.message}</p>}
-        {entry.templateDeleted && <Notice tone="warning" title="The template removes this item"><p>Using the template version deletes it from your agent, including anything nested under it.</p></Notice>}
-        {(entry.maker == null || (entry.template == null && !entry.templateDeleted)) &&
-          <Notice tone="info" title={ERROR_TITLES.comparison}><p>{entry.reasonMessage || ERROR_MESSAGES.comparison_unavailable}</p></Notice>}
-        {entry.maker != null && (entry.template != null || entry.templateDeleted) &&
-          <ComparisonBoundary key={entry.selectionId}>
-            <Suspense fallback={<div id="merge-host" className="merge-host"><Spinner label="Loading comparison" /></div>}>
-              <MergeEditor entry={entry} narrow={view.narrow} dark={view.dark} target={versionText(state.view?.upgrade, "target")} />
-            </Suspense>
-          </ComparisonBoundary>}
+        <ComparisonContent state={state} host={host} entry={entry} merged onMerge={() => store.beginMerge()} />
       </section></div>
     <Footer><Action disabled={state.busy} onClick={() => store.leaveComparison()}>Cancel</Action>
       <Action primary disabled={state.busy || !choice} onClick={() => void store.confirmChoice()}>Confirm choice</Action></Footer></>;
@@ -350,15 +376,44 @@ function CustomMerge({ state, store, host }: Props) {
   const view = useSyncExternalStore(host.subscribe, host.getSnapshot);
   const [ready, setReady] = useState(false);
   if (!entry || state.mergeDraft === null) return null;
-  return <><Header state={state} host={host} title={`Merge ${itemName(entry)}`} />
+  const suggestion = state.suggestion?.selectionId === entry.selectionId ? state.suggestion : null;
+  return <><Header state={state} host={host} title={`Merge ${entryName(entry)}`} />
     <p className="lead">For each highlighted conflict, keep your version, use the template version, or keep both. Edit the merged result below as needed.</p>
+    {state.view?.suggestionsAvailable === true && <SuggestPanel state={state} store={store} ready={ready} />}
+    {state.suggestionError && <Notice tone={state.suggestionError.info ? "info" : "danger"}
+      title={state.suggestionError.info ? ERROR_TITLES.suggestionPending : ERROR_TITLES.suggestion}>
+      <p>{errorMessage(state.suggestionError)}</p></Notice>}
+    {suggestion?.filled !== undefined && <SuggestionNotice suggestion={suggestion} />}
     {state.mergeError && <Notice tone="danger" title={ERROR_TITLES.merge}><p>{state.mergeError}</p></Notice>}
     <ComparisonBoundary key={entry.selectionId} onError={() => setReady(false)}><Suspense fallback={<Spinner label="Loading merge editor" />}>
       <CustomMergeEditor entry={entry} value={state.mergeDraft} dark={view.dark}
-        target={versionText(state.view?.upgrade, "target")} onChange={text => store.editMerge(text)} onReady={setReady} />
+        target={versionText(state.view?.upgrade, "target")} onChange={text => store.editMerge(text)} onReady={setReady}
+        suggestion={suggestion} onSuggestion={(id, filled, ignored) => store.suggestionApplied(id, filled, ignored)} />
     </Suspense></ComparisonBoundary>
     <Footer><Action disabled={state.busy} onClick={() => store.cancelMerge()}>Cancel</Action>
-      <Action primary disabled={state.busy || !ready} onClick={() => void store.confirmMerged()}>Use merged version</Action></Footer></>;
+      <Action primary disabled={state.busy || state.checkingMerge || state.suggesting || !ready}
+        onClick={() => void store.confirmMerged()}>{state.checkingMerge ? "Checking merged version…" : "Use merged version"}</Action></Footer></>;
+}
+
+function SuggestPanel({ state, store, ready }: { state: ReviewState; store: ReviewStore; ready: boolean }) {
+  return <div className="suggest" role="group" aria-labelledby="suggest-note">
+    <Button appearance="secondary" type="button" id="suggest-merge" icon={state.suggesting ? <Spinner size="extra-tiny" /> : <Sparkle16Regular />}
+      disabled={state.busy || state.suggesting || !ready || !store.canSuggest()} aria-describedby="suggest-note"
+      onClick={() => void store.suggestMerge()}>
+      {state.suggesting ? "GitHub Copilot is drafting…" : "Suggest with GitHub Copilot"}</Button>
+    <p className="small muted" id="suggest-note">Sends both versions of this item to GitHub Copilot. Usage counts toward the account signed in to Copilot CLI on the server. Only unreviewed conflicts are filled. Review the draft before using it.</p>
+  </div>;
+}
+
+function SuggestionNotice({ suggestion }: { suggestion: Suggestion }) {
+  const filled = suggestion.filled || 0, ignored = suggestion.ignored || 0;
+  const title = filled ? `GitHub Copilot filled ${plural(filled, "conflict")}` : "GitHub Copilot didn't change any unreviewed conflict";
+  return <Notice tone="info" title={title}>
+    {suggestion.rationale && <p>{suggestion.rationale}</p>}
+    {suggestion.unresolved.length > 0 && <><p>Needs your judgment:</p><ul>{suggestion.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+    {ignored > 0 && <p>{`It also suggested ${plural(ignored, "change")} outside the conflicts. ${ignored === 1 ? "That change wasn't" : "Those changes weren't"} applied.`}</p>}
+    <p className="small muted">{`Suggested conflicts stay marked until you review them. Undo removes the suggestion.${suggestion.account ? ` Drafted with GitHub account ${suggestion.account}.` : ""}`}</p>
+  </Notice>;
 }
 
 function formatRemaining(seconds: number): string {

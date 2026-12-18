@@ -1,19 +1,22 @@
 import type { App } from "@modelcontextprotocol/ext-apps";
 import { EXTERNAL_ACTION_CODES, NEW_REVIEW_CODES, NOT_APPLIED_CODES, UNCERTAIN_STATUSES } from "./codes";
 import { ERROR_MESSAGES, errorMessage } from "./constants";
-import { canMerge, mergedText, mergeSources, parseMerged, projectDocument } from "./projection";
+import { canMerge, plainInstructions, projectDocument } from "./projection";
 import { callTool, parseResult, TOOLS } from "./protocol";
 import { ComponentType, isSupportedComponentType } from "./types";
 import type { Attempt, Item, Resolution, Review, ReviewState, ReviewView, UpgradeError, UpgradeResult } from "./types";
 
 const LONG_TIMEOUT = 10 * 60 * 1000;
 const SHORT_TIMEOUT = 2 * 60 * 1000;
+const SUGGEST_TIMEOUT = 3 * 60 * 1000;
 const COMPONENT_LABELS: Record<ComponentType, string> = {
   [ComponentType.Topic]: "Topics",
   [ComponentType.AgentInstructions]: "Instructions",
+  [ComponentType.AgentCapabilities]: "Agent capabilities",
   [ComponentType.ConnectionReference]: "Connection references",
   [ComponentType.EnvironmentVariableValue]: "Environment variables",
 };
+const RESET_MERGE = { checkingMerge: false, suggestion: null, suggesting: false, suggestionError: null } as const;
 
 function isView(value: unknown): value is ReviewView {
   if (!value || typeof value !== "object" || !("upgrade" in value) ||
@@ -36,10 +39,30 @@ export function componentGroup(item: Item): string {
   const labels: Record<string, string> = {
     DialogComponent: COMPONENT_LABELS[ComponentType.Topic],
     GptComponent: COMPONENT_LABELS[ComponentType.AgentInstructions],
+    agentConfiguration: COMPONENT_LABELS[ComponentType.AgentInstructions],
     connection: COMPONENT_LABELS[ComponentType.ConnectionReference], skill: "Skills", fileAttachment: "Files",
     knowledgeSource: "Knowledge sources",
   };
   return labels[kind] || item.componentKind || item.category || "Components";
+}
+
+const AGENT_SETTINGS = new Set([
+  COMPONENT_LABELS[ComponentType.AgentInstructions], COMPONENT_LABELS[ComponentType.AgentCapabilities],
+]);
+
+/** Instructions and capabilities belong to the agent itself, so they're named for what they are, not for the agent. */
+export function isAgentSetting(item: Item): boolean {
+  return AGENT_SETTINGS.has(componentGroup(item));
+}
+
+export function entryName(item: Item): string {
+  return isAgentSetting(item) ? componentGroup(item) : itemName(item);
+}
+
+/** The entry a group shows in place of its list: its only entry, when that entry is an agent setting. */
+export function soleSetting(entries: Item[], group: string): number | null {
+  const indices = entries.flatMap((entry, index) => componentGroup(entry) === group ? [index] : []);
+  return indices.length === 1 && isAgentSetting(entries[indices[0]]) ? indices[0] : null;
 }
 
 function resultContext(result: UpgradeResult): string {
@@ -54,7 +77,7 @@ function resultContext(result: UpgradeResult): string {
 export class ReviewStore {
   private state: ReviewState = {
     screen: "loading", view: null, entries: [], decisions: new Map(), pendingChoices: new Map(),
-    mergedContents: new Map(), mergeDraft: null, mergeError: null,
+    mergedContents: new Map(), mergeDraft: null, mergeError: null, ...RESET_MERGE,
     index: 0, group: null, fromSummary: false, collapsed: false, review: null, expiresAt: 0,
     reviewExpired: false, reviewError: null, result: null, attempt: null, error: null,
     errorContext: null, actionError: null, dismissChecked: false, loadHint: false,
@@ -62,6 +85,8 @@ export class ReviewStore {
   };
   private listeners = new Set<() => void>();
   private loadHintTimer: number | undefined;
+  private suggestionCount = 0;
+  private mergeCheck = 0;
 
   constructor(private readonly app: App, private readonly announce: (message: string) => void) {}
 
@@ -92,11 +117,12 @@ export class ReviewStore {
         templateDeleted: ["DeletedInPackage", "DeletesNestedContent"].includes(item.conflictType || ""),
         reasonMessage: ERROR_MESSAGES.comparison_unavailable,
       };
-      return { ...item, ...(doc ? { ...doc, ...projectDocument(doc) } : fallback), mergeable: doc ? canMerge(doc) : false };
+      const entry = { ...item, ...(doc ? { ...doc, ...projectDocument(doc) } : fallback) };
+      return { ...entry, mergeable: canMerge(entry) };
     });
     return {
       view, entries, group: null, fromSummary: false, decisions: new Map(), pendingChoices: new Map(),
-      mergedContents: new Map(), mergeDraft: null, mergeError: null,
+      mergedContents: new Map(), mergeDraft: null, mergeError: null, ...RESET_MERGE,
       index: 0, review: null, reviewError: null, result: null, attempt: null, actionError: null,
       dismissChecked: false,
     };
@@ -154,6 +180,8 @@ export class ReviewStore {
 
   dispose(): void {
     window.clearTimeout(this.loadHintTimer);
+    this.suggestionCount++;
+    this.mergeCheck++;
   }
 
   private showError(error: UpgradeError, errorContext: string | null): void {
@@ -185,7 +213,7 @@ export class ReviewStore {
     this.update({
       refreshingStale: stale, error: null, review: null, view: null, entries: [],
       decisions: new Map(), pendingChoices: new Map(), loadHint: false, screen: "refreshing",
-      mergedContents: new Map(), mergeDraft: null, mergeError: null,
+      mergedContents: new Map(), mergeDraft: null, mergeError: null, ...RESET_MERGE,
     });
     const parsed = await callTool(this.app, TOOLS.open, {}, LONG_TIMEOUT);
     if (!parsed.ok) {
@@ -203,7 +231,7 @@ export class ReviewStore {
     const decisions = this.state.entries.map(entry => ({
       selectionId: entry.selectionId, resolution: this.state.decisions.get(entry.selectionId),
       ...(this.state.decisions.get(entry.selectionId) === "UseCustom"
-        ? { mergedContent: this.state.mergedContents.get(entry.selectionId) } : {}),
+        ? { mergedContent: this.state.mergedContents.get(entry.selectionId)?.content } : {}),
     }));
     this.update({ busy: true });
     const parsed = await callTool(this.app, TOOLS.review, { sessionId: view.sessionId, decisions }, SHORT_TIMEOUT);
@@ -319,7 +347,29 @@ export class ReviewStore {
   selectEntry(index: number, fromSummary = this.state.fromSummary): void {
     const entry = this.state.entries[index];
     if (!entry) return;
-    this.update({ index, fromSummary, group: componentGroup(entry), screen: "editor" });
+    const group = componentGroup(entry);
+    const inline = soleSetting(this.state.entries, group) === index;
+    this.update({ index, fromSummary, group, screen: inline ? this.listScreen(fromSummary) : "editor" });
+  }
+
+  /** Records a choice made where the list would be; that view has no separate confirm step. */
+  async decide(index: number, resolution: Resolution, fromSummary: boolean): Promise<void> {
+    const entry = this.state.entries[index];
+    if (!entry || this.state.busy) return;
+    const pendingChoices = new Map(this.state.pendingChoices).set(entry.selectionId, resolution);
+    this.update({ index, fromSummary, group: componentGroup(entry), pendingChoices });
+    await this.confirmChoice();
+  }
+
+  openMerge(index: number, fromSummary: boolean): void {
+    const entry = this.state.entries[index];
+    if (!entry) return;
+    this.update({ index, fromSummary, group: componentGroup(entry) });
+    this.beginMerge();
+  }
+
+  private listScreen(fromSummary = this.state.fromSummary): ReviewState["screen"] {
+    return fromSummary && this.state.review ? "confirm" : "review";
   }
 
   choose(resolution: Resolution): void {
@@ -336,32 +386,104 @@ export class ReviewStore {
       this.announce(ERROR_MESSAGES.merge_unsupported);
       return;
     }
-    const content = this.state.mergedContents.get(entry.selectionId);
-    this.update({ screen: "merge", mergeError: null,
-      mergeDraft: content === undefined ? mergeSources(entry).maker : mergedText(entry, content) });
+    this.update({ screen: "merge", mergeError: null, ...RESET_MERGE,
+      mergeDraft: this.state.mergedContents.get(entry.selectionId)?.text ?? entry.maker });
   }
 
-  editMerge(text: string): void { this.update({ mergeDraft: text, mergeError: null }); }
+  editMerge(text: string): void { this.update({ mergeDraft: text, mergeError: null, checkingMerge: false }); }
 
-  cancelMerge(): void { this.update({ screen: "editor", mergeDraft: null, mergeError: null }); }
+  cancelMerge(): void {
+    const entry = this.state.entries[this.state.index];
+    const inline = Boolean(entry) && soleSetting(this.state.entries, componentGroup(entry)) === this.state.index;
+    this.update({ screen: inline ? this.listScreen() : "editor", mergeDraft: null, mergeError: null, ...RESET_MERGE });
+  }
+
+  canSuggest(): boolean {
+    const entry = this.state.entries[this.state.index];
+    if (!entry || !canMerge(entry) || this.state.view?.suggestionsAvailable !== true || !this.canCallTools()) return false;
+    return !this.state.checkingMerge && entry.maker !== entry.template;
+  }
+
+  /** Ask GitHub Copilot for a draft. The merge editor fills only conflicts the maker hasn't reviewed. */
+  async suggestMerge(): Promise<void> {
+    const entry = this.state.entries[this.state.index], view = this.state.view;
+    if (!entry || !view || this.state.suggesting || !this.canSuggest()) return;
+    // Closing and reopening the same conflict can leave an older call in flight.
+    const id = ++this.suggestionCount;
+    const current = () => this.state.suggesting && this.suggestionCount === id &&
+      this.state.screen === "merge" && this.state.entries[this.state.index] === entry;
+    this.update({ suggesting: true, suggestionError: null, mergeError: null });
+    this.announce("GitHub Copilot is drafting a merged version.");
+    const parsed = await callTool(this.app, TOOLS.suggest,
+      { sessionId: view.sessionId, selectionId: entry.selectionId }, SUGGEST_TIMEOUT, current);
+    if (!current()) return;
+    if (!parsed.ok) {
+      const error = parsed.error as UpgradeError;
+      this.update({ suggesting: false, suggestionError: error });
+      this.announce(errorMessage(error));
+      return;
+    }
+    const data = parsed.data;
+    if (data.status === "still_working") {
+      // Serve mode keeps drafting; the same request picks the suggestion up once it's ready.
+      const error = { code: "suggestion_pending", message: ERROR_MESSAGES.suggestion_pending, info: true };
+      this.update({ suggesting: false, suggestionError: error });
+      this.announce(error.message);
+      return;
+    }
+    const text = data.mergedText;
+    if (typeof text !== "string" || data.selectionId !== entry.selectionId) {
+      const error = { code: "suggestion_unreadable", message: ERROR_MESSAGES.suggestion_unreadable };
+      this.update({ suggesting: false, suggestionError: error });
+      this.announce(error.message);
+      return;
+    }
+    const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+    this.update({ suggesting: false, suggestion: {
+      id, selectionId: entry.selectionId, text,
+      rationale: typeof data.rationale === "string" ? data.rationale : "", unresolved: strings(data.unresolved),
+      account: typeof data.account === "string" ? data.account : null,
+    } });
+  }
+
+  /** The merge editor reports how much of the draft it used. */
+  suggestionApplied(id: number, filled: number, ignored: number): void {
+    const suggestion = this.state.suggestion;
+    if (!suggestion || suggestion.id !== id) return;
+    this.update({ suggestion: { ...suggestion, filled, ignored } });
+    this.announce(filled
+      ? `GitHub Copilot filled ${filled} ${filled === 1 ? "conflict" : "conflicts"}. Review each one before using the merged version.`
+      : "GitHub Copilot's suggestion didn't change any conflict you haven't reviewed.");
+  }
 
   async confirmMerged(): Promise<void> {
     const entry = this.state.entries[this.state.index];
-    if (!entry || this.state.mergeDraft === null) return;
-    let content: unknown;
-    try {
-      content = parseMerged(entry, this.state.mergeDraft);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ERROR_MESSAGES.merge_invalid;
-      this.update({ mergeError: message });
-      this.announce(message);
-      return;
+    const { view, mergeDraft: text } = this.state;
+    if (!view || !entry || !canMerge(entry) || text === null || this.state.checkingMerge || this.state.suggesting) return;
+    let content: unknown = text;
+    if (!plainInstructions(entry)) {
+      const id = ++this.mergeCheck;
+      const current = () => this.state.checkingMerge && this.mergeCheck === id && this.state.screen === "merge" &&
+        this.state.entries[this.state.index] === entry && this.state.mergeDraft === text;
+      this.update({ checkingMerge: true, mergeError: null });
+      const parsed = await callTool(this.app, TOOLS.parse,
+        { sessionId: view.sessionId, selectionId: entry.selectionId, text }, SHORT_TIMEOUT, current);
+      if (!current()) return;
+      content = parsed.ok ? parsed.data.mergedContent : null;
+      if (!parsed.ok || parsed.data.selectionId !== entry.selectionId ||
+          !content || typeof content !== "object" || Array.isArray(content)) {
+        const message = !parsed.ok ? errorMessage(parsed.error) :
+          parsed.data.status === "still_working" ? ERROR_MESSAGES.merge_pending : ERROR_MESSAGES.merge_invalid;
+        this.update({ checkingMerge: false, mergeError: message });
+        this.announce(message);
+        return;
+      }
     }
     this.choose("UseCustom");
-    await this.confirmChoice(content);
+    await this.confirmChoice({ text, content });
   }
 
-  async confirmChoice(mergedContent?: unknown): Promise<void> {
+  async confirmChoice(mergedContent?: { text: string; content: unknown }): Promise<void> {
     const entry = this.state.entries[this.state.index];
     if (!entry) return;
     const choice = this.state.pendingChoices.get(entry.selectionId) || this.state.decisions.get(entry.selectionId);
@@ -374,14 +496,14 @@ export class ReviewStore {
     const pendingChoices = new Map(this.state.pendingChoices);
     pendingChoices.delete(entry.selectionId);
     const fromSummary = this.state.fromSummary && Boolean(this.state.review);
-    this.update({ decisions, pendingChoices, mergedContents, mergeDraft: null, mergeError: null,
+    this.update({ decisions, pendingChoices, mergedContents, mergeDraft: null, mergeError: null, ...RESET_MERGE,
       reviewError: null, ...(changed ? { review: null } : {}),
       ...(fromSummary && changed ? { screen: "review" } : {}) });
     if (fromSummary && changed) await this.submitReview();
     else this.update({ screen: fromSummary ? "confirm" : "review", ...(fromSummary ? {} : { review: null }) });
     const label = choice === "UseCustom" ? "Merged version" : choice === "KeepMaker" ? "Your version"
       : entry.templateDeleted ? "Template version (removes it)" : "Template version";
-    this.announce(`${itemName(entry)}: ${label} selected.`);
+    this.announce(`${entryName(entry)}: ${label} selected.`);
   }
 
   leaveComparison(group?: string): void {

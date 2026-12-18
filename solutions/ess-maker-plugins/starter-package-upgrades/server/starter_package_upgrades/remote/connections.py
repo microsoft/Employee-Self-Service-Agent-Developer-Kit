@@ -86,23 +86,24 @@ class BrowserSignIn:
         self.state = str(flow["state"])
         self.url = str(flow["auth_uri"])
         self.expires_at = now + SIGN_IN_SECONDS
-        self.result: dict[str, Any] | None = None
+        self.error: UpgradeError | None = None
         self.done = threading.Event()
 
-    def finish(self, response: dict[str, str]) -> None:
+    def redeem(self, response: dict[str, str]) -> dict[str, Any]:
         """Redeem the code Microsoft handed back. MSAL checks the state and sends the PKCE verifier."""
         try:
-            self.result = self.app.acquire_token_by_auth_code_flow(self.flow, response)
+            return self.app.acquire_token_by_auth_code_flow(self.flow, response)
         except Exception:
-            self.result = {"error": "sign_in_failed"}
-        finally:
-            self.done.set()
+            return {"error": "sign_in_failed"}
 
     def expired(self, now: float) -> bool:
         return not self.done.is_set() and now >= self.expires_at
 
-    def matches(self, ring: str, tenant_id: str | None) -> bool:
-        return self.ring == ring and (tenant_id is None or tenant_id == self.tenant_id)
+    def matches(self, ring: str, tenant_id: str | None, account: str | None) -> bool:
+        return (
+            self.ring == ring and (tenant_id is None or tenant_id == self.tenant_id)
+            and (not account or account.strip().casefold() == (self.account or "").strip().casefold())
+        )
 
     def public(self) -> dict[str, Any]:
         return {
@@ -244,45 +245,50 @@ class ConnectionRegistry:
     # ----- sign-in ----------------------------------------------------------
 
     def status(self, connection: RemoteConnection) -> dict[str, Any]:
+        with connection.lock:
+            return self._status(connection)
+
+    def _status(self, connection: RemoteConnection) -> dict[str, Any]:
+        """Collect a browser outcome once, without starting a sign-in or changing the account."""
         result = {**connection.manager().status(), "mode": "remote", "credentialStorage": STORAGE_CONNECTION}
         pending = connection.sign_in
-        if pending is not None and not pending.done.is_set():
-            result["signIn"] = {"status": "pending", **pending.public()}
-        elif pending is not None:
-            result["signIn"] = {"status": "finished", "next": "Call connect_upgrade_account to complete the sign-in."}
+        if pending is None:
+            return result
+        if not pending.done.is_set():
+            self._expire(connection, pending)
+            result["signIn"] = {**self._pending(pending, waited=True), "status": "pending"}
+            return result
+        connection.sign_in = None
+        if pending.error is not None:
+            raise pending.error
         return result
 
     def connect(
         self, connection: RemoteConnection, *, ring: str = "prod", tenant_id: str | None = None,
         account: str | None = None, switch_account: bool = False,
     ) -> dict[str, Any]:
-        """Start, continue or finish this connection's browser sign-in. Never blocks past sign_in_wait."""
+        """Return a sign-in link or its outcome. Only the browser callback can change the signed-in identity."""
         if ring not in RING_CONFIG:
             raise UpgradeError("invalid_selection", "Choose prod, preprod or test.")
         tenant = _guid(tenant_id, "Tenant") if tenant_id else None
         with connection.lock:
             pending = connection.sign_in
-            if pending is not None and not pending.matches(ring, tenant):
+            if pending is not None and not pending.matches(ring, tenant, account):
                 self._discard(pending)
                 connection.sign_in = pending = None
             if pending is None:
                 if not switch_account and connection.manager().signed_in_as(
                     ring=ring, tenant_id=tenant, account=account,
                 ):
-                    return self.status(connection)
+                    return self._status(connection)
                 return self._pending(self._start(connection, ring=ring, tenant_id=tenant, account=account))
             self._expire(connection, pending)
-        if not pending.done.wait(self.sign_in_wait):
-            with connection.lock:
-                if connection.sign_in is pending:
-                    self._expire(connection, pending)
-            return self._pending(pending, waited=True)
+        pending.done.wait(self.sign_in_wait)
         with connection.lock:
-            if connection.sign_in is not pending:
-                # Another call already finished or replaced this sign-in.
-                return self.status(connection)
-            connection.sign_in = None
-            return self._finish(connection, pending)
+            if connection.sign_in is pending and not pending.done.is_set():
+                self._expire(connection, pending)
+                return self._pending(pending, waited=True)
+            return self._status(connection)
 
     def complete(self, response: Mapping[str, str]) -> str:
         """Hand a sign-in Microsoft returned through the sign-in port to the connection that started it.
@@ -292,16 +298,36 @@ class ConnectionRegistry:
         state = response.get("state")
         with self._lock:
             entry = self._sign_ins.pop(state, None) if isinstance(state, str) and state else None
-        if entry is None:
+            connection = self._connections.get(entry[0]) if entry else None
+        if entry is None or connection is None:
             self._log("signin   refused a response no sign-in is waiting for")
             return "unknown"
         key, pending = entry
         if pending.expired(self._clock()):
             self._log(f"signin   link expired  {label(key)}")
             return "expired"
-        pending.finish(dict(response))
+        result = pending.redeem(dict(response))
         self._log(f"signin   returned from the browser  {label(key)}")
-        return "finished" if isinstance((pending.result or {}).get("access_token"), str) else "failed"
+        with connection.lock:
+            # Redemption can outlast a cancelled link or a closed MCP session.
+            if connection.sign_in is not pending:
+                return "unknown"
+            if pending.expired(self._clock()):
+                self._log(f"signin   link expired  {label(key)}")
+                return "expired"
+            try:
+                self._finish(connection, pending, result)
+            except UpgradeError as error:
+                pending.error = error.with_traceback(None)
+                return "failed"
+            except Exception as error:
+                self._log(f"signin   failed to verify browser response ({type(error).__name__})  {label(key)}")
+                pending.error = UpgradeError("sign_in_required", f"Couldn't verify the Microsoft sign-in. {NEW_LINK}")
+                return "failed"
+            finally:
+                pending.app = pending.cache = None
+                pending.done.set()
+        return "finished"
 
     def _discard(self, pending: BrowserSignIn) -> None:
         with self._lock:
@@ -346,8 +372,7 @@ class ConnectionRegistry:
         self._log(f"signin   pending  {label(connection.key)}")
         return pending
 
-    def _finish(self, connection: RemoteConnection, pending: BrowserSignIn) -> dict[str, Any]:
-        result = pending.result or {}
+    def _finish(self, connection: RemoteConnection, pending: BrowserSignIn, result: dict[str, Any]) -> None:
         tag = label(connection.key)
         if not isinstance(result.get("access_token"), str):
             error = str(result.get("error") or "")[:64] or "unknown"
@@ -382,10 +407,9 @@ class ConnectionRegistry:
                 "This server only accepts the Microsoft accounts its owner listed when starting it. "
                 "Nothing was applied.",
             )
+        connection.manager().adopt_identity(identity, pending.ring)
         connection.cache = pending.cache
-        status = connection.manager().adopt_identity(identity, pending.ring)
         self._log(f"signin   {identity.account} (tenant {identity.tenant_id[:8]}…)  {tag}")
-        return {**status, "mode": "remote", "credentialStorage": STORAGE_CONNECTION}
 
     def _allowed(self, identity: Identity) -> bool:
         return (not self.allowed_accounts or identity.account.casefold() in self.allowed_accounts) and (

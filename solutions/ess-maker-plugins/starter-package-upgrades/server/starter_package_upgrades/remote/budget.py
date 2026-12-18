@@ -9,8 +9,9 @@ starting the work twice. An apply reports ``apply_pending`` and is never
 started again; check and dismiss report ``apply_in_progress`` until it ends.
 
 Every job belongs to one MCP connection (``owner``), so one connection never
-receives another's pending result. Sign-in jobs don't take the shared lock:
-they only wait for the maker's own browser sign-in.
+receives another's pending result. Sign-in and suggestion jobs don't take the
+shared lock: they wait for the maker's own browser sign-in or for GitHub
+Copilot, and a suggestion takes the lock itself only while it reads its item.
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ class BudgetedRunner:
         self, tool: str, arguments: dict[str, Any], operation: Callable[[], dict[str, Any]], *, kind: str = "read",
         owner: str = "",
     ) -> dict[str, Any]:
-        """kind is read, signin, apply, or settle (check and dismiss, which wait for the connection's apply)."""
+        """kind is read, signin, suggest, apply, or settle (check and dismiss, which wait for the connection's apply)."""
         started = self._clock()
         outcome = "error"
         try:
@@ -126,7 +127,7 @@ class BudgetedRunner:
 
     def _start(self, key: str, kind: str, owner: str, operation: Callable[[], dict[str, Any]]) -> _Run:
         run = _Run(kind, owner)
-        shared = kind != "signin"
+        shared = kind not in ("signin", "suggest")
 
         def work() -> dict[str, Any] | None:
             try:

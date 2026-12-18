@@ -15,7 +15,9 @@ access token, client secret, or credentials pasted into chat.
 
 1. Call `get_upgrade_connection`. Show any selected account, tenant,
    environment and agent. Reuse only the target the user intends; never
-   infer a new target from another workspace or conversation.
+   infer a new target from another workspace or conversation. If
+   `signIn.status` is `pending`, show `signIn.message` and wait for the
+   browser sign-in, even if the previous account is still shown.
 2. When disconnected, the user asks to change accounts, or sign-in expired,
    call `connect_upgrade_account`. Microsoft handles account selection and
    consent in the browser. Do not ask for a username first. Omit `tenantId`
@@ -27,22 +29,26 @@ access token, client secret, or credentials pasted into chat.
    In a remote connection (such as Copilot Cowork), the result is
    `sign_in_pending` with a sign-in link. Show its message, with the link
    exactly as returned, ask the user to open the link in their own browser,
-   and call `connect_upgrade_account` again with the same arguments when
-   they say they're done. Never open the link yourself. If the result is
-   still pending, show the message again: it explains how to forward the
-   sign-in port. If it returns `sign_in_unavailable`, show its message and
-   stop; another link fails the same way.
+   and check `get_upgrade_connection` when they say they're done. Never
+   open the link yourself. If `signIn.status` is `pending`, show
+   `signIn.message` and wait. On failure, show the error and stop; never
+   continue with a previous account. A new link won't fix `sign_in_unavailable`.
 3. Call `list_upgrade_environments`. Present the returned names, IDs and
    regions as a host-native choice. Ask the user to choose; do not silently
-   pick the first or only environment. Call `select_upgrade_environment`
-   with `environmentId` set to the exact returned `id` they chose.
-4. Call `list_upgrade_agents`. Present names and IDs, explaining any
-   ineligible entries. Ask the user to choose an eligible agent, even when
-   there is only one. Call `select_upgrade_agent` with `agentId` set to its exact `id`.
-   Duplicate names must be distinguished by ID. Only ALM-enrolled Dev
-   agents are supported; the service determines upgrade availability.
-5. Show the confirmed account, environment and agent, then continue the
-   original upgrade request with `open_starter_package_upgrade`.
+   pick the first or only environment.
+4. For **a remote preview**, when `list_upgrade_agents` accepts
+   `environmentId`, pass the exact environment ID they chose to that tool.
+   Don't call either `select_` tool: this preview doesn't set the saved target.
+   For a local connection, an explicit request to set the target, or recovery
+   of a previous upgrade, call `select_upgrade_environment` with the chosen
+   `environmentId`, then `list_upgrade_agents` without arguments.
+5. Present names and IDs, explaining any ineligible entries. Ask the user
+   to choose an eligible Dev agent, even when there is only one. Distinguish
+   duplicate names by ID. Show the chosen account, environment and agent.
+   For a remote preview, pass both `environmentId` and `agentId` to
+   `open_starter_package_upgrade` using the exact IDs they chose. For the
+   saved-target flow, call `select_upgrade_agent` with the chosen `agentId`
+   and resume the original request using that target.
 
 Selection changes invalidate previous preview/confirmation bindings. Do not
 reuse decisions from the previous target. Permission errors

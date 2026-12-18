@@ -64,9 +64,10 @@ sequenceDiagram
     S->>E: redeem code plus code_verifier (no client secret)
     E-->>S: access, refresh and ID tokens for the maker
     S->>S: store tokens in this sign-in's cache only
-    U->>C: "done"
-    C->>S: connect_upgrade_account again, same arguments
     S->>S: check tenant, account and allowlist (if set), then adopt the cache
+    S-->>B: sign-in result
+    U->>C: "done"
+    C->>S: get_upgrade_connection
     S-->>C: signed in, with account and tenant
     C->>S: list environments, list agents, open the upgrade
     S->>S: acquire_token_silent (refreshes if needed)
@@ -134,7 +135,7 @@ The listener binds to `127.0.0.1` and accepts a request only when:
 
 It never logs codes, tokens or state.
 
-### 4. Redeem the code (`ConnectionRegistry.complete`, `BrowserSignIn.finish`)
+### 4. Redeem the code (`ConnectionRegistry.complete`, `BrowserSignIn.redeem`)
 
 The registry removes the waiting sign-in for that `state`, so a link works once. An
 unknown or already-used `state` gets a 400, and an expired link is refused. Otherwise it calls
@@ -146,8 +147,8 @@ sign-in's private cache.
 
 ### 5. Check who signed in (`ConnectionRegistry._finish`, `authentication.py`: `identity_from_result`)
 
-Cowork's next `connect_upgrade_account` call waits up to 20 seconds for the listener to
-deliver the result, then checks:
+Before showing a successful sign-in page, the browser callback verifies that the
+connection is still open and the link hasn't expired or been replaced. It then checks:
 
 - an access token came back (errors map to `sign_in_unavailable` when Microsoft refused
   the app, and to `sign_in_required` when the maker cancelled or the sign-in failed
@@ -167,12 +168,15 @@ deliver the result, then checks:
 
 If any check fails, the server discards the sign-in and returns an error:
 `identity_mismatch` for the tenant, account and username checks, and `account_not_allowed`
-for the allowlist. Otherwise the connection adopts the cache and records the account,
-tenant and home account ID.
+for the allowlist. A failed switch leaves the previous account and target intact.
+Otherwise the connection adopts the cache, records the account, tenant and home
+account ID, and clears the previous target. Cowork calls `get_upgrade_connection`
+to read the result. Older clients can still collect it by repeating
+`connect_upgrade_account` with the same arguments.
 
 ### 6. Call the APIs (`connection.py`, `client.py`, `api.py`)
 
-Each later tool call asks MSAL for a token with `acquire_token_silent` from the connection's
+Each later Power Platform operation asks MSAL for a token with `acquire_token_silent` from the connection's
 cache, which refreshes it with the refresh token when needed. In remote mode the server
 never opens a prompt: if silent acquisition fails it returns `sign_in_required`, and the
 maker needs a new link.

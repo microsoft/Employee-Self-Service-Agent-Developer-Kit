@@ -135,6 +135,19 @@ def test_switching_away_and_back_changes_review_binding(manager):
     assert first["account"] == IDENTITY.account
 
 
+def test_scoped_discovery_preserves_saved_target_and_rechecks_live_access(manager):
+    manager.fake_environments.append({"id": OTHER, "displayName": "Second"})
+    select_target(manager)
+    previous = manager.connect()[1]
+    manager.list_agents(OTHER)
+    scoped = manager.connect(preview_target=(OTHER, AGENT))[1]
+    assert scoped["environment"]["id"] == OTHER
+    assert manager.connect()[1] == previous
+    manager.fake_environments.pop()
+    with pytest.raises(UpgradeError, match="access was revoked"):
+        manager.connect(preview_target=(OTHER, AGENT))
+
+
 def test_concurrent_selection_cannot_overwrite_the_other_host(manager):
     manager.sign_in()
     before = manager._load()

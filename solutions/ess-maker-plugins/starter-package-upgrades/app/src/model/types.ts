@@ -7,6 +7,7 @@ export type Resolution = "KeepMaker" | "TakeTemplate" | "UseCustom";
 export enum ComponentType {
   Topic = "topic",
   AgentInstructions = "instructions",
+  AgentCapabilities = "agentCapabilities",
   ConnectionReference = "connectionReference",
   EnvironmentVariableValue = "environmentVariable",
 }
@@ -17,6 +18,7 @@ export function isSupportedComponentType(value: unknown): value is ComponentType
 
 export interface Item {
   selectionId: string;
+  parentSelectionId?: string; // A review part of another conflict, such as the agent's capabilities.
   displayName?: string;
   schemaName?: string;
   kind?: string; // Keep unknown wire kinds visible without granting custom editing.
@@ -54,6 +56,19 @@ export interface ReviewView {
   upgrade: Upgrade;
   target?: { agentDisplayName?: string; agentSchemaName?: string };
   message?: string;
+  suggestionsAvailable?: boolean;
+}
+
+/** A GitHub Copilot draft for the open merge editor. Never saved or applied by itself. */
+export interface Suggestion {
+  id: number;
+  selectionId: string;
+  text: string;
+  rationale: string;
+  unresolved: string[];
+  account: string | null;
+  filled?: number;
+  ignored?: number;
 }
 
 export interface Review {
@@ -107,9 +122,13 @@ export interface ReviewState {
   entries: Item[];
   decisions: Map<string, Resolution>;
   pendingChoices: Map<string, Resolution>;
-  mergedContents: Map<string, unknown>;
+  mergedContents: Map<string, { text: string; content: unknown }>;
+  checkingMerge: boolean;
   mergeDraft: string | null;
   mergeError: string | null;
+  suggestion: Suggestion | null;
+  suggesting: boolean;
+  suggestionError: UpgradeError | null;
   index: number;
   group: string | null;
   fromSummary: boolean;

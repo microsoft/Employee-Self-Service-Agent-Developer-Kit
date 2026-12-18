@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
 
 import pytest
 
@@ -83,10 +84,13 @@ def review_page():
 
 
 def _show_review(page, initial, *, width=900, height=760, host_context=None, auto_height=False, fullscreen=None,
-                 initial_is_error=False):
+                 initial_is_error=False, resource=None):
     """Load the bundle in an iframe host. With fullscreen=(w, h) the host grants display mode requests and resizes."""
+    if resource is None:
+        initial = {"content": []} if initial is None else {
+            "content": [], "structuredContent": initial, "isError": initial_is_error}
     page.set_content(f'<iframe style="width:{width}px;height:{height}px;border:0"></iframe>')
-    page.evaluate("""({html, initial, initialIsError, hostContext, autoHeight, fullscreen, inline}) => {
+    page.evaluate("""({html, initial, hostContext, autoHeight, fullscreen, inline}) => {
       const frame = document.querySelector("iframe");
       window.calls = [];
       window.modeRequests = [];
@@ -95,8 +99,10 @@ def _show_review(page, initial, *, width=900, height=760, host_context=None, aut
         const send = data => source.postMessage({jsonrpc: "2.0", ...data}, "*");
         if (method === "ui/initialize") send({id, result: {protocolVersion: params.protocolVersion,
           hostInfo: {name: "test", version: "1"}, hostContext, hostCapabilities: {serverTools: {}}}});
-        if (method === "ui/notifications/initialized") send({method: "ui/notifications/tool-result",
-          params: initial === null ? {content: []} : {content: [], structuredContent: initial, isError: initialIsError}});
+        if (method === "ui/notifications/initialized") {
+          send({method: "ui/notifications/tool-input", params: {arguments: {}}});
+          send({method: "ui/notifications/tool-result", params: initial});
+        }
         if (autoHeight && method === "ui/notifications/size-changed") frame.style.height = params.height + "px";
         if (method === "ui/request-display-mode") {
           window.modeRequests.push(params.mode);
@@ -110,13 +116,13 @@ def _show_review(page, initial, *, width=900, height=760, host_context=None, aut
           }
         }
         if (method === "tools/call") {
-          const op = params.name.split("_")[0];
+          const op = window.callServerTool ? params.name : params.name.split("_")[0];
           window.calls.push([op, params.arguments]);
-          send({id, result: await window.callTool(op, params.arguments)});
+          send({id, result: await (window.callServerTool || window.callTool)(op, params.arguments)});
         }
       });
       frame.srcdoc = html;
-    }""", {"html": _text(HTML), "initial": initial, "initialIsError": initial_is_error,
+    }""", {"html": resource["text"] if resource else _text(HTML), "initial": initial,
            "hostContext": host_context or {}, "autoHeight": auto_height,
            "fullscreen": fullscreen, "inline": [width, height]})
     return page.frame_locator("iframe")
@@ -331,8 +337,9 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
     panel.get_by_role("button", name="Next", exact=True).click()
     panel.get_by_role("button", name="Review conflicts").click()
     expect(panel.get_by_role("button", name="Review changes")).to_be_disabled()
-    expect(panel.locator("#item-0")).to_contain_text("No version selected")
-    panel.locator("#item-0").click()
+    status = panel.locator("#setting-status" if custom else "#item-0")
+    expect(status).to_contain_text("No version selected")
+    _open_item(panel)
     if custom:
         panel.get_by_role("button", name="Open merge editor").click()
         panel.get_by_role("textbox", name=re.compile("Your merged version")).fill("Custom draft")
@@ -341,7 +348,7 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
         expect(panel.get_by_role("button", name="Open merge editor")).to_have_count(0)
         panel.get_by_role("button", name="Use template version").click()
         panel.get_by_role("button", name="Confirm choice").click()
-    expect(panel.locator("#item-0")).to_contain_text("Merged version selected" if custom else "Template version selected")
+    expect(status).to_contain_text("Merged version selected" if custom else "Template version selected")
     panel.get_by_role("button", name="Review changes").click()
     panel.get_by_role("button", name="Update agent").click()
     expect(panel.get_by_text("New automatic item")).to_be_visible()
@@ -350,14 +357,18 @@ def test_stale_apply_reloads_components_and_revoked_access_stops_the_flow(review
     expect(panel.get_by_role("button", name="Review changes")).to_be_disabled()
     assert [op for op, _ in page.evaluate("window.calls")] == ["review", "apply", "open"]
 
-    panel.locator("#item-0").click()
-    expect(panel.get_by_role("button", name="Confirm choice")).to_be_disabled()
+    _open_item(panel)
     if custom:
+        expect(panel.get_by_role("button", name="Keep your version")).to_have_attribute("aria-pressed", "false")
         panel.get_by_role("button", name="Open merge editor").click()
         expect(panel.get_by_role("textbox", name=re.compile("Your merged version"))).not_to_contain_text("Custom draft")
         panel.get_by_role("button", name="Cancel", exact=True).click()
+        expect(status).to_contain_text("No version selected")
+    else:
+        expect(panel.get_by_role("button", name="Confirm choice")).to_be_disabled()
     panel.get_by_role("button", name="Keep your version").click()
-    panel.get_by_role("button", name="Confirm choice").click()
+    if not custom:
+        panel.get_by_role("button", name="Confirm choice").click()
     panel.get_by_role("button", name="Review changes").click()
     panel.get_by_role("button", name="Update agent").click()
     expect(panel.get_by_role("heading", level=1)).to_have_text("Update couldn't be completed")
@@ -403,6 +414,10 @@ def test_review_only_release_summarizes_choices_and_never_applies(review_page, t
     total = len(view["upgrade"]["conflicts"])
     for group in range(panel.locator(".groups button").count()):
         panel.locator(f"#group-{group}").click()
+        expect(panel.locator(".component-rows, #setting-heading").first).to_be_visible()
+        if panel.locator("#setting-heading").count():
+            click("Keep your version")
+            continue
         for row in range(panel.locator(".component-rows button").count()):
             panel.locator(".component-rows button").nth(row).click()
             if row == 0 and group == 0:
@@ -448,9 +463,10 @@ def test_component_list_and_diff_scroll_without_moving_the_review(review_page, w
     from playwright.sync_api import expect
 
     conflicts = [{"selectionId": str(n), "displayName": f"Topic {n}"} for n in range(30)]
-    docs = [{**item, "kind": "topic", "comparable": True, "makerContent": {f"step{i}": "maker" for i in range(250)},
-             "templateContent": {f"step{i}": "template" for i in range(250)}} for item in conflicts]
-    docs[0].update(makerContent={"step": "maker"}, templateContent={"step": "template"})
+    docs = [{**item, "kind": "topic", "comparable": True, "language": "yaml",
+             "maker": "\n".join(f"step{i}: maker" for i in range(250)),
+             "template": "\n".join(f"step{i}: template" for i in range(250))} for item in conflicts]
+    docs[0].update(maker="step: maker", template="step: template")
     panel = _show_review(review_page, {"sessionId": "s", "documents": docs,
                          "upgrade": {"updateAvailable": True, "conflicts": conflicts}}, width=width, height=height)
     panel.get_by_role("button", name="Next", exact=True).click()
@@ -487,7 +503,7 @@ def test_review_and_diff_use_the_space_offered_when_host_expands_and_shrinks(rev
     item = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
     panel = _show_review(page, {
         "sessionId": "s", "documents": [{**item, "kind": "topic", "comparable": True,
-                                         "makerContent": {"source": "maker"}, "templateContent": {"source": "template"}}],
+                                         "language": "yaml", "maker": "source: maker", "template": "source: template"}],
         "upgrade": {"updateAvailable": True, "conflicts": [item]},
     }, width=840, height=800, host_context={"displayMode": "inline", "containerDimensions": {"maxHeight": 620}})
     app = panel.locator("#app")
@@ -526,29 +542,40 @@ def test_inline_host_can_grant_and_restore_its_reported_height(review_page) -> N
 HANDBOOK = {"selectionId": "component:handbook", "displayName": "Employee handbook"}
 
 
-def _handbook_view(maker=None, template=None):
-    document = {**HANDBOOK, "kind": "topic", "comparable": True, "makerContent": maker or {"source": "maker"},
-                "templateContent": template or {"source": "template"}}
+def _handbook_view():
+    document = {**HANDBOOK, "kind": "topic", "comparable": True, "language": "yaml",
+                "makerContent": {"$kind": "AdaptiveDialog", "modelDescription": "Maker"},
+                "templateContent": {"$kind": "AdaptiveDialog", "modelDescription": "Template"},
+                "maker": "kind: AdaptiveDialog\nmodelDescription: Maker",
+                "template": "kind: AdaptiveDialog\nmodelDescription: Template"}
     return {"sessionId": "s", "target": {"agentDisplayName": "Employee support"}, "documents": [document],
             "upgrade": {"updateAvailable": True, "currentVersion": "1.0", "targetVersion": "1.1", "conflicts": [HANDBOOK]}}
+
+
+def _open_item(panel, index=0):
+    """Opens a listed item. Instructions and capabilities show their comparison in place of the list instead."""
+    from playwright.sync_api import expect
+
+    expect(panel.locator(f"#item-{index}, #setting-heading").first).to_be_visible()
+    if panel.locator(f"#item-{index}").count():
+        panel.locator(f"#item-{index}").click()
 
 
 def _enter_custom_merge(panel):
     panel.get_by_role("button", name="Next", exact=True).click()
     panel.get_by_role("button", name="Review conflicts", exact=True).click()
-    panel.locator("#item-0").click()
+    _open_item(panel)
     panel.get_by_role("button", name="Open merge editor", exact=True).click()
 
 
-@pytest.mark.parametrize("kind", ["topic", "instructions", "connectionReference", "environmentVariable"])
-def test_supported_component_types_round_trip_custom_review(review_page, tmp_path, kind) -> None:
-    from playwright.sync_api import expect
+def _editable_review(page, tmp_path, kind):
     from tests.mcp._mcp_modules import load_starter_package_upgrades_modules
     from tests.scripts.starter_package_upgrade_samples import TOPIC_LIVE
 
     server = load_starter_package_upgrades_modules()["server"]
     from starter_package_upgrades.contract import parse_preview
     from starter_package_upgrades.documents import build_documents
+    from starter_package_upgrades.errors import UpgradeError
     from starter_package_upgrades.service import UpgradeService
     from tests.scripts.test_starter_package_upgrades_service import FakeBackend
 
@@ -565,21 +592,37 @@ def test_supported_component_types_round_trip_custom_review(review_page, tmp_pat
     service = UpgradeService(tmp_path, connect=backend.connect, api=backend)
 
     def call_tool(operation, arguments):
+        if operation == "parse":
+            try:
+                result = service.parse_merge(arguments["sessionId"], arguments["selectionId"], arguments["text"])
+            except UpgradeError as error:
+                return {"isError": True, "content": [], "structuredContent": {"error": error.as_dict()}}
+            return {"content": [], "structuredContent": result}
         assert operation == "review"
         choices = [server.UpgradeDecision.model_validate(item).model_dump(exclude_none=True)
                    for item in arguments["decisions"]]
         return {"content": [], "structuredContent": service.review(arguments["sessionId"], choices)}
 
-    page = review_page
     page.expose_function("callTool", call_tool)
-    panel = _show_review(page, service.open())
+    return service.open(), backend
+
+
+@pytest.mark.parametrize("kind", ["topic", "instructions", "connectionReference", "environmentVariable"])
+def test_supported_component_types_round_trip_custom_review(review_page, tmp_path, kind) -> None:
+    from playwright.sync_api import expect
+
+    page = review_page
+    view, backend = _editable_review(page, tmp_path, kind)
+    document, = view["documents"]
+    panel = _show_review(page, view)
     _enter_custom_merge(panel)
     panel.get_by_role("button", name="Use template version", exact=True).click()
     panel.get_by_role("button", name="Use merged version", exact=True).click()
     expect(panel.locator(".row-status")).to_have_text("Merged version selected")
     panel.get_by_role("button", name="Review changes", exact=True).click()
     expect(panel.get_by_role("button", name="Update agent", exact=True)).to_be_disabled()
-    assert page.evaluate("window.calls[0][1].decisions") == [{
+    assert page.evaluate("window.calls.map(([op]) => op)") == ["parse", "review"]
+    assert page.evaluate("window.calls[1][1].decisions") == [{
         "selectionId": document["selectionId"], "resolution": "UseCustom", "mergedContent": document["templateContent"],
     }]
     assert backend.applied == []
@@ -621,7 +664,8 @@ def test_custom_merge_hunks_edits_and_reselection_reach_the_service_once(review_
     unchanged = "".join(f"Shared instruction {index}\n" for index in range(12))
     maker, template = f"Maker first\n{unchanged}Maker last", f"Template first\n{unchanged}Template last"
     backend = FakeBackend()
-    backend.components = live_components(instructions={**INSTRUCTIONS_LIVE, "metadata": {"instructions": maker}})
+    backend.components = live_components(instructions={
+        **INSTRUCTIONS_LIVE, "metadata": {**INSTRUCTIONS_LIVE["metadata"], "instructions": maker}})
     backend.preview_payload["conflicts"]["items"] = [conflict(INSTRUCTIONS_ID, INSTRUCTIONS_LIVE["schemaName"])]
     backend.preview_payload["conflicts"]["changeSet"]["botComponentChanges"][0]["component"]["metadata"]["instructions"] = template
     service = UpgradeService(tmp_path, connect=backend.connect, api=backend, apply_available=True)
@@ -657,7 +701,7 @@ def test_custom_merge_hunks_edits_and_reselection_reach_the_service_once(review_
     expected = f"Maker first\nTemplate first\n{unchanged}Template last"
     assert page.evaluate("window.calls[0][1].decisions[0].mergedContent") == expected
 
-    panel.locator("#item-0").click()
+    _open_item(panel)
     panel.get_by_role("button", name="Edit merged version", exact=True).click()
     edited.fill("Hand-edited merged instructions")
     panel.get_by_role("button", name="Use merged version", exact=True).click()
@@ -672,23 +716,245 @@ def test_custom_merge_hunks_edits_and_reselection_reach_the_service_once(review_
     expect(panel.get_by_text("Matches your choice", exact=True)).to_be_visible()
 
 
+def test_agent_capabilities_are_decided_on_their_own_and_sent_as_one_decision(review_page, tmp_path) -> None:
+    from playwright.sync_api import expect
+    from tests.mcp._mcp_modules import load_starter_package_upgrades_modules
+    from tests.scripts.starter_package_upgrade_samples import (
+        CAPABILITIES_ID, INSTRUCTIONS_ID, INSTRUCTIONS_LIVE, TEMPLATE_CAPABILITIES, conflict, people_search_preview,
+    )
+
+    server = load_starter_package_upgrades_modules()["server"]
+    from starter_package_upgrades.service import UpgradeService
+    from tests.scripts.test_starter_package_upgrades_service import FakeBackend
+
+    backend = FakeBackend()
+    backend.preview_payload = people_search_preview(conflicts=[conflict(INSTRUCTIONS_ID, INSTRUCTIONS_LIVE["schemaName"])])
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend)
+    reviews = []
+
+    def call_tool(operation, arguments):
+        if operation == "parse":
+            parsed = service.parse_merge(arguments["sessionId"], arguments["selectionId"], arguments["text"])
+            return {"content": [], "structuredContent": parsed}
+        assert operation == "review"
+        choices = [server.UpgradeDecision.model_validate(item).model_dump(exclude_none=True)
+                   for item in arguments["decisions"]]
+        reviews.append(service.review(arguments["sessionId"], choices))
+        return {"content": [], "structuredContent": reviews[-1]}
+
+    page = review_page
+    page.expose_function("callTool", call_tool)
+    panel = _show_review(page, service.open())
+    panel.get_by_role("button", name="Next", exact=True).click()
+    panel.get_by_role("button", name="Review conflicts", exact=True).click()
+    expect(panel.get_by_role("heading", level=2, name="Instructions")).to_be_visible()
+    expect(panel.locator(".component-rows")).to_have_count(0)
+    panel.get_by_role("button", name="Keep your version", exact=True).click()
+    expect(panel.locator("#setting-status")).to_have_text("Your version selected")
+    expect(panel.get_by_role("button", name="Confirm choice")).to_have_count(0)
+    panel.get_by_role("button", name=re.compile(r"^Agent capabilities, 0 of 1 decided")).click()
+    expect(panel.get_by_role("heading", level=2, name="Agent capabilities")).to_be_visible()
+    expect(panel.locator("#setting-status")).to_have_text("No version selected")
+    panel.get_by_role("button", name="Open merge editor", exact=True).click()
+    expect(panel.get_by_role("heading", level=1)).to_have_text("Merge Agent capabilities")
+    edited = panel.get_by_role("textbox", name=re.compile("Your merged version"))
+    expect(edited).to_contain_text("webBrowsing: false")
+    expect(edited).not_to_contain_text("searchPeople")
+    panel.get_by_role("button", name="Use template version", exact=True).click()
+    expect(edited).to_contain_text("searchPeople: true")
+    panel.get_by_role("button", name="Use merged version", exact=True).click()
+    expect(panel.locator("#setting-status")).to_have_text("Merged version selected")
+    panel.get_by_role("button", name="Review changes", exact=True).click()
+    expect(panel.get_by_role("button", name="Update agent", exact=True)).to_be_disabled()
+
+    assert page.evaluate("window.calls[1][1].decisions") == [
+        {"selectionId": INSTRUCTIONS_ID, "resolution": "KeepMaker"},
+        {"selectionId": CAPABILITIES_ID, "resolution": "UseCustom", "mergedContent": TEMPLATE_CAPABILITIES},
+    ]
+    assert [(item["selectionId"], item["resolution"]) for item in reviews[0]["summary"]["conflicts"][0]["parts"]] == [
+        (INSTRUCTIONS_ID, "KeepMaker"), (CAPABILITIES_ID, "UseCustom")]
+    assert backend.applied == []
+
+
+def test_cowork_bridge_polls_one_remote_suggestion_in_the_opening_session(review_page, tmp_path, monkeypatch):
+    """Simulate Cowork's iframe bridge; only the agent and the Copilot provider are synthetic."""
+    from anyio.from_thread import start_blocking_portal
+    from playwright.sync_api import expect
+    from tests.mcp import test_starter_package_upgrades_remote_http as remote
+    from starter_package_upgrades.remote import budget
+    from tests.scripts.starter_package_upgrade_samples import INSTRUCTIONS_ID, INSTRUCTIONS_LIVE, conflict
+    from tests.scripts.test_starter_package_upgrades_service import FakeBackend
+
+    backend = FakeBackend()
+    backend.preview_payload["conflicts"]["items"] = [conflict(INSTRUCTIONS_ID, INSTRUCTIONS_LIVE["schemaName"])]
+    backend.components["botComponentChanges"][1]["component"]["metadata"]["instructions"] = "Answer in Spanish."
+    backend.preview_payload["conflicts"]["changeSet"]["botComponentChanges"][0]["component"]["metadata"]["instructions"] = (
+        "Cite the handbook.")
+    prompts = []
+    release = threading.Event()
+
+    class Copilot:
+        async def suggest(self, prompt):
+            prompts.append(prompt)
+            assert release.wait(5)
+            return remote.server.suggestions.Draft({
+                "merged": "Answer in Spanish. Cite the handbook.", "rationale": "Kept both rules.", "unresolved": [],
+            }, account="maker-login")
+
+    monkeypatch.delenv("ESS_UPGRADE_AI_SUGGESTIONS", raising=False)
+    harness = remote.Harness(tmp_path, monkeypatch)
+    monkeypatch.setattr(remote.ConnectionManager, "connect", lambda self, account: backend.connect(tmp_path, account))
+    monkeypatch.setattr(remote.server._service_instance, "api", backend)
+    monkeypatch.setattr(remote.server, "_suggestion_provider", Copilot())
+    monkeypatch.setitem(budget.STILL_WORKING, "retryAfterSeconds", 0)
+    suggest = "suggest_starter_package_merge"
+    opening = "open_starter_package_upgrade"
+
+    # Keep one ASGI lifespan and event loop across the synchronous browser's callbacks.
+    with start_blocking_portal() as portal, portal.wrap_async_context_manager(harness.client()) as client:
+        session = portal.call(remote.open_session, client)
+
+        def request(method, params, owner=session):
+            return portal.call(remote.rpc, client, owner, method, params).json()["result"]
+
+        tools = {tool["name"]: tool for tool in request("tools/list", {})["tools"]}
+        assert tools[suggest]["_meta"]["ui"]["visibility"] == ["app"]
+        uri = tools[opening]["_meta"]["ui"]["resourceUri"]
+        initial = request("tools/call", {"name": opening, "arguments": {}})
+        resource, = request("resources/read", {"uri": uri})["contents"]
+        assert resource["mimeType"] == "text/html;profile=mcp-app"
+        arguments = {"sessionId": initial["structuredContent"]["sessionId"], "selectionId": INSTRUCTIONS_ID}
+        other = portal.call(remote.open_session, client)
+        refused = request("tools/call", {"name": suggest, "arguments": arguments}, other)
+        assert refused["isError"] and refused["structuredContent"]["error"]["code"] == "session_unavailable"
+        parse = "parse_starter_package_merge"
+        check = {"name": parse, "arguments": {**arguments, "text": "Checked draft."}}
+        refused = request("tools/call", check, other)
+        assert refused["isError"] and refused["structuredContent"]["error"]["code"] == "session_unavailable"
+        assert request("tools/call", check)["structuredContent"]["mergedContent"] == "Checked draft."
+        assert not prompts
+
+        def forward(name, args):
+            result = request("tools/call", {"name": name, "arguments": args})
+            if result["structuredContent"].get("status") == "still_working":
+                release.set()
+            return result
+
+        remote.server._remote.budget = 0.25
+        review_page.expose_function("callServerTool", forward)
+        panel = _show_review(review_page, initial, resource=resource, width=720, height=640, fullscreen=(1280, 800),
+                             host_context={"displayMode": "inline", "availableDisplayModes": ["inline", "fullscreen"],
+                                           "containerDimensions": {"maxHeight": 640}})
+        _enter_custom_merge(panel)
+        panel.get_by_role("button", name="Suggest with GitHub Copilot", exact=True).click()
+        notice = panel.locator(".notice").filter(has_text="Kept both rules.")
+        expect(notice).to_contain_text("maker-login")
+        expect(panel.locator("#merged-result")).to_contain_text("Answer in Spanish. Cite the handbook.")
+        calls = review_page.evaluate("window.calls")
+        assert release.is_set() and len(calls) >= 2
+        assert all(call == [suggest, arguments] for call in calls)
+        assert len(prompts) == 1 and "Answer in Spanish." in prompts[0] and "Cite the handbook." in prompts[0]
+        assert not backend.applied
+
+
+def test_cancelled_suggestion_cannot_fill_a_reopened_merge_editor(review_page):
+    from playwright.sync_api import expect
+
+    view = _handbook_view()
+    view["documents"][0].update(kind="instructions", mergeable=True, makerContent="My instructions",
+                                templateContent="New instructions")
+    view["suggestionsAvailable"] = True
+    review_page.evaluate("""() => {
+      window.drafts = [];
+      window.callTool = () => new Promise(resolve => window.drafts.push(resolve));
+    }""")
+    panel = _show_review(review_page, view)
+    _enter_custom_merge(panel)
+    suggest = panel.get_by_role("button", name="Suggest with GitHub Copilot")
+    suggest.click()
+    review_page.wait_for_function("window.drafts.length === 1")
+    panel.get_by_role("button", name="Cancel", exact=True).click()
+    panel.get_by_role("button", name="Open merge editor", exact=True).click()
+    suggest.click()
+    review_page.wait_for_function("window.drafts.length === 2")
+    review_page.evaluate("""() => {
+      window.drafts[0]({content: [], structuredContent: {
+        selectionId: "component:handbook", mergedText: "Old draft", rationale: "Cancelled."}});
+      window.drafts[1]({content: [], isError: true, structuredContent: {
+        error: {code: "suggestion_failed", message: "Second request failed."}}});
+    }""")
+    expect(panel.get_by_role("dialog").get_by_text("Second request failed.")).to_be_visible()
+    expect(panel.locator("#merged-result")).to_contain_text("My instructions")
+    expect(panel.get_by_text("Cancelled.")).to_have_count(0)
+
+
+def test_copilot_suggestion_fills_only_unreviewed_conflicts_and_undoes_in_one_step(review_page, tmp_path) -> None:
+    from playwright.sync_api import expect
+    from tests.mcp._mcp_modules import load_starter_package_upgrades_modules
+    from tests.scripts.starter_package_upgrade_samples import INSTRUCTIONS_ID, INSTRUCTIONS_LIVE, conflict, live_components
+
+    load_starter_package_upgrades_modules()
+    from starter_package_upgrades.service import UpgradeService
+    from tests.scripts.test_starter_package_upgrades_service import FakeBackend
+
+    shared = [f"Shared instruction {index}\n" for index in range(12)]
+    maker, template = f"Maker first\n{''.join(shared)}Maker last", f"Template first\n{''.join(shared)}Template last"
+    draft = f"Maker first\nTemplate first\n{''.join(shared[:6])}Not in any conflict\n{''.join(shared[6:])}Template last"
+    backend = FakeBackend()
+    backend.components = live_components(instructions={
+        **INSTRUCTIONS_LIVE, "metadata": {**INSTRUCTIONS_LIVE["metadata"], "instructions": maker}})
+    backend.preview_payload["conflicts"]["items"] = [conflict(INSTRUCTIONS_ID, INSTRUCTIONS_LIVE["schemaName"])]
+    backend.preview_payload["conflicts"]["changeSet"]["botComponentChanges"][0]["component"]["metadata"]["instructions"] = template
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend)
+
+    def call_tool(operation, arguments):
+        assert operation == "suggest"
+        assert arguments == {"sessionId": view["sessionId"], "selectionId": INSTRUCTIONS_ID}
+        return {"content": [], "structuredContent": {
+            "selectionId": INSTRUCTIONS_ID, "mergedText": draft, "rationale": "Kept your opening line.",
+            "unresolved": ["Check the closing line."], "account": "maker-login", "model": None}}
+
+    page = review_page
+    page.expose_function("callTool", call_tool)
+    view = {**service.open(), "suggestionsAvailable": True}
+    panel = _show_review(page, view)
+    _enter_custom_merge(panel)
+    edited = panel.get_by_role("textbox", name=re.compile("Your merged version"))
+    panel.get_by_role("button", name="Use template version", exact=True).click()
+    panel.get_by_role("button", name="Suggest with GitHub Copilot", exact=True).click()
+
+    notice = panel.locator(".notice").filter(has_text="GitHub Copilot filled 1 conflict")
+    expect(notice).to_contain_text("Kept your opening line.")
+    expect(notice).to_contain_text("Check the closing line.")
+    expect(notice).to_contain_text("1 change outside the conflicts. That change wasn't applied.")
+    expect(notice).to_contain_text("maker-login")
+    expect(edited).to_contain_text("Template first")
+    expect(edited).not_to_contain_text("Not in any conflict")
+    expect(edited).not_to_contain_text("Maker last")
+    edited.press("Control+z")
+    expect(edited).to_contain_text("Maker last")
+    expect(edited).to_contain_text("Template first")
+    expect(edited).not_to_contain_text("Template last")
+    assert [op for op, _ in page.evaluate("window.calls")] == ["suggest"]
+    assert backend.applied == []
+
+
 @pytest.mark.parametrize("width", [400, 1280])
-def test_custom_merge_validates_yaml_preserves_drafts_on_resize_and_discards_on_dismiss(review_page, width) -> None:
+def test_custom_merge_validates_yaml_preserves_drafts_on_resize_and_discards_on_dismiss(review_page, width, tmp_path) -> None:
     from playwright.sync_api import expect
 
     page = review_page
-    view = _handbook_view({"$kind": "AdaptiveDialog", "modelDescription": "Maker"},
-                         {"$kind": "AdaptiveDialog", "modelDescription": "Template"})
-    view["documents"][0]["mergeable"] = True
-    page.evaluate("""() => { window.callTool = () => ({content: [], structuredContent: {applyAvailable:false}}); }""")
+    view, backend = _editable_review(page, tmp_path, "topic")
     panel = _show_review(page, view, width=width, height=760)
     _enter_custom_merge(panel)
     edited = panel.get_by_role("textbox", name=re.compile("Your merged version"))
-    edited.fill("$kind: AdaptiveDialog\nmodelDescription: one\nmodelDescription: duplicate")
+    expect(edited).to_contain_text("kind: AdaptiveDialog")
+    expect(edited).not_to_contain_text("$kind")
+    edited.fill("kind: AdaptiveDialog\nmodelDescription: one\nmodelDescription: duplicate")
     panel.get_by_role("button", name="Use merged version", exact=True).click()
     expect(panel.get_by_role("alert")).to_contain_text("unique")
-    assert page.evaluate("window.calls") == []
-    edited.fill("$kind: AdaptiveDialog\nmodelDescription: My merged topic")
+    assert page.evaluate("window.calls.map(([op]) => op)") == ["parse"]
+    edited.fill("kind: AdaptiveDialog\nmodelDescription: My merged topic")
     _resize(page, panel, 720, 640)
     expect(edited).to_contain_text("My merged topic")
     assert panel.locator("#app").evaluate("e => e.scrollWidth <= e.clientWidth")
@@ -696,13 +962,14 @@ def test_custom_merge_validates_yaml_preserves_drafts_on_resize_and_discards_on_
     panel.get_by_role("button", name="Use merged version", exact=True).click()
     panel.get_by_role("button", name="Review changes", exact=True).click()
     expect(panel.get_by_role("button", name="Update agent", exact=True)).to_be_disabled()
-    assert page.evaluate("window.calls[0][1].decisions[0]") == {
-        "selectionId": HANDBOOK["selectionId"], "resolution": "UseCustom",
+    assert not backend.applied
+    assert page.evaluate("window.calls[2][1].decisions[0]") == {
+        "selectionId": view["documents"][0]["selectionId"], "resolution": "UseCustom",
         "mergedContent": {"$kind": "AdaptiveDialog", "modelDescription": "My merged topic"},
     }
     panel.locator("#item-0").click()
     panel.get_by_role("button", name="Edit merged version", exact=True).click()
-    edited.fill("$kind: AdaptiveDialog\nmodelDescription: Discard this edit")
+    edited.fill("kind: AdaptiveDialog\nmodelDescription: Discard this edit")
     panel.get_by_role("button", name="Cancel", exact=True).click()
     panel.get_by_role("button", name="Edit merged version", exact=True).click()
     expect(edited).to_contain_text("My merged topic")
@@ -713,6 +980,35 @@ def test_custom_merge_validates_yaml_preserves_drafts_on_resize_and_discards_on_
     panel.locator("#item-0").click()
     panel.get_by_role("button", name="Open merge editor", exact=True).click()
     expect(edited).not_to_contain_text("My merged topic")
+
+
+def test_cancelled_validation_cannot_accept_a_reopened_draft(review_page):
+    from playwright.sync_api import expect
+
+    view = _handbook_view()
+    view["documents"][0]["mergeable"] = True
+    review_page.evaluate("""() => {
+      window.checks = [];
+      window.callTool = () => new Promise(resolve => window.checks.push(resolve));
+    }""")
+    panel = _show_review(review_page, view)
+    _enter_custom_merge(panel)
+    confirm = panel.get_by_role("button", name="Use merged version", exact=True)
+    confirm.click()
+    review_page.wait_for_function("window.checks.length === 1")
+    panel.get_by_role("button", name="Cancel", exact=True).click()
+    panel.get_by_role("button", name="Open merge editor", exact=True).click()
+    confirm.click()
+    review_page.wait_for_function("window.checks.length === 2")
+    review_page.evaluate("""() => {
+      window.checks[0]({content: [], structuredContent: {
+        selectionId: "component:handbook", mergedContent: {$kind: "AdaptiveDialog"}}});
+      window.checks[1]({content: [], isError: true, structuredContent: {
+        error: {code: "invalid_custom", message: "Check the second draft."}}});
+    }""")
+    expect(panel.get_by_role("alert")).to_contain_text("Check the second draft.")
+    expect(confirm).to_be_enabled()
+    assert review_page.evaluate("window.calls.map(([op]) => op)") == ["parse", "parse"]
 
 
 @pytest.mark.parametrize(("maker", "template"), [
@@ -741,25 +1037,23 @@ def test_custom_merge_preserves_line_boundaries_and_undo_for_insertions_and_dele
     assert page.evaluate("window.calls[0][1].decisions[0].mergedContent") == template
 
 
-def test_custom_merge_preserves_structured_instruction_expressions(review_page) -> None:
+def test_custom_merge_preserves_structured_instruction_expressions(review_page, tmp_path) -> None:
     from playwright.sync_api import expect
-    from tests.scripts.starter_package_upgrade_samples import INSTRUCTIONS_LIVE, INSTRUCTIONS_TEMPLATE
+    from tests.scripts.starter_package_upgrade_samples import USER_NAME
 
     page = review_page
-    view = _handbook_view()
-    template = {"$kind": "TemplateLine", "segments": INSTRUCTIONS_TEMPLATE["metadata"]["instructions"]["segments"]}
-    view["documents"][0].update(kind="instructions", mergeable=True,
-                                makerContent={"$kind": "TemplateLine", "segments": INSTRUCTIONS_LIVE["metadata"]["instructions"]["segments"]},
-                                templateContent=template)
-    page.evaluate("""() => { window.callTool = () => ({content: [], structuredContent: {applyAvailable:false}}); }""")
+    view, _ = _editable_review(page, tmp_path, "instructions")
     panel = _show_review(page, view)
     _enter_custom_merge(panel)
-    expect(panel.get_by_role("textbox", name=re.compile("Your merged version"))).to_contain_text("$kind: TemplateLine")
-    panel.get_by_role("button", name="Use template version", exact=True).click()
+    edited = panel.get_by_role("textbox", name=re.compile("Your merged version"))
+    expect(edited).to_contain_text("Maker instructions for {System.User.DisplayName}")
+    edited.fill("Welcome {{employee}} {System.User.DisplayName}")
     panel.get_by_role("button", name="Use merged version", exact=True).click()
     panel.get_by_role("button", name="Review changes", exact=True).click()
     expect(panel.get_by_role("button", name="Update agent", exact=True)).to_be_disabled()
-    assert page.evaluate("window.calls[0][1].decisions[0].mergedContent") == template
+    assert page.evaluate("window.calls[1][1].decisions[0].mergedContent") == {
+        "$kind": "TemplateLine", "segments": [{"$kind": "TextSegment", "value": "Welcome {employee} "}, USER_NAME],
+    }
 
 
 REVEALED_IN_ITS_PANE = """selector => {
@@ -1194,8 +1488,7 @@ def test_narrow_hosts_show_one_unified_read_only_diff(review_page) -> None:
     from playwright.sync_api import expect
 
     page = review_page
-    panel = _show_review(page, _handbook_view({"before": "maker", "stable": "yes"},
-                                                    {"before": "template", "stable": "yes", "added": "template"}),
+    panel = _show_review(page, _handbook_view(),
                          width=400, height=640, host_context={"theme": "dark", "displayMode": "inline",
                                                               "availableDisplayModes": ["inline"]})
     panel.get_by_role("button", name="Next").click()

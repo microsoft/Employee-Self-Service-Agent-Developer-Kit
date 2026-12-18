@@ -4,10 +4,9 @@ import type { UpgradeError } from "./types";
 export const ERROR_MESSAGES = {
   merge_invalid: "The merged version isn't valid. Fix the content before using it.",
   merge_unsupported: "Custom merging isn't available for this item. Keep your version or use the template.",
-  merge_object: "Keep the merged version as a YAML object.",
-  merge_finite: "Use finite numbers in the merged version.",
-  merge_kind: "The merged topic must retain its root $kind.",
-  merge_identity: "Keep the item's identity fields unchanged.",
+  merge_pending: "The server is still checking this version. Select Use merged version again to get the result.",
+  suggestion_unreadable: "GitHub Copilot's suggestion couldn't be shown in the merge editor. Merge this item yourself.",
+  suggestion_pending: "GitHub Copilot is still drafting this suggestion. Select Suggest with GitHub Copilot again in a minute to get it.",
   generic: "Something went wrong. Close this dialog and check the agent before continuing.",
   apply_invalid: "The update request or a selected component isn't valid. Contact the package owner before trying this update again.",
   sign_in_required: "Your sign-in wasn't accepted. Ask Copilot to reconnect your account before reviewing the update again.",
@@ -30,8 +29,6 @@ export const ERROR_MESSAGES = {
   comparison_unavailable: "This item can't be shown side by side. You can still keep your version or use the template version.",
   comparison_failed: "The comparison couldn't be loaded. You can still keep your version or use the template version.",
   content_not_shown: "This item's content couldn't be shown as text. You can still keep your version or use the template version.",
-  expression_not_shown: "This expression can't be shown as text.",
-  instructions_not_shown: "These instructions can't be shown as text.",
   host_elements_missing: "The review app is missing its host elements.",
   store_unavailable: "Review store is unavailable.",
   pending: "An earlier upgrade for this agent was sent, but its result wasn't confirmed. Check the result before starting a new review.",
@@ -41,6 +38,8 @@ export const ERROR_MESSAGES = {
 
 export const ERROR_TITLES = {
   merge: "Check your merged version",
+  suggestion: "No suggestion from GitHub Copilot",
+  suggestionPending: "GitHub Copilot is still drafting",
   open: "Update couldn't be loaded",
   apply: "Update couldn't be completed",
   review: "These choices couldn't be checked",

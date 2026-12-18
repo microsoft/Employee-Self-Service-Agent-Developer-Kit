@@ -29,6 +29,7 @@ import sys
 from types import ModuleType
 from typing import Any, Callable, Mapping
 
+from starter_package_upgrades import suggestions
 from starter_package_upgrades.errors import UpgradeError
 from starter_package_upgrades.paths import data_root, storage_notice
 from starter_package_upgrades.remote import tunnels
@@ -67,8 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Publish the server from this computer through this tunnel: devtunnel (Microsoft Dev "
                              "Tunnels). The URL stays the same from one start to the next.")
     parser.add_argument("--tunnel-account", metavar="LOGIN",
-                        help="The account the tunnel signs in with. For devtunnel, your GitHub username "
-                             "(default: GitHub CLI's active account).")
+                        help="Require this account for the tunnel's sign-in. For devtunnel, a GitHub username "
+                             "(default: any GitHub account you sign in with).")
     parser.add_argument("--public-url", help="HTTPS origin that forwards to the port. Automatic in Codespaces.")
     parser.add_argument("--allow-account", action="append", default=[], metavar="UPN",
                         help="Only this Microsoft account may sign in. Repeat for more accounts.")
@@ -142,6 +143,10 @@ def banner(
         f"  Sign-in port     {sign_in_port}. Keep it private; forward it to the same port on your computer."
         if codespace else f"  Sign-in port     {sign_in_port}, on this computer only.",
         f"  Who can sign in  {_who_can_sign_in(settings)}",
+        "  AI suggestions   " + (
+            "On, as this computer's GitHub Copilot sign-in. ESS_UPGRADE_AI_SUGGESTIONS=0 turns them off."
+            if suggestions.enabled() else "Off (ESS_UPGRADE_AI_SUGGESTIONS=0)."
+        ),
         f"  State folder     {root}",
     ]
     if notice in _STORAGE_NOTICES:

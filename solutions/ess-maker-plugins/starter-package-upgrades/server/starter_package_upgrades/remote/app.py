@@ -30,15 +30,19 @@ REMOTE_INSTRUCTIONS = (
     "\n\nThis server runs on the maker's own computer or codespace and is reached over the internet. It has no "
     "sign-in of its own: each connection signs in to Microsoft separately. If connect_upgrade_account returns "
     "sign_in_pending, show the maker its message, including the sign-in link exactly as returned, ask them to open "
-    "the link in their own browser, and call connect_upgrade_account again with the same arguments when they say "
-    "they're done. Never ask "
-    "for passwords, codes or tokens, and never open the link yourself. If a tool returns sign_in_required, start a "
-    "new sign-in the same way. If connecting returns sign_in_unavailable, don't start another sign-in: show the "
-    "message, because a new link fails the same way. "
+    "the link in their own browser, and check get_upgrade_connection when they say they're done. "
+    "If signIn.status is pending, show signIn.message and wait, even if an older account is shown. Never ask "
+    "for passwords, codes or tokens, and never open the link yourself. If sign-in fails, show the error and stop. "
+    "Don't fall back to an earlier account. A new link won't fix sign_in_unavailable. "
     "If a tool answers still_working, call the same tool again with the same arguments after a few seconds. "
     + (
         "If apply answers apply_pending, never call apply again; call check_starter_package_upgrade after a minute. "
-        if APPLY_AVAILABLE else ""
+        if APPLY_AVAILABLE else
+        "For a preview, ask the maker to choose from list_upgrade_environments, then call list_upgrade_agents "
+        "with their environmentId. Ask them to choose an eligible Dev agent. Pass both environmentId and agentId "
+        "to open_starter_package_upgrade. Don't call select_upgrade_environment or select_upgrade_agent unless "
+        "the maker wants to set the connection's target or settle a previous upgrade. Before checking or dismissing "
+        "a pending upgrade, verify the saved target matches the intended account, environment and agent. "
     )
     + "If the review app doesn't appear, list each conflict in chat and ask the maker to choose KeepMaker or "
     "TakeTemplate."
@@ -67,6 +71,7 @@ async def _health(_request: Request) -> JSONResponse:
 
 def create_remote_server(server_module: ModuleType, settings: RemoteSettings) -> FastMCP:
     return server_module.create_server(
+        remote=True,
         instructions_addendum=REMOTE_INSTRUCTIONS,
         host=settings.host,
         port=settings.port,

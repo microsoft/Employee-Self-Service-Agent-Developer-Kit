@@ -29,6 +29,8 @@ export const useAppStyles = makeStaticStyles([
       "--pick-template": "#8250df",
       "--pick-both": "#0a6d7a",
       "--pick-edited": "#da3b01",
+      "--pick-suggested": "#b4009e",
+      "--suggested-line": "#fbeefa",
       "--tok-key": "#8250df",
       "--tok-string": "#0a6d7a",
       "--tok-number": "#0f6cbd",
@@ -60,6 +62,8 @@ export const useAppStyles = makeStaticStyles([
       "--pick-template": "#c8a6ff",
       "--pick-both": "#6fd3e0",
       "--pick-edited": "#f7894a",
+      "--pick-suggested": "#ee5fb7",
+      "--suggested-line": "#3a2036",
       "--tok-key": "#c8a6ff",
       "--tok-string": "#6fd3e0",
       "--tok-number": "#8cc4ff",
@@ -452,6 +456,26 @@ export const useAppStyles = makeStaticStyles([
     }
   },
   {
+    ".conflict-browser.has-detail": {
+      "minHeight": "16rem"
+    }
+  },
+  {
+    ".conflict-browser .detail": {
+      "minHeight": "0"
+    }
+  },
+  {
+    ".detail-header .setting-title": {
+      "flex": "1 1 10rem"
+    }
+  },
+  {
+    ".detail-header .setting-title h2": {
+      "flex": "none"
+    }
+  },
+  {
     ".groups": {
       "display": "flex",
       "flexDirection": "column",
@@ -692,6 +716,25 @@ export const useAppStyles = makeStaticStyles([
     }
   },
   {
+    ".legend-suggested::before": {
+      "background": "var(--pick-suggested)"
+    }
+  },
+  {
+    ".suggest": {
+      "display": "flex",
+      "flexWrap": "wrap",
+      "alignItems": "center",
+      "gap": "8px 12px"
+    }
+  },
+  {
+    ".suggest p": {
+      "flex": "1 1 280px",
+      "margin": "0"
+    }
+  },
+  {
     ".merge-host .cm-mergeSpacer": {
       "background": "repeating-linear-gradient(135deg, transparent 0 6px, var(--border-subtle) 6px 7px)"
     }
@@ -751,6 +794,16 @@ export const useAppStyles = makeStaticStyles([
   {
     ".cm-conflict-edited": {
       "--tone": "var(--pick-edited)"
+    }
+  },
+  {
+    ".cm-conflict-suggested": {
+      "--tone": "var(--pick-suggested)"
+    }
+  },
+  {
+    ".merge-host .cm-line.cm-conflictLine.cm-conflict-suggested": {
+      "background": "var(--suggested-line)"
     }
   },
   {
@@ -1074,6 +1127,11 @@ export const useAppStyles = makeStaticStyles([
       "gridTemplate": "auto minmax(0, 1fr) / minmax(0, 1fr)",
       "gap": "12px",
       "minHeight": "0"
+    }
+  },
+  {
+    "[data-compact] .conflict-browser.has-detail": {
+      "minHeight": "10rem"
     }
   },
   {

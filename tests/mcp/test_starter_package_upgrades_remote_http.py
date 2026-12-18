@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import http.client
 import json
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
@@ -31,7 +33,7 @@ from starter_package_upgrades.remote.access_log import SelfCheckProbe  # noqa: E
 from starter_package_upgrades.remote.app import build_app  # noqa: E402
 from starter_package_upgrades.remote.budget import BudgetedRunner  # noqa: E402
 from starter_package_upgrades.remote.codespaces import hints as codespace_hints  # noqa: E402
-from starter_package_upgrades.remote.connections import MAX_CONNECTIONS, ConnectionRegistry  # noqa: E402
+from starter_package_upgrades.remote.connections import MAX_CONNECTIONS, ConnectionRegistry, connection_key  # noqa: E402
 from starter_package_upgrades.remote.reachability import self_check  # noqa: E402
 from starter_package_upgrades.remote.settings import MCP_PATH, resolve  # noqa: E402
 from starter_package_upgrades.remote.sign_in_port import MAX_BODY, SignInListener  # noqa: E402
@@ -81,7 +83,7 @@ class SilentAuth:
 
 
 class Harness:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.settings = resolve(public_url=PUBLIC, env={})
         self.logs: list[str] = []
         self.ended: list[str] = []
@@ -95,13 +97,21 @@ class Harness:
         self.app, self.starlette = build_app(
             server, self.settings, log=self.logs.append, connections=self.connections, probe=self.probe,
         )
+        monkeypatch.setattr(server, "_service_instance", UpgradeService(root))
+        monkeypatch.setattr(server, "_remote", BudgetedRunner(server._operation_lock, budget=5, log=self.logs.append))
+        monkeypatch.setattr(server, "_connections", self.connections)
+
+    @asynccontextmanager
+    async def client(self):
+        async with self.starlette.router.lifespan_context(self.starlette):
+            transport = httpx.ASGITransport(app=self.app)
+            async with httpx.AsyncClient(transport=transport, base_url=PUBLIC) as client:
+                yield client
 
     def run(self, scenario: Callable[[httpx.AsyncClient], Awaitable[Any]]) -> Any:
         async def main() -> Any:
-            async with self.starlette.router.lifespan_context(self.starlette):
-                transport = httpx.ASGITransport(app=self.app)
-                async with httpx.AsyncClient(transport=transport, base_url=PUBLIC) as client:
-                    return await scenario(client)
+            async with self.client() as client:
+                return await scenario(client)
 
         return asyncio.run(main())
 
@@ -135,11 +145,7 @@ async def call(client: httpx.AsyncClient, session: str, tool: str, **arguments: 
 
 @pytest.fixture
 def harness(tmp_path: Path, monkeypatch) -> Harness:
-    result = Harness(tmp_path / "data")
-    monkeypatch.setattr(server, "_service_instance", UpgradeService(tmp_path / "data"))
-    monkeypatch.setattr(server, "_remote", BudgetedRunner(server._operation_lock, budget=5, log=result.logs.append))
-    monkeypatch.setattr(server, "_connections", result.connections)
-    return result
+    return Harness(tmp_path / "data", monkeypatch)
 
 
 def to_sign_in_port(port: int, method: str = "POST", path: str = "/", body: str | None = None,
@@ -175,7 +181,7 @@ def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: H
             post_sign_in, listener.port, f"code=private-code&state={state}&session_state=private-session",
             Host=f"localhost:{listener.port}",
         )
-        signed_in = await call(client, first, "connect_upgrade_account")
+        signed_in = await call(client, first, "get_upgrade_connection")
         second = await open_session(client)
         theirs = await call(client, second, "get_upgrade_connection")
         mine = await call(client, first, "get_upgrade_connection")
@@ -186,8 +192,22 @@ def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: H
         result = harness.run(scenario)
     finally:
         listener.stop()
-    local = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-    assert {tool["name"] for tool in result.listed.json()["result"]["tools"]} == local
+    # A remote server offers the same tools, AI suggestions included.
+    local = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+    tools = {tool["name"]: tool for tool in result.listed.json()["result"]["tools"]}
+    assert set(tools) == set(local)
+    writes = {name for name, tool in tools.items() if not tool["annotations"]["readOnlyHint"]}
+    assert writes == {"select_upgrade_environment", "select_upgrade_agent",
+                      "check_starter_package_upgrade", "dismiss_starter_package_upgrade"}
+    for name, tool in tools.items():
+        assert tool["_meta"] == local[name].meta
+        if name not in ("list_upgrade_agents", "open_starter_package_upgrade"):
+            # FastMCP derives the schema title from the transport-specific handler.
+            for field in ("properties", "required", "$defs"):
+                assert tool["inputSchema"].get(field) == local[name].inputSchema.get(field)
+        assert tool["annotations"]["destructiveHint"] is False
+        assert tool["annotations"]["title"] and "_" not in tool["annotations"]["title"]
+    assert tools["dismiss_starter_package_upgrade"]["inputSchema"]["properties"]["confirmed"]["default"] is False
     assert result.pending["status"] == "sign_in_pending" and result.pending["signInUrl"].endswith("link-state-0001")
     assert result.page.status_code == 200 and "You're signed in" in result.page.text
     assert "private-code" not in result.page.text and "link-state" not in result.page.text
@@ -198,11 +218,97 @@ def test_each_connection_signs_in_on_its_own_and_logs_hold_no_secrets(harness: H
     assert result.mine["identity"]["account"] == MAKER and "signIn" not in result.mine
     log = "\n".join(harness.logs)
     assert "session  opened  c:" in log and f"signin   {MAKER}" in log
-    assert "tool     connect_upgrade_account  pending" in log and "tool     connect_upgrade_account  ok" in log
+    assert log.count("tool     connect_upgrade_account ") == 1 and "tool     get_upgrade_connection  ok" in log
     assert f"http     POST {MCP_PATH} 200" in log
     leaked = [value for value in (result.first, result.second, "link-state-0001", "private-code", "private-session",
                                   _token(), "private-signature") if value in log]
     assert leaked == []
+
+
+def test_remote_preview_and_summary_use_only_reads_and_leave_the_connection_unselected(harness: Harness, monkeypatch):
+    from starter_package_upgrades import connection
+    from tests.scripts.starter_package_upgrade_samples import preview_payload
+    from tests.scripts.test_starter_package_upgrades_connection import AGENT, ENV, OTHER, FakeAPI
+
+    api = FakeAPI()
+    monkeypatch.setattr(connection, "derive_environment_host", lambda *_args: api.host)
+    monkeypatch.setattr(connection, "list_environments", lambda *_args: [{"id": ENV}, {"id": OTHER}])
+    monkeypatch.setattr(connection, "AgentBuilderClient", lambda *_args, **_kwargs: api)
+    monkeypatch.setattr(server._service_instance.api, "preview", lambda *_args: preview_payload(conflicts=[]))
+
+    async def scenario(client: httpx.AsyncClient):
+        session = await open_session(client)
+        tools = {t["name"]: t for t in (await rpc(client, session, "tools/list")).json()["result"]["tools"]}
+
+        async def read(name, **args):
+            assert tools[name]["annotations"]["readOnlyHint"] is True
+            return await call(client, session, name, **args)
+
+        await read("connect_upgrade_account")
+        assert harness.connections.complete({"state": harness.browser.flows[0]["state"], "code": "code"}) == "finished"
+        before = await read("get_upgrade_connection")
+        assert before["status"] == "signed_in"
+        await read("list_upgrade_environments")
+        agents = await read("list_upgrade_agents", environmentId=ENV)
+        assert agents["environment"]["id"] == ENV and agents["agents"][0]["id"] == AGENT
+        for args in ({"agentId": AGENT}, {"environmentId": ENV}, {"environmentId": OTHER, "agentId": AGENT},
+                     {"environmentId": ENV, "agentId": OTHER}):
+            refused = await read("open_starter_package_upgrade", **args)
+            assert refused["error"]["code"] == "invalid_selection"
+        opened = await read("open_starter_package_upgrade", environmentId=ENV, agentId=AGENT)
+        assert opened["target"]["environmentId"] == ENV and opened["target"]["agentId"] == AGENT
+        result = await read("review_starter_package_upgrade", sessionId=opened["sessionId"], decisions=[])
+        assert result["confirmationRequired"] is False and "reviewId" not in result
+        server._service_instance.store.begin_attempt({"environment": {"id": ENV}, "agent": {"id": AGENT}}, {})
+        blocked = await read("open_starter_package_upgrade", environmentId=ENV, agentId=AGENT)
+        assert blocked["error"]["code"] == "attempt_pending"
+        assert blocked["error"]["details"]["target"] == opened["target"]
+        assert await read("get_upgrade_connection") == before
+
+    harness.run(scenario)
+
+
+def test_a_suggestion_reads_the_callers_review_and_outlasts_the_tool_budget(harness: Harness, monkeypatch):
+    suggest = "suggest_starter_package_merge"
+    owners: list[str] = []
+    drafted: list[str] = []
+    release = threading.Event()
+
+    def document(view: UpgradeService, session_id: str, selection_id: str) -> dict[str, Any]:
+        owners.append(view.owner)
+        return {"selectionId": selection_id}
+
+    async def draft(item: dict[str, Any], _provider: Any) -> dict[str, Any]:
+        drafted.append(item["selectionId"])
+        await asyncio.to_thread(release.wait, 5)
+        return {"selectionId": item["selectionId"], "mergedContent": "Merged", "rationale": "", "unresolved": []}
+
+    monkeypatch.setattr(UpgradeService, "merge_document", document)
+    monkeypatch.setattr(server.suggestions, "suggest_merge", draft)
+    monkeypatch.setattr(server, "_suggestion_provider", "maker-provider")
+    monkeypatch.setattr(server, "_remote", BudgetedRunner(server._operation_lock, budget=0.2, log=harness.logs.append))
+    arguments = {"sessionId": "review-1", "selectionId": "topic:greeting"}
+
+    async def scenario(client: httpx.AsyncClient):
+        mine, theirs = await open_session(client), await open_session(client)
+        first = await call(client, mine, suggest, **arguments)
+        busy = await call(client, theirs, suggest, **arguments)
+        release.set()
+        for _ in range(50):
+            result = await call(client, mine, suggest, **arguments)
+            if result.get("status") != "still_working":
+                return mine, first, busy, result
+            await asyncio.sleep(0.05)
+        raise AssertionError("The suggestion never finished.")
+
+    mine, first, busy, result = harness.run(scenario)
+    assert first["status"] == "still_working" and first["pending"] is True
+    assert busy["error"]["code"] == "suggestion_busy"
+    assert result["mergedContent"] == "Merged"
+    # Drafted once, from the caller's own review, however often the app asked.
+    assert (owners, drafted) == ([connection_key(mine)], ["topic:greeting"])
+    log = "\n".join(harness.logs)
+    assert f"tool     {suggest}  pending" in log and f"tool     {suggest}  ok" in log
 
 
 def test_closing_a_connection_forgets_it_and_its_waiting_link(harness: Harness):
@@ -328,6 +434,7 @@ def test_the_banner_for_a_tunnel_on_this_computer_says_where_sign_in_finishes(tm
     assert "Connector URL    https://quiet-fox-8765.usw2.devtunnels.ms/starter-package-upgrades/mcp" in text
     assert "build.py --cowork-mcp-url https://quiet-fox-8765.usw2.devtunnels.ms/starter-package-upgrades/mcp" in text
     assert "Tunnel           Microsoft Dev Tunnels" in text and "a browser on this computer" in text
+    assert "AI suggestions   On, as this computer's GitHub Copilot sign-in." in text
     assert "gh codespace" not in text and "Make port" not in text
 
 
@@ -343,7 +450,7 @@ def test_the_landing_page_lists_the_tools_and_connector_url_but_nothing_private(
     assert page.headers["content-security-policy"].startswith("default-src 'none'")
     assert f"{PUBLIC}{MCP_PATH}" in page.text
     for tool in asyncio.run(server.mcp.list_tools()):
-        assert f"<code>{tool.name}</code>" in page.text
+        assert f"<code>{tool.name}</code>" in page.text, tool.name
     assert session not in page.text and "link-state" not in page.text and "login.microsoftonline" not in page.text
 
 def test_the_sign_in_port_takes_only_a_sign_in_response_at_localhost():

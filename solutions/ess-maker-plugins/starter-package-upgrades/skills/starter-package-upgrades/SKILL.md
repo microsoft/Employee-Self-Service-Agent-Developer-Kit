@@ -31,17 +31,29 @@ command, and nothing changes the agent. Never say the agent was updated.
 | `TakeTemplate` | Take template, or Remove it | Replaces the maker's version with the template's. When the template removes the item, it's deleted with anything nested under it. |
 | `UseCustom` | Use merged version | Uses the maker-reviewed merged content for a document marked `mergeable`. |
 
-Custom merging supports topics, instructions, connection references and
-environment variables when both versions are available. Template deletions and
-unsupported kinds retain only KeepMaker/TakeTemplate.
+Custom merging supports topics, instructions, agent capabilities, connection
+references and environment variables when both versions are available. Template
+deletions and unsupported kinds retain only KeepMaker/TakeTemplate.
+
+The agent's configuration is one conflict in the service (its selection id
+starts with `instructions:` or `agentConfiguration:`). When its capabilities,
+such as people search (`searchPeople`), differ from the template's, the review
+adds an **Agent capabilities** entry with `parentSelectionId` set to that
+conflict. The maker decides it separately; the plugin applies both choices
+together.
 
 ## Setup check
 
 This is a standalone plugin. It requires no repository or other skills.
-Call `get_upgrade_connection`. If no target is selected, follow the bundled
+Call `get_upgrade_connection`. If sign-in is pending, no target is selected,
+or the maker wants a different target, follow the bundled
 `../connect/SKILL.md` flow: Microsoft sign-in, explicit environment selection,
 then explicit Dev agent selection. Never invoke an ADK setup workflow.
 Show the selected account, environment and agent before previewing.
+For a remote preview, pass the maker's chosen `environmentId` directly
+to `list_upgrade_agents` and both chosen IDs to `open_starter_package_upgrade`
+when those inputs are available. Skip the two selection writes. This does
+not save a target; use the returned `sessionId` for the rest of that review.
 Questions about upgrades do not require sign-in.
 
 ## Tool availability
@@ -97,8 +109,15 @@ result. The maker can choose each highlighted section or edit the result, then
 select **Use merged version**. Moving to a conflict, or clicking it in either
 pane, shows it in both sources and the result. Each conflict in the result is
 labeled with the choice made so far, and the toolbar counts how many have been
-reviewed. Structured instructions remain YAML with expression
-objects intact. Canceling the merge editor discards only its unconfirmed edits.
+reviewed. Structured instructions show expressions in braces. The server's
+Microsoft Object Model parses edits back into structured content. Only the
+panel calls `parse_starter_package_merge`; never call it from chat.
+Canceling the merge editor discards only its unconfirmed edits.
+Where the panel offers **Suggest with GitHub Copilot**, the maker can ask for a
+draft of the item they're merging. It runs with the maker's own GitHub Copilot
+sign-in, fills only conflicts they haven't reviewed, and is never saved or
+applied until they use the merged version. Only the panel calls
+`suggest_starter_package_merge`; never call it from chat.
 Closing the whole dialog with **Not now**, **X**, or **Escape** before applying
 discards all choices and merge drafts. Reopening starts at the introduction.
 
@@ -108,8 +127,9 @@ Use this path only when the maker asks to continue in chat or says the panel
 didn't appear.
 
 1. Use the open review's `sessionId`; call `get_starter_package_upgrade` if you
-   need it again. Don't open a second review. Each conflict is an entry in
-   `documents`.
+   need it again. Don't open a second review. Each entry in `documents` needs
+   a decision, including an **Agent capabilities** entry (it has
+   `parentSelectionId`).
 2. For each conflict, show its `displayName`, `kind` and `message`. If
    `templateDeleted` is `true`, warn that taking the template deletes the item
    and anything nested under it. When `comparable` is `true`, `makerContent`
@@ -120,7 +140,7 @@ didn't appear.
    version, or (only when `mergeable` is true) use merged content the maker
    has reviewed explicitly. Never silently generate or approve a custom merge.
 4. Call `review_starter_package_upgrade` with exactly one decision per
-   conflict: `{selectionId, resolution}`. Only `UseCustom` also includes
+   entry in `documents`: `{selectionId, resolution}`. Only `UseCustom` also includes
    `mergedContent`: the reviewed document's JSON object or plain instruction
    text, never component IDs or an API change set. Preserve `$kind` and identity
    fields; do not flatten structured instructions. If it fails, explain the error, fix
@@ -151,6 +171,12 @@ saved content. Mention them only as something to look at in Copilot Studio.
 
 An upgrade an earlier version sent but didn't confirm locks new reviews for
 this agent until it's settled. Never retry the apply.
+
+Check and dismiss use the connection's saved target, not the IDs supplied
+for a remote preview. First verify `get_upgrade_connection` matches the
+intended account, tenant, environment and agent (`details.target` for a
+blocked preview). If not, follow the connection skill's saved-target flow
+with the maker before checking or dismissing anything.
 
 1. Call `check_starter_package_upgrade`. It reads the agent back and settles
    the attempt when the result is clear. Right after an apply, the service may
@@ -183,6 +209,7 @@ Errors come back as `{"error": {"code", "message", "retryable"}}`. Show the
 | `preview_failed`, `connection_failed`, `readback_failed`       | If `retryable` is `true`, try again in a moment. Show `details.requestId` and `details.correlationId` when present so the package owner can trace the failure. |
 | `apply_unavailable`                                            | Updating from the plugin isn't available yet. Nothing changed; don't look for another way to apply. |
 | `dependencies_missing` | Restart the plugin through its `uv` launch command to provision its own Python dependencies. |
+| `suggestion_unavailable`, `suggestion_sign_in_required`, `suggestion_busy`, `suggestion_timeout`, `suggestion_failed`, `suggestion_invalid` | Shown in the panel's merge editor. The maker can try again, sign in to GitHub Copilot, or merge the item themselves. Never generate a merge in chat instead. |
 | `storage_unavailable`, `workspace_required`, `internal_error`  | Show the message and stop.                                                                                                    |
 
 ## Command-line fallback

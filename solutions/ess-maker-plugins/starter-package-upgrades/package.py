@@ -16,6 +16,10 @@ import runpy
 
 REQUIRED = (
     "server/server.py",
+    "server/object-model/ObjectModel.csproj",
+    "server/object-model/packages.lock.json",
+    "server/object-model/object_model.runtimeconfig.json",
+    "server/starter_package_upgrades/object_model.py",
     "server/ui/merge-review.html",
     "skills/connect/SKILL.md",
     "skills/starter-package-upgrades/SKILL.md",
@@ -29,17 +33,18 @@ COWORK = {
     "fullDescription": (
         "Sign in, choose a Copilot Studio environment and Dev agent, then review the clean changes and conflicts "
         "in a starter package upgrade. Applying the upgrade isn't available in this release. Connects to the "
-        "upgrade server you run in your own GitHub Codespace; each connection signs in to Microsoft in your browser."
+        "upgrade server on your computer or in your GitHub Codespace. Each connection signs in to Microsoft in "
+        "your browser. Optional merge suggestions use the server's GitHub Copilot sign-in. Keep this package private."
     ),
     "accentColor": "#0F6CBD",
     "privacyUrl": "https://go.microsoft.com/fwlink/?LinkId=521839",
     "termsOfUseUrl": "https://github.com/microsoft/Employee-Self-Service-Agent-Developer-Kit/blob/main/LICENSE",
     "connector": {
         "id": "ess-starter-package-upgrades",
-        "displayName": "ESS starter package upgrades (your Codespace)",
+        "displayName": "ESS starter package upgrades (your server)",
         "description": (
-            "Starter package upgrade tools served from the maker's own GitHub Codespace. The server has no sign-in "
-            "of its own; each connection signs in to Microsoft in the maker's browser."
+            "Starter package upgrade tools on your computer or in your GitHub Codespace. Each connection signs "
+            "in to Microsoft in your browser."
         ),
     },
 }

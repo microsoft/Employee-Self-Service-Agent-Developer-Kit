@@ -6,6 +6,8 @@ export const TOOLS = {
   apply: "apply_starter_package_upgrade",
   check: "check_starter_package_upgrade",
   dismiss: "dismiss_starter_package_upgrade",
+  suggest: "suggest_starter_package_merge",
+  parse: "parse_starter_package_merge",
 } as const;
 
 type ToolError = Record<string, unknown> & { code: string };
@@ -53,6 +55,7 @@ export async function callTool(
   name: string,
   args: Record<string, unknown>,
   timeout: number,
+  shouldPoll: () => boolean = () => true,
 ): Promise<ParsedResult> {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -78,8 +81,10 @@ export async function callTool(
         },
       };
     }
-    if (Date.now() >= deadline) return parsed;
     const wait = Number(parsed.data.retryAfterSeconds);
-    await new Promise(resolve => window.setTimeout(resolve, (Number.isFinite(wait) ? wait : 5) * 1000));
+    const delay = (Number.isFinite(wait) ? wait : 5) * 1000;
+    if (Date.now() + delay >= deadline || !shouldPoll()) return parsed;
+    await new Promise(resolve => window.setTimeout(resolve, delay));
+    if (Date.now() >= deadline || !shouldPoll()) return parsed;
   }
 }

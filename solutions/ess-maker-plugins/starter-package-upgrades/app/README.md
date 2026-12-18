@@ -12,20 +12,59 @@ navigation and **Keep your version**, **Use template version**, and **Keep both*
 act on the highlighted section; **Use merged version** confirms the edited
 content. Each action can be undone without undoing another conflict's choice.
 
-Plain instructions are editable text. Topics and structured instructions use
-YAML that retains `$kind` and expression objects; connection references and
-environment variables use YAML with immutable identity fields. Invalid YAML,
-duplicate keys and changed identities are rejected, with server-side validation
-before review. Custom merging is unavailable for template deletions, unsupported
+The server uses the [Microsoft Object Model installation](../README.md#install)
+for both views. The iframe only highlights text. Topics use `kind: AdaptiveDialog`
+YAML, and structured instructions use `TemplateLine` text with expressions in
+braces. Plain instructions stay plain text. The read-only, app-only
+`parse_starter_package_merge` tool checks structured edits against the caller's
+saved review, including the required root, duplicate keys and locked identity
+fields. It returns document content, never a component row or change set.
+The server validates `UseCustom` again before review. The minimalBots component
+read and the starter-package change sets remain JSON; the editor does not
+save via a separate component update. Custom merging is unavailable for template deletions, unsupported
 kinds, or missing comparison content; the two original choices remain available.
 
 `ComponentType` in `src/model/types.ts` and `server/starter_package_upgrades/contract.py`
-is the allowlist for custom editing: topics, agent instructions, connection
-references, and environment-variable values. Existing wire values stay unchanged.
-Instructions support does not include GPT capabilities, and environment-variable
-values do not include global-variable components. Unknown kinds (including skills
-and GPT capabilities) stay visible with **Keep your version** / **Use template
+is the allowlist for custom editing: topics, agent instructions, agent
+capabilities, connection references, and environment-variable values. Existing
+wire values stay unchanged. Environment-variable values do not include
+global-variable components. Unknown kinds (including skills and a stand-alone
+`gptCapabilities` item) stay visible with **Keep your version** / **Use template
 version**, even if a saved view incorrectly marks them mergeable.
+
+The service reports the agent's configuration (its GPT component: instructions,
+conversation starters and `metadata.gptCapabilities`, such as `searchPeople`) as
+one conflict, whether its selection id starts with `instructions:` or
+`agentConfiguration:`. When the capabilities differ, the server adds an **Agent
+capabilities** item (`<selection id>#agentCapabilities`, with
+`parentSelectionId`) so the maker decides instructions and capabilities in
+separate sections. Capabilities are shown as YAML; an edited version may set
+only settings that either version has, and switches them to `true` or `false`.
+The server folds both choices into the one decision the service takes: the same
+version for both stays that version, and any other mix becomes one custom
+replacement of the maker's row with each part's chosen content, which keeps the
+maker's conversation starters. Each part gets its own check after an upgrade.
+
+The review lists items by type. **Instructions** and **Agent capabilities**
+hold one item each, so selecting either shows its comparison, version choices
+and merge editor in place of a list, named for the setting rather than the
+agent, and records a choice as soon as it's made. Other types list their items,
+and each opens a comparison with **Confirm choice**.
+
+**Suggest with GitHub Copilot** in the merge editor asks the
+`suggest_starter_package_merge` tool (visible to the app only) for a draft. The
+server sends both versions of that one item to GitHub Copilot using the server
+computer's Copilot CLI sign-in, checks the reply like an edited version, and
+returns it. Remote mode assumes a personal server. If the tool answers
+`still_working`, the editor polls in the same MCP session for about 3 minutes.
+Asking again retrieves the same job while it's running or for 2 minutes after
+it finishes if the result hasn't been collected. Closing the editor stops
+polling and discards late replies, even if the maker reopens the same item.
+The editor fills only conflicts the maker hasn't reviewed, marks them **Suggested**
+until reviewed, drops changes outside the highlighted conflicts, and applies the
+draft as one undoable step. Nothing is saved or applied until the maker uses the
+merged version and confirms the review. The button appears only when the view
+reports `suggestionsAvailable: true`.
 
 To support another type, extend both enums and add its content projection, locked
 identity fields, custom replacement validation, reconciliation fingerprint, and UI

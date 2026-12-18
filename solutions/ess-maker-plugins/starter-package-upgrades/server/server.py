@@ -5,8 +5,10 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "mcp==1.30.0",
+#   "microsoft-copilot-sdk==2.0.11",
 #   "msal==1.39.0",
 #   "msal-extensions==1.3.1",
+#   "pythonnet==3.2.1",
 #   "requests==2.34.2",
 #   "cryptography>=46.0.0; sys_platform == 'win32' and platform_machine == 'ARM64'",
 # ]
@@ -49,6 +51,7 @@ from starter_package_upgrades.errors import UpgradeError  # noqa: E402
 from starter_package_upgrades.contract import maker_resolution  # noqa: E402
 from starter_package_upgrades.release import APPLY_AVAILABLE, APPLY_UNAVAILABLE_MESSAGE  # noqa: E402
 from starter_package_upgrades.client import AgentBuilderError  # noqa: E402
+from starter_package_upgrades import suggestions  # noqa: E402
 from requests import RequestException  # noqa: E402
 
 if TYPE_CHECKING:
@@ -60,14 +63,19 @@ APP_RESOURCE_URI = "ui://starter-package-upgrades/merge-review.html"
 APP_PATH = _HERE / "ui" / "merge-review.html"
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+_SIGN_IN_LINK = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 _STAGE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 _APPLY = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 _SETTLE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+# Drafts with GitHub Copilot: reads only the saved review, changes nothing, reaches an outside service.
+_SUGGEST = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=False, openWorldHint=True)
 _MODEL_AND_APP = {"ui": {"visibility": ["model", "app"]}}
+_APP_ONLY = {"ui": {"visibility": ["app"]}}
 
 _SELECT_AND_DECIDE = (
-    "Sign in with connect_upgrade_account, list environments, select one, list agents, and select one "
-    "explicitly before opening a starter package upgrade. No repository or workspace is required. "
+    "Check get_upgrade_connection first. If needed, sign in with connect_upgrade_account. "
+    "Have the maker explicitly choose an environment and an eligible Dev agent from discovery before "
+    "opening a starter package upgrade. No repository or workspace is required. "
     "Open a review first. Every conflict needs the maker's own choice: KeepMaker, TakeTemplate, "
     "or UseCustom with their reviewed mergedContent when the document is mergeable. "
 )
@@ -77,7 +85,7 @@ APPLY_INSTRUCTIONS = (
     "confirms. Never retry an apply. If a result is unconfirmed, use check_starter_package_upgrade instead."
 )
 REVIEW_ONLY_INSTRUCTIONS = (
-    "Stage the choices with review_starter_package_upgrade and show the summary. Updating the agent from this "
+    "Validate the choices with review_starter_package_upgrade and show the summary. Updating the agent from this "
     "plugin isn't available yet: never say the agent was updated, and tell the maker nothing in their agent "
     "changed. If an upgrade from an earlier version is unconfirmed, use check_starter_package_upgrade."
 )
@@ -93,6 +101,9 @@ _operation_lock = threading.Lock()
 # and the registry that gives each MCP connection its own Microsoft sign-in.
 _remote: Any = None
 _connections: Any = None
+# AI suggestions: one draft at a time across every connection, from a provider created on first use.
+_suggestion_provider: Any = None
+_suggestion_lock = threading.Lock()
 
 
 class UpgradeDecision(BaseModel):
@@ -231,27 +242,35 @@ async def connect_upgrade_account(
     ring: Literal["prod", "preprod", "test"] = "prod", tenantId: str | None = None,
     account: str | None = None, switchAccount: bool = False,
 ) -> CallToolResult:
-    """Sign in to Microsoft. Never ask for passwords or tokens.
+    """Open Microsoft's browser sign-in for upgrades. Never ask for passwords or tokens.
 
-    Locally this opens Microsoft's browser sign-in. On a remote server it returns a
-    sign-in link: show it to the maker, then call this again with the same
-    arguments after they sign in. Defaults to the public production service.
-    A successful connection clears the selected target; list and explicitly select
-    the environment and agent next.
+    Signing in clears the selected target. List and explicitly select the environment and agent next.
     """
     arguments = {"ring": ring, "tenantId": tenantId, "account": account, "switchAccount": switchAccount}
-    if _remote is not None:
-        # Each remote connection signs in in the maker's browser; the sign-in port receives the result.
-        return await _call(
-            lambda service: _connections.connect(
-                service.connection, ring=ring, tenant_id=tenantId, account=account, switch_account=switchAccount,
-            ),
-            lambda _result: "Signed in. List the environments and select one explicitly; nothing was upgraded.",
-            tool="connect_upgrade_account", arguments=arguments, kind="signin",
-        )
     return await _connection_call(lambda connection: connection.sign_in(
         ring=ring, tenant_id=tenantId, account=account, switch_account=switchAccount,
     ), tool="connect_upgrade_account", arguments=arguments)
+
+
+async def _get_sign_in_link(
+    ring: Literal["prod", "preprod", "test"] = "prod", tenantId: str | None = None,
+    account: str | None = None, switchAccount: bool = False,
+) -> CallToolResult:
+    """Get a Microsoft sign-in link or the current connection status. Never open the link yourself.
+
+    Only the maker signing in through the browser changes the account and clears the selected target.
+    Show the link exactly as returned. Check get_upgrade_connection after sign-in.
+    """
+    if _remote is None:
+        return _error_result(UpgradeError("session_required", "Connect to the remote upgrade server first."))
+    return await _call(
+        lambda service: _connections.connect(
+            service.connection, ring=ring, tenant_id=tenantId, account=account, switch_account=switchAccount,
+        ),
+        lambda _result: "Signed in. Ask the maker which environment and agent to use. Nothing was upgraded.",
+        tool="connect_upgrade_account", kind="signin",
+        arguments={"ring": ring, "tenantId": tenantId, "account": account, "switchAccount": switchAccount},
+    )
 
 
 async def list_upgrade_environments() -> CallToolResult:
@@ -270,6 +289,19 @@ async def select_upgrade_environment(environmentId: str) -> CallToolResult:
 async def list_upgrade_agents() -> CallToolResult:
     """List agents in the selected environment, including eligibility. Ask the user which eligible agent to use."""
     return await _connection_call(lambda connection: connection.list_agents(), tool="list_upgrade_agents")
+
+
+async def _list_preview_agents(environmentId: str | None = None) -> CallToolResult:
+    """List agents in the environment the maker chose, without changing the selected target.
+
+    Pass environmentId from list_upgrade_environments for a preview. Omit it to use the saved environment.
+    """
+    if environmentId is None:
+        return await list_upgrade_agents()
+    return await _connection_call(
+        lambda connection: connection.list_agents(environmentId),
+        tool="list_upgrade_agents", arguments={"environmentId": environmentId},
+    )
 
 
 async def select_upgrade_agent(agentId: str) -> CallToolResult:
@@ -312,20 +344,123 @@ def merge_review_app() -> str:
         )
 
 
+def _with_suggestions(view: dict[str, Any]) -> dict[str, Any]:
+    return {**view, "suggestionsAvailable": suggestions.enabled()}
+
+
+def _suggestions() -> Any:
+    global _suggestion_provider
+    if _suggestion_provider is None:
+        _suggestion_provider = suggestions.CopilotSuggestions(data_root() / "copilot")
+    return _suggestion_provider
+
+
 async def open_starter_package_upgrade() -> CallToolResult:
     """Preview the starter package upgrade for the selected agent and open the review.
 
     Reads only: nothing is applied. Returns automatic changes, conflicts with the
     maker and template content, and action-required items.
     """
-    return await _call(lambda service: service.open(), _open_message, tool="open_starter_package_upgrade")
+    return await _call(
+        lambda service: _with_suggestions(service.open()), _open_message, tool="open_starter_package_upgrade",
+    )
+
+
+async def _open_preview(environmentId: str | None = None, agentId: str | None = None) -> CallToolResult:
+    """Open a read-only upgrade review without changing the selected target.
+
+    Pass the environmentId and eligible agentId the maker chose from discovery, or omit both to use a saved target.
+    """
+    if environmentId is None and agentId is None:
+        return await open_starter_package_upgrade()
+    if not environmentId or not agentId:
+        return _error_result(UpgradeError("invalid_selection", "Provide both environmentId and agentId for a preview."))
+    target = (environmentId, agentId)
+    return await _call(
+        lambda service: _with_suggestions(service.open(preview_target=target)), _open_message,
+        tool="open_starter_package_upgrade", arguments={"environmentId": environmentId, "agentId": agentId},
+    )
 
 
 async def get_starter_package_upgrade(sessionId: str) -> CallToolResult:
     """Return an open upgrade review."""
     return await _call(
-        lambda service: service.get_session(sessionId), lambda _view: "Loaded the upgrade review.",
+        lambda service: _with_suggestions(service.get_session(sessionId)), lambda _view: "Loaded the upgrade review.",
         tool="get_starter_package_upgrade", arguments={"sessionId": sessionId},
+    )
+
+
+async def parse_starter_package_merge(sessionId: str, selectionId: str, text: str) -> CallToolResult:
+    """Parse and check one editor draft against its saved component. Never stages or applies a change."""
+    return await _call(
+        lambda service: service.parse_merge(sessionId, selectionId, text),
+        lambda _result: "Checked the merged version.",
+        tool="parse_starter_package_merge",
+        arguments={"sessionId": sessionId, "selectionId": selectionId, "text": text},
+    )
+
+
+def _claim_suggestion() -> None:
+    if not _suggestion_lock.acquire(blocking=False):
+        raise UpgradeError("suggestion_busy", "GitHub Copilot is already drafting a suggestion. Wait for it to finish.")
+
+
+async def _suggest_here(service: UpgradeService, session_id: str, selection_id: str) -> dict[str, Any]:
+    _claim_suggestion()
+    try:
+        document = await asyncio.to_thread(
+            _run, service, lambda current: current.merge_document(session_id, selection_id),
+        )
+        return await suggestions.suggest_merge(document, _suggestions())
+    finally:
+        _suggestion_lock.release()
+
+
+def _suggest_in_worker(view: UpgradeService, session_id: str, selection_id: str) -> dict[str, Any]:
+    """Serve mode: runs in the budgeted runner's worker thread, so a draft can outlast one tool call."""
+    _claim_suggestion()
+    try:
+        document = _run(view, lambda current: current.merge_document(session_id, selection_id))
+        return asyncio.run(suggestions.suggest_merge(document, _suggestions()))
+    finally:
+        _suggestion_lock.release()
+
+
+async def suggest_starter_package_merge(sessionId: str, selectionId: str) -> CallToolResult:
+    """Ask GitHub Copilot to draft a merged version of one conflict for the review app's merge editor.
+
+    For the review app only. Runs with the maker's own GitHub Copilot sign-in and counts toward their
+    Copilot usage. The draft is never saved or applied: the maker reviews and edits it, and only the
+    version they confirm is used.
+    """
+    arguments = {"sessionId": sessionId, "selectionId": selectionId}
+    try:
+        if not suggestions.enabled():
+            raise UpgradeError("suggestion_unavailable", suggestions.DISABLED_MESSAGE)
+        service = await _service()
+        if _remote is None:
+            draft = await _suggest_here(service, sessionId, selectionId)
+        else:
+            connection = _connections.get(_session_id())
+            view = service.for_connection(connection)
+            draft = await _remote.call(
+                "suggest_starter_package_merge", arguments,
+                lambda: _suggest_in_worker(view, sessionId, selectionId), kind="suggest", owner=connection.key,
+            )
+    except UpgradeError as error:
+        return _error_result(error)
+    except Exception as error:
+        LOGGER.error("AI suggestion failed (%s)", type(error).__name__)
+        return _error_result(
+            UpgradeError("internal_error", "Something went wrong in the upgrade tool. Check the server log.")
+        )
+    if draft.get("pending"):
+        return CallToolResult(content=[TextContent(type="text", text=draft["message"])], structuredContent=draft)
+    return CallToolResult(
+        content=[TextContent(
+            type="text", text="GitHub Copilot drafted a merged version for the maker to review. Nothing was saved or applied.",
+        )],
+        structuredContent=draft,
     )
 
 
@@ -373,34 +508,50 @@ async def dismiss_starter_package_upgrade(confirmed: bool = False) -> CallToolRe
     )
 
 
-_TOOLS: tuple[tuple[Callable[..., Any], ToolAnnotations, dict[str, Any]], ...] = (
-    (get_upgrade_connection, _READ_ONLY, _MODEL_AND_APP),
-    (connect_upgrade_account, _STAGE, _MODEL_AND_APP),
-    (list_upgrade_environments, _READ_ONLY, _MODEL_AND_APP),
-    (select_upgrade_environment, _STAGE, _MODEL_AND_APP),
-    (list_upgrade_agents, _READ_ONLY, _MODEL_AND_APP),
-    (select_upgrade_agent, _STAGE, _MODEL_AND_APP),
-    (open_starter_package_upgrade, _READ_ONLY, {"ui": {"resourceUri": APP_RESOURCE_URI, "visibility": ["model", "app"]}}),
-    (get_starter_package_upgrade, _READ_ONLY, _MODEL_AND_APP),
-    (review_starter_package_upgrade, _STAGE, _MODEL_AND_APP),
-    (apply_starter_package_upgrade, _APPLY, _MODEL_AND_APP),
+_TOOLS: tuple[tuple[Callable[..., Any], str, ToolAnnotations, dict[str, Any]], ...] = (
+    (get_upgrade_connection, "Check the upgrade connection", _READ_ONLY, _MODEL_AND_APP),
+    (connect_upgrade_account, "Sign in to Microsoft for upgrades", _STAGE, _MODEL_AND_APP),
+    (list_upgrade_environments, "List environments", _READ_ONLY, _MODEL_AND_APP),
+    (select_upgrade_environment, "Set the upgrade environment and clear the selected agent", _STAGE, _MODEL_AND_APP),
+    (list_upgrade_agents, "List agents", _READ_ONLY, _MODEL_AND_APP),
+    (select_upgrade_agent, "Set the Dev agent for upgrades", _STAGE, _MODEL_AND_APP),
+    (open_starter_package_upgrade, "Preview a starter package upgrade", _READ_ONLY,
+     {"ui": {"resourceUri": APP_RESOURCE_URI, "visibility": ["model", "app"]}}),
+    (get_starter_package_upgrade, "Load the upgrade review", _READ_ONLY, _MODEL_AND_APP),
+    (review_starter_package_upgrade, "Stage upgrade choices for confirmation", _STAGE, _MODEL_AND_APP),
+    (apply_starter_package_upgrade, "Apply the starter package upgrade to the agent", _APPLY, _MODEL_AND_APP),
     # Kept while applying is off, to settle an upgrade an earlier version left unconfirmed.
-    (check_starter_package_upgrade, _SETTLE, _MODEL_AND_APP),
-    (dismiss_starter_package_upgrade, _SETTLE, _MODEL_AND_APP),
+    (check_starter_package_upgrade, "Check and settle a pending upgrade", _SETTLE, _MODEL_AND_APP),
+    (dismiss_starter_package_upgrade, "Dismiss the unconfirmed upgrade record", _SETTLE, _MODEL_AND_APP),
+    (suggest_starter_package_merge, "Suggest a merge with GitHub Copilot", _SUGGEST, _APP_ONLY),
+    (parse_starter_package_merge, "Check the merged version", _READ_ONLY, _APP_ONLY),
 )
 
 
 def create_server(
-    *, instructions_addendum: str = "", apply_available: bool = APPLY_AVAILABLE, **settings: Any
+    *, instructions_addendum: str = "", apply_available: bool = APPLY_AVAILABLE, remote: bool = False, **settings: Any,
 ) -> FastMCP:
     """One tool surface for every transport; serve mode adds HTTP and session settings."""
     server = FastMCP(
         "starter-package-upgrades", instructions=instructions(apply_available) + instructions_addendum, **settings
     )
-    for function, hints, meta in _TOOLS:
+    for function, title, hints, meta in _TOOLS:
         if function is apply_starter_package_upgrade and not apply_available:
             continue
-        server.tool(meta=meta, annotations=hints)(function)
+        if function is suggest_starter_package_merge and not suggestions.enabled():
+            continue
+        name = function.__name__
+        if remote and function is connect_upgrade_account:
+            function = _get_sign_in_link
+            title, hints = "Get a Microsoft sign-in link", _SIGN_IN_LINK
+        if not apply_available:
+            if function is review_starter_package_upgrade:
+                title, hints = "Summarize upgrade choices", _READ_ONLY
+            elif remote and function is list_upgrade_agents:
+                function = _list_preview_agents
+            elif remote and function is open_starter_package_upgrade:
+                function = _open_preview
+        server.tool(name=name, title=title, meta=meta, annotations=hints.model_copy(update={"title": title}))(function)
     server.resource(
         APP_RESOURCE_URI,
         name="Starter package upgrade review",

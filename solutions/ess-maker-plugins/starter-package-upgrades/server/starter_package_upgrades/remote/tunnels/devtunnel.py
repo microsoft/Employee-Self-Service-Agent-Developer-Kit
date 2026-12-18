@@ -10,10 +10,11 @@ Everything Dev Tunnels needs is in this module, behind the contract in
   Windows and macOS, or the maker installs. This module never installs,
   downloads or bundles it.
 - Sign-in with the maker's GitHub account, in their browser. The CLI keeps the
-  sign-in for several days, so later starts don't ask again. It must be the
-  GitHub account the maker named (``--tunnel-account``) or GitHub CLI's active
-  account; any other Dev Tunnels sign-in is replaced only if the maker agrees,
-  and a browser sign-in with a different account is signed out again.
+  sign-in for several days, so later starts don't ask again. Any GitHub account
+  the maker signs in with is used, unless they named one (``--tunnel-account``):
+  then it must be that account, and a browser sign-in with a different account
+  is signed out again. A sign-in that isn't the required GitHub account (such as
+  a Microsoft account) is replaced only if the maker agrees.
 - One persistent tunnel, found by its label, so the URL stays the same from one
   start to the next. Its URL is ``https://<name>-<port>.<cluster>.devtunnels.ms``.
 - One port on that tunnel, which passes the Host and Origin headers through
@@ -98,8 +99,11 @@ def _describe(who: tuple[str, str] | None) -> str:
     return f"{username} ({_PROVIDERS.get(provider.casefold(), provider or 'unknown provider')})"
 
 
-def _matches(who: tuple[str, str] | None, login: str) -> bool:
-    return who is not None and who[0].casefold() == "github" and who[1].casefold() == login.casefold()
+def _matches(who: tuple[str, str] | None, login: str | None) -> bool:
+    """A GitHub sign-in, as ``login`` when one is required (any GitHub account when it's None)."""
+    if who is None or who[0].casefold() != "github" or not who[1].strip():
+        return False
+    return login is None or who[1].casefold() == login.casefold()
 
 
 def _anonymous_allowed(entry: Any) -> bool:
@@ -275,26 +279,18 @@ class DevTunnel:
 
     # ----- sign-in ------------------------------------------------------------------
 
-    def _expected_account(self) -> str:
+    def _required_account(self) -> str | None:
+        """The GitHub account the maker named, or None to use whichever GitHub account they sign in with.
+
+        Nothing else on this computer says reliably which GitHub account the maker works with: GitHub CLI's
+        active account, for example, is often a personal account while GitHub Copilot uses another one.
+        """
         named = (self.context.account or "").strip().removeprefix("@")
-        if named:
-            if not _GITHUB_LOGIN.match(named):
-                raise UpgradeError("invalid_setting", f"{named!r} isn't a GitHub username.")
-            return named
-        gh = self._which("gh")
-        if gh:
-            try:
-                result = self._run([gh, "api", "user", "--jq", ".login"], timeout=30)
-            except (OSError, subprocess.TimeoutExpired):
-                result = None
-            login = (result.stdout or "").strip() if result is not None and result.returncode == 0 else ""
-            if _GITHUB_LOGIN.match(login):
-                return login
-        raise UpgradeError(
-            "tunnel_account_required",
-            "Dev Tunnels signs in with your GitHub account, and GitHub CLI isn't signed in here to say which one. "
-            "Start the server again with --tunnel-account <your GitHub username>.",
-        )
+        if not named:
+            return None
+        if not _GITHUB_LOGIN.match(named):
+            raise UpgradeError("invalid_setting", f"{named!r} isn't a GitHub username.")
+        return named
 
     def _who(self) -> tuple[str, str] | None:
         """The Dev Tunnels sign-in, or None when signed out (or when the CLI can't say)."""
@@ -313,27 +309,35 @@ class DevTunnel:
             self.context.log(f"tunnel   couldn't sign Dev Tunnels out: {error.message}")
 
     def _sign_in(self) -> str:
-        want = self._expected_account()
+        want = self._required_account()
+        wanted = f"GitHub account {want}" if want else "a GitHub account"
         who = self._who()
         if _matches(who, want):
-            self.context.log(f"tunnel   Dev Tunnels is signed in as {want} (GitHub)")
-            return want
+            return self._signed_in(who, want)
         if who is not None:
             if not self.context.ask(
-                f"Dev Tunnels is signed in as {_describe(who)}, not GitHub account {want}. "
-                f"Sign it out and sign in as {want}?"
+                f"Dev Tunnels is signed in as {_describe(who)}, not {wanted}. "
+                f"Sign it out and sign in {f'as {want}' if want else 'with GitHub'}?"
             ):
+                retry = (f"as GitHub account {want}, or pass --tunnel-account with the GitHub account to use"
+                         if want else "with GitHub")
                 raise UpgradeError(
                     "tunnel_account_mismatch",
                     f"Dev Tunnels is signed in as {_describe(who)}. Start the server again and answer yes to sign in "
-                    f"as GitHub account {want}, or pass --tunnel-account with the GitHub account to use. "
-                    "Nothing is published.",
+                    f"{retry}. Nothing is published.",
                 )
             self._sign_out()
-        self.context.log(
-            f"tunnel   sign in to Dev Tunnels as GitHub account {want} in the browser that opens. If GitHub shows "
-            f"another account, switch to {want} there first."
-        )
+        if want:
+            self.context.log(
+                f"tunnel   sign in to Dev Tunnels as GitHub account {want} in the browser that opens. If GitHub "
+                f"shows another account, switch to {want} there first."
+            )
+        else:
+            self.context.log(
+                "tunnel   sign in to Dev Tunnels with GitHub in the browser that opens, using the GitHub account you "
+                "work with (for example, the one you use for GitHub Copilot). If GitHub shows another account, "
+                "switch there first."
+            )
         try:
             finished = self._run([self._cli, "user", "login", "--github"], interactive=True, timeout=None)
         except OSError as exc:
@@ -345,7 +349,14 @@ class DevTunnel:
             )
         who = self._who()
         if not _matches(who, want):
-            self._sign_out()
+            if who is not None:
+                self._sign_out()
+            if not want:
+                raise UpgradeError(
+                    "tunnel_sign_in_failed",
+                    f"Dev Tunnels reports {_describe(who)} instead of a GitHub sign-in, so nothing is published. "
+                    "Start the server again to retry.",
+                )
             other = f" If {who[1]} is the account you meant, pass --tunnel-account {who[1]}." if who else ""
             raise UpgradeError(
                 "tunnel_account_mismatch",
@@ -353,8 +364,13 @@ class DevTunnel:
                 f"and nothing is published. In your browser, sign in to GitHub as {want}, then start the server "
                 f"again.{other}",
             )
-        self.context.log(f"tunnel   Dev Tunnels is signed in as {want} (GitHub)")
-        return want
+        return self._signed_in(who, want)
+
+    def _signed_in(self, who: tuple[str, str], want: str | None) -> str:
+        account = _printable(want or who[1])
+        change = "" if want else " To use another GitHub account, start the server with --tunnel-account <username>."
+        self.context.log(f"tunnel   Dev Tunnels is signed in as {account} (GitHub).{change}")
+        return account
 
     # ----- the tunnel and its port --------------------------------------------------------
 

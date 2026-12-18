@@ -15,13 +15,17 @@ from starter_package_upgrades.api import ApplyOutcome
 from starter_package_upgrades.errors import UpgradeError
 from starter_package_upgrades.service import UpgradeService
 from tests.scripts.starter_package_upgrade_samples import (
+    CAPABILITIES_ID,
     CONNECTION_ID,
     CONNECTION_TEMPLATE,
     INSTRUCTIONS_ID,
+    INSTRUCTIONS_LIVE,
+    TEMPLATE_CAPABILITIES,
     TOPIC_ID,
     VARIABLE_ID,
     VARIABLE_LIVE,
     live_components,
+    people_search_preview,
     preview_payload,
 )
 
@@ -259,6 +263,44 @@ def test_custom_review_binds_the_merged_payload_and_readback_without_bypassing_r
     assert next(item for item in result["itemChecks"] if item["selectionId"] == VARIABLE_ID)["check"] == "matches"
     assert upgrade_error(service.apply, review["reviewId"], confirmed=True).code == "review_unavailable"
     assert len(backend.applied) == 1
+
+
+def test_split_agent_configuration_sends_one_decision_and_checks_each_part(
+    tmp_path: Path, backend: FakeBackend,
+) -> None:
+    backend.preview_payload = people_search_preview()
+    service = UpgradeService(tmp_path, connect=backend.connect, api=backend, apply_available=True)
+    view = service.open()
+    assert [item["selectionId"] for item in view["upgrade"]["conflicts"]] == [
+        TOPIC_ID, INSTRUCTIONS_ID, CAPABILITIES_ID, CONNECTION_ID, VARIABLE_ID]
+    assert upgrade_error(service.review, view["sessionId"], decisions()).code == "decisions_incomplete"
+
+    review = service.review(view["sessionId"], [*decisions(), {"selectionId": CAPABILITIES_ID, "resolution": "TakeTemplate"}])
+
+    conflict = next(item for item in review["summary"]["conflicts"] if item["selectionId"] == INSTRUCTIONS_ID)
+    assert conflict["resolution"] == "UseCustom"
+    assert conflict["parts"] == [
+        {"selectionId": INSTRUCTIONS_ID, "kind": "instructions", "resolution": "KeepMaker"},
+        {"selectionId": CAPABILITIES_ID, "kind": "agentCapabilities", "resolution": "TakeTemplate"},
+    ]
+    merged = {**INSTRUCTIONS_LIVE, "metadata": {**INSTRUCTIONS_LIVE["metadata"], "gptCapabilities": TEMPLATE_CAPABILITIES}}
+    backend.after_apply = lambda: backend.upgrade(topic=None, connection=CONNECTION_TEMPLATE, instructions=merged)
+    result = service.apply(review["reviewId"], confirmed=True)
+    items = backend.applied[0]["selection"]["conflicts"]["items"]
+    assert [item["selectionId"] for item in items] == [TOPIC_ID, INSTRUCTIONS_ID, CONNECTION_ID, VARIABLE_ID]
+    sent = items[1]["customChangeSet"]["botComponentChanges"][0]["component"]
+    assert sent["metadata"] == merged["metadata"]
+    checks = {check["selectionId"]: (check["resolution"], check["check"]) for check in result["itemChecks"]}
+    assert checks[INSTRUCTIONS_ID] == ("KeepMaker", "matches")
+    assert checks[CAPABILITIES_ID] == ("TakeTemplate", "matches")
+
+
+def test_suggestions_draft_only_from_a_saved_mergeable_item(service: UpgradeService) -> None:
+    session_id = service.open()["sessionId"]
+
+    assert service.merge_document(session_id, VARIABLE_ID.upper())["_live"] == VARIABLE_LIVE
+    assert upgrade_error(service.merge_document, session_id, TOPIC_ID).code == "custom_unsupported"
+    assert upgrade_error(service.merge_document, session_id, "component:other").code == "unknown_selection"
 
 
 def test_without_apply_a_review_only_summarizes_and_nothing_is_sent(

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.46 (POC)
+
+- The upgrade editor now uses the Microsoft Object Model on the server for
+  Copilot Studio YAML, structured instructions and AI drafts. Structured
+  comparisons need .NET 10 and the plugin's locked NuGet packages.
+- Bundle starter package upgrades plugin 0.3.9. When the agent's capabilities,
+  such as people search, differ from the template's, the review shows them as
+  their own **Agent capabilities** item next to **Instructions**, and applies
+  both choices together. Selecting either shows its comparison right away,
+  without a one-item list. The merge editor adds **Suggest with GitHub Copilot**:
+  a draft for the conflicts you haven't reviewed. Personal remote servers
+  also offer suggestions using the server computer's GitHub Copilot sign-in.
+  The editor ignores late replies after you close it. Suggestions never
+  apply changes to the agent. Accepts the service's `agentConfiguration:` selection ids.
+  Remote previews can use the maker's chosen environment and agent without
+  saving a target. Summary-only reviews are marked read-only.
+
 ## 0.4.45 (POC)
 
 - Bundle starter package upgrades plugin 0.3.8. Remote mode can run on your own

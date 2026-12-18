@@ -80,6 +80,19 @@ def conflict(selection_id: str, schema_name: str, conflict_type: str | None = "M
     return {"selectionId": selection_id, "schemaName": schema_name, "conflictType": conflict_type}
 
 
+CAPABILITIES_ID = f"{INSTRUCTIONS_ID}#agentCapabilities"
+TEMPLATE_CAPABILITIES = {"webBrowsing": False, "searchPeople": True}
+
+
+def people_search_preview(**options: Any) -> dict[str, Any]:
+    """A preview whose template also turns on people search, so the agent's capabilities differ."""
+    payload = preview_payload(**options)
+    for change in payload["conflicts"]["changeSet"]["botComponentChanges"]:
+        if change["component"]["$kind"] == "GptComponent":
+            change["component"]["metadata"]["gptCapabilities"] = dict(TEMPLATE_CAPABILITIES)
+    return payload
+
+
 def default_conflicts() -> list[dict[str, Any]]:
     return [
         conflict(TOPIC_ID, TOPIC_LIVE["schemaName"], "DeletedInPackage"),
