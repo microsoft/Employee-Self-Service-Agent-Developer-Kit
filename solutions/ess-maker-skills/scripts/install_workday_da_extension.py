@@ -36,8 +36,13 @@ class PacCliError(RuntimeError):
     """Raised when PAC is unavailable or cannot complete an operation."""
 
 
+def adk_pac_directory(environ=os.environ) -> Path:
+    """Keep the ADK launcher separate from other .NET global tools."""
+    return Path(environ.get("DOTNET_CLI_HOME", Path.home())) / ".dotnet" / "tools" / "ess-adk-pac"
+
+
 def resolve_pac_executable(environ=os.environ) -> Path:
-    """Prefer the shared managed PAC installation, then PAC on PATH."""
+    """Prefer managed PAC, then PATH, then the private ADK launcher."""
     local_app_data = environ.get("LOCALAPPDATA")
     if local_app_data:
         managed = Path(local_app_data) / "InternalTools" / "pac" / "pac.exe"
@@ -47,6 +52,9 @@ def resolve_pac_executable(environ=os.environ) -> Path:
         resolved = shutil.which(candidate)
         if resolved:
             return Path(resolved)
+    launcher = adk_pac_directory(environ) / ("pac.exe" if os.name == "nt" else "pac")
+    if launcher.is_file():
+        return launcher
     raise PacCliError(
         "PAC CLI is not installed. Install Microsoft Power Platform CLI, "
         "then retry /connect workday."

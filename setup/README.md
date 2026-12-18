@@ -253,9 +253,12 @@ no-op stubs. See the ADK "Telemetry & Privacy" section for the full data model.
 
 ## Dependencies
 
-The installer provisions the following dependencies. Users do not need to install these manually — the one-shot installer or Codespace handles everything.
+The full one-shot installer and Codespace provision the dependencies below.
+Offline, enterprise-policy, or installation failures produce explicit warnings
+and repair instructions; they do not establish Workday readiness. IT-managed
+machines can use pre-provisioned compatible tools.
 
-### System tools (installed via winget on Windows / Homebrew on macOS)
+### Local tools (platform installers and per-user .NET tooling)
 
 | Tool | Version | Purpose | FlightCheck only? |
 |------|---------|---------|:-----------------:|
@@ -264,8 +267,100 @@ The installer provisions the following dependencies. Users do not need to instal
 | GitHub CLI (`gh`) | Latest | Device-code auth flow for private repo clone | ❌ |
 | VS Code | Latest | Editor and Copilot host | ❌ |
 | PowerShell 7 | Latest | Script execution (Windows only) | ❌ |
-| .NET runtime / SDK | 10 | Object Model serialization; macOS installs a user-local SDK to verify NuGet signatures | ❌ |
+| .NET runtime / SDK | 10 runtime; SDK 10 or later for PAC acquisition | Object Model serialization and PAC installation; missing SDK/runtime is provisioned per user | ❌ |
 | NuGet | Latest available | Retrieves Microsoft Object Model packages using configured package sources | ❌ |
+| Power Platform CLI (`pac`) | Capability-checked, not a numeric minimum | Workday package installation and optional connection-discovery fallback | ❌ |
+
+### Power Platform CLI (PAC)
+
+The full Windows, macOS, and Codespaces paths run
+`solutions/ess-maker-skills/scripts/install_pac_cli.py` after cloning.
+FlightCheck-only installs do not provision PAC.
+
+The installer reports the **exact executable and version** selected by ADK,
+then reuses Workday Connect's read-only command/option probes: package
+installation, authentication-profile commands, and
+`connectivity list-connections --environment --json`. A version string alone
+is not proof of compatibility; no numeric minimum is established.
+
+A compatible existing copy is reused without installing an SDK or updating PAC.
+An incompatible or unlaunchable existing copy is preserved, with exact-path
+repair guidance. In particular,
+`%LOCALAPPDATA%\InternalTools\pac\pac.exe` takes precedence over PAC on PATH:
+installing or updating another copy does not fix that managed installation.
+Use its original provisioning mechanism or ask IT to repair it.
+
+If PAC is absent, the helper installs the latest stable
+`Microsoft.PowerApps.CLI.Tool` distribution as a
+[per-user .NET tool](https://learn.microsoft.com/power-platform/developer/howto/install-cli-net-tool)
+in an ADK-private tool directory, then verifies it through a PAC-specific
+launcher. This route needs an SDK, not
+just a runtime. The helper verifies an architecture-matched SDK (10 or later)
+and .NET 10 execution runtime; if missing, it uses Microsoft's
+[`dotnet-install` script](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script)
+to provision the .NET 10 SDK/runtime under the current user's `.dotnet` folder
+without elevation. Existing NuGet/proxy policy remains in effect.
+
+The launcher is under `%USERPROFILE%\.dotnet\tools\ess-adk-pac` on Windows or
+`$HOME/.dotnet/tools/ess-adk-pac` on macOS/Linux (`DOTNET_CLI_HOME` overrides the
+CLI home). Its `tool` subdirectory holds the actual PAC installation.
+Only the launcher's PATH entry is persisted and passed to installer-launched
+VS Code. `DOTNET_ROOT` and architecture-specific runtime settings apply only
+to the PAC child process; existing .NET applications keep their runtime
+discovery settings. The Windows launcher uses .NET Framework and is compiled
+with its built-in compiler, so it does not itself need the private .NET runtime.
+Close **all** existing VS Code windows and restart;
+on Codespaces, reconnect so the login-shell environment is refreshed.
+If environment persistence or refresh fails, PAC is not reported ready.
+
+To inspect compatibility without installing or updating anything, run from
+the repository root.
+
+Windows:
+
+```powershell
+python solutions\ess-maker-skills\scripts\install_pac_cli.py --check-only
+```
+
+macOS:
+
+```bash
+.venv/bin/python solutions/ess-maker-skills/scripts/install_pac_cli.py --check-only
+```
+
+Codespaces:
+
+```bash
+python solutions/ess-maker-skills/scripts/install_pac_cli.py --check-only
+```
+
+For a missing installation, rerun the same helper without `--check-only`.
+For an existing **.NET global-tool** copy, the supported manual update is:
+
+```text
+dotnet tool update --global Microsoft.PowerApps.CLI.Tool
+```
+
+For the ADK-private copy, use an SDK that supports PAC and target its `tool`
+directory instead:
+
+```text
+dotnet tool update --tool-path "<launcher-directory>/tool" Microsoft.PowerApps.CLI.Tool
+```
+
+Do not update an unrelated global copy to repair the ADK launcher.
+
+Verify the SDK/runtime first and recheck the selected executable afterward.
+For offline/policy-controlled machines, ask IT to provide compatible PAC and
+its architecture-matched runtime or approve access to the Microsoft SDK
+download and configured NuGet feeds; then rerun the check. No installer step
+signs in, creates/selects PAC authentication profiles, or installs the Workday
+package. Authentication remains an explained operation-time action for the
+intended maker, cloud, and environment.
+
+Workday Preflight remains conditional: missing package-install capability
+blocks only when the package is absent. If the package exists and API-based
+connection discovery works, unavailable PAC fallback remains a warning.
 
 ### Python packages (installed via pip from `scripts/requirements.txt`)
 
@@ -296,6 +391,7 @@ The devcontainer provides an equivalent pre-built environment:
 - **VS Code extensions:** Copilot, Copilot Chat, Python (specified in `customizations.vscode.extensions`)
 - **Additional features:** GitHub CLI (via devcontainer features)
 - **Additional runtime:** .NET 10, Mono, and NuGet for Microsoft Object Model serialization
+- **Workday tooling:** capability-checked PAC, with a per-user .NET SDK/runtime when needed
 
 ### Microsoft Object Model packages
 
