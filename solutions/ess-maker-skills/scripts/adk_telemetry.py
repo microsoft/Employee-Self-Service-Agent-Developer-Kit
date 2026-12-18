@@ -434,6 +434,9 @@ _THREADS: list[threading.Thread] = []
 # Serializes read-modify-write of the on-disk buffer across async emit threads.
 _BUFFER_LOCK = threading.Lock()
 
+# Serializes collector delivery without preventing new events from being queued.
+_BUFFER_FLUSH_LOCK = threading.Lock()
+
 # Serializes read-modify-write of ~/.adk/session.json (get_session) so
 # concurrent skills can't clobber each other's session/run bookkeeping.
 _SESSION_LOCK = threading.Lock()
@@ -831,17 +834,36 @@ def _buffer_append(envelopes: list[dict[str, Any]]) -> None:
 
 
 def _buffer_flush(ikey: str) -> None:
-    with _BUFFER_LOCK:
-        if not os.path.exists(BUFFER_PATH):
+    with _BUFFER_FLUSH_LOCK:
+        with _BUFFER_LOCK:
+            if not os.path.exists(BUFFER_PATH):
+                return
+            try:
+                with open(BUFFER_PATH, "r", encoding="utf-8") as f:
+                    lines = [ln for ln in f.read().splitlines() if ln.strip()]
+            except OSError:
+                return
+        if not lines:
             return
         try:
-            with open(BUFFER_PATH, "r", encoding="utf-8") as f:
-                lines = [ln for ln in f.read().splitlines() if ln.strip()]
-            if not lines:
-                return
             envs = [json.loads(ln) for ln in lines]
             if _fc._post(ikey, envs) in (200, 204):
-                os.remove(BUFFER_PATH)
+                with _BUFFER_LOCK:
+                    try:
+                        with open(BUFFER_PATH, "r", encoding="utf-8") as f:
+                            current = [
+                                ln for ln in f.read().splitlines() if ln.strip()
+                            ]
+                        if current[:len(lines)] != lines:
+                            return
+                        remaining = current[len(lines):]
+                        if remaining:
+                            with open(BUFFER_PATH, "w", encoding="utf-8") as f:
+                                f.write("\n".join(remaining) + "\n")
+                        else:
+                            os.remove(BUFFER_PATH)
+                    except OSError:
+                        pass
         except (OSError, ValueError):
             pass
         except Exception:  # noqa: BLE001 — flush is best-effort, never raises

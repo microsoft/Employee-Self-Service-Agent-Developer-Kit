@@ -175,7 +175,12 @@ def start(root: Path, *, emit_capability: bool = True) -> dict[str, Any]:
             return sync(root)
         return state
 
-    if state and not state.get("completed"):
+    observed = _checked_steps(steps_path)
+    if (
+        state
+        and not state.get("completed")
+        and observed >= int(state.get("completed_steps") or 0)
+    ):
         phase_started = datetime.fromisoformat(str(state["phase_started_at"]))
         state["phase_elapsed_ms"] = int(
             state.get("phase_elapsed_ms") or 0
@@ -190,7 +195,6 @@ def start(root: Path, *, emit_capability: bool = True) -> dict[str, Any]:
         _write_json(state_path, state)
         return state
 
-    observed = _checked_steps(steps_path)
     started = _now()
     state = {
         "correlation_id": str(uuid.uuid4()),

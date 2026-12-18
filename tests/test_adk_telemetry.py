@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 
 import pytest
@@ -699,6 +700,47 @@ def test_buffer_flushes_on_next_successful_emit(monkeypatch):
     # The buffered event was replayed (its own POST) plus the live event.
     flushed_names = [e["name"] for envs in posted for e in envs]
     assert "adk.capability.use" in flushed_names
+
+
+def test_buffer_flush_does_not_block_queuing_new_auth_outcome(monkeypatch):
+    adk._buffer_append([
+        adk.build_event("adk.existing", {"outcome": "success"}, "o:tok")
+    ])
+    collector_entered = threading.Event()
+    release_collector = threading.Event()
+
+    def _blocked_post(ikey, envs):
+        collector_entered.set()
+        assert release_collector.wait(2)
+        return 200
+
+    monkeypatch.setattr(_fc, "_post", _blocked_post)
+    flush_thread = threading.Thread(target=adk._buffer_flush, args=("ikey",))
+    flush_thread.start()
+    assert collector_entered.wait(1)
+
+    queued = threading.Event()
+
+    def _queue_auth():
+        adk.emit_auth_attempt(
+            service="dataverse",
+            outcome="success",
+            defer_delivery=True,
+        )
+        queued.set()
+
+    auth_thread = threading.Thread(target=_queue_auth)
+    auth_thread.start()
+    try:
+        assert queued.wait(1)
+    finally:
+        release_collector.set()
+        flush_thread.join(2)
+        auth_thread.join(2)
+
+    with open(adk.BUFFER_PATH, "r", encoding="utf-8") as f:
+        names = [json.loads(line)["name"] for line in f if line.strip()]
+    assert names == ["adk.auth.attempt"]
 
 
 def test_buffer_oversize_drops_oldest_and_accepts_newest(monkeypatch):

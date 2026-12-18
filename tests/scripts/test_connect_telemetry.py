@@ -102,6 +102,41 @@ def test_start_resumes_active_journey(monkeypatch, tmp_path):
     assert len(capability) == 1
 
 
+def test_start_resets_journey_when_checklist_restarts(monkeypatch, tmp_path):
+    _write_workspace(tmp_path, checked=0)
+    lifecycle = []
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "emit_connect_lifecycle",
+        lambda event, **kwargs: lifecycle.append((event, kwargs)),
+    )
+    monkeypatch.setattr(
+        connect_telemetry.adk_telemetry,
+        "emit_capability_use",
+        lambda *args, **kwargs: None,
+    )
+
+    first = connect_telemetry.start(tmp_path)
+    _write_workspace(tmp_path, checked=2)
+    connect_telemetry.sync(tmp_path)
+    _write_workspace(tmp_path, checked=0)
+
+    restarted = connect_telemetry.start(tmp_path)
+    assert restarted["correlation_id"] != first["correlation_id"]
+    assert restarted["completed_steps"] == 0
+    assert [event for event, _ in lifecycle[-2:]] == [
+        "invoked",
+        "phase_started",
+    ]
+
+    _write_workspace(tmp_path, checked=1)
+    connect_telemetry.sync(tmp_path)
+    assert lifecycle[-2][0] == "phase_completed"
+    assert lifecycle[-2][1]["step_index"] == 1
+    assert lifecycle[-1][0] == "phase_started"
+    assert lifecycle[-1][1]["step_index"] == 2
+
+
 def test_start_finishes_active_journey_when_checklist_is_complete(
     monkeypatch,
     tmp_path,
