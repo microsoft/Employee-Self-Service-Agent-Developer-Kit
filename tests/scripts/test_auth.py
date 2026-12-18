@@ -264,7 +264,7 @@ def test_authenticate_replaces_dataverse_rejected_cached_token(
         instances = 0
 
         def __init__(self, *args, **kwargs) -> None:
-            assert args == ("51f81489-12ee-4a9e-aaae-a2591f45987d",)
+            assert args == ("417219b4-3a7d-42a2-bdb1-972bd8281a02",)
             self.instance = FakeApp.instances
             FakeApp.instances += 1
 
@@ -421,7 +421,7 @@ def test_flow_admin_scope_remains_default() -> None:
 
 
 @pytest.mark.parametrize("silent", [False, True])
-def test_dataverse_keeps_upstream_client(
+def test_dataverse_uses_owned_client(
     flow_auth, dataverse_url, fake_tenant_id, monkeypatch, silent
 ) -> None:
     import adk_telemetry
@@ -443,7 +443,7 @@ def test_dataverse_keeps_upstream_client(
 
     assert auth.CLIENT_ID == "51f81489-12ee-4a9e-aaae-a2591f45987d"
     create_app.assert_called_once_with(
-        "51f81489-12ee-4a9e-aaae-a2591f45987d",
+        "417219b4-3a7d-42a2-bdb1-972bd8281a02",
         authority=f"https://login.microsoftonline.com/{fake_tenant_id}",
         token_cache=cache,
     )
@@ -472,7 +472,7 @@ def test_clear_token_cache_keeps_dataverse_client(
     )
 
     create_app.assert_called_once_with(
-        "51f81489-12ee-4a9e-aaae-a2591f45987d",
+        "417219b4-3a7d-42a2-bdb1-972bd8281a02",
         authority=f"https://login.microsoftonline.com/{fake_tenant_id}",
         token_cache=cache,
     )
@@ -502,8 +502,8 @@ def test_shared_cache_filters_access_tokens_by_client(
          "51f81489-12ee-4a9e-aaae-a2591f45987d",
          "https://service.flow.microsoft.com//Flows.Read.All")
         if resource == "flow" else
-        ("51f81489-12ee-4a9e-aaae-a2591f45987d",
-         "417219b4-3a7d-42a2-bdb1-972bd8281a02",
+        ("417219b4-3a7d-42a2-bdb1-972bd8281a02",
+         "51f81489-12ee-4a9e-aaae-a2591f45987d",
          f"{dataverse_url}/user_impersonation")
     )
     account = {
