@@ -220,7 +220,9 @@ If the rerun returns `setup-incomplete`, the agent is in the workspace but
 Setup's remaining steps are still pending (for example after **Checkpoint and
 refresh** reset them). Do not end with an error. Resume Setup once in this
 invocation for that exact agent, without repeating the first Message: run the
-setup-readiness FlightChecks `DA-AGENT-001` and `DA-CONTENT-001` and apply each
+setup-readiness FlightChecks `DA-AGENT-001` and `DA-CONTENT-001` as one batch
+through `src/skills/flightcheck/SKILL.md` with the retained target/account and
+`resultContract: setup-maintenance`; do not choose a backend here. Apply each
 result with `setup_existing_da.py maintain-flightcheck`, exactly as the
 readiness sequence in `foundation-setup/da-existing-dev.md` describes (same
 agent, environment, ring, and `--preferred-username "{SETUP_ACCOUNT}"`), then

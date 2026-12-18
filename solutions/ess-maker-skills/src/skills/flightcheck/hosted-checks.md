@@ -1,0 +1,292 @@
+<!-- Copyright (c) Microsoft Corporation. Licensed under the MIT License. -->
+
+# Hosted checks: compatibility and contracts
+
+This inventories the fourteen maker-only entries in WeveNova catalog `v4`:
+thirteen API checks and one manual connection-settings check. It does not
+establish deployment availability.
+Use the service catalog at invocation time and
+[hosted-equivalence.json](hosted-equivalence.json) for automatic admission.
+Matching IDs or scenario names do not establish equivalent validation.
+
+**Mock-backed development, incremental coverage and host-local MCP configuration
+are supported P0 conditions, not defects.** Hosted diagnostics can run through
+the configured tools. Automatic replacement of legacy assessments still needs
+assertion and caller-contract equivalence; that admission list remains empty.
+Once hosted is selected, neither failed nor simulated findings trigger a local
+fallback.
+
+The contracts below describe the reviewed v4 behavior, not an instruction to
+send old selections to a newer catalog. Automatic replacement of legacy
+assessments remains unadmitted: versioned assertions, complete selections and
+caller report contracts still require equivalence review. Discover the configured
+service's catalog before relying on any scenario or assertion.
+
+## Evidence and privacy contract
+
+WeveNova returns the minimum evidence needed for FlightCheck to produce a correct,
+actionable report. Enforce that boundary before REST/MCP serialization, not by
+asking the skill to redact a richer response. Sensitive inspection and comparison
+stay server-side; lack of evidence remains Not verified.
+
+Prefer a versioned backend assertion over returning observed configuration.
+Accept only declared, bounded expectations from the retained caller context and
+evaluate them against fresh authorized reads. A Pass covers every accepted
+condition of that assertion. Unsupported or unverifiable conditions cannot be
+silently ignored. The clone supplies expectations, not proof or an upload payload.
+
+Return check state, fixed reason codes, check/catalog versions, observation time,
+provenance, dependency/coverage information and actionable role-based guidance.
+Include only target identifiers needed to bind the response to the request, not
+additional identities. Owner/required-role fields identify operational roles,
+not people or contact details. Transaction stages use fixed categories.
+
+Do not return raw components, observed schema/ALM payloads, role inventories,
+employee identifiers or records, flow inputs/outputs, secrets or downstream
+error bodies. Do not add an open-ended evidence bag. Missing report evidence
+requires a stronger assertion contract, not unrestricted diagnostic data.
+Keep findings, expectations and manual answers out of service/client logs.
+
+## Catalog inventory
+
+| Hosted check | Mode | Assertion and required handling |
+| --- | --- | --- |
+| `DA-AGENT-001` | `api` | Read the exact agent; evaluate declared realm/authoring expectations server-side (C4). |
+| `DA-CONTENT-001` | `api` | Verify nonempty, typed authored content for that bot and any declared saved-schema expectation (C1). |
+| `ESS-SOLN-001` | `api` | Establish native ESS HR/IT identity from its canonical schema, not a display label or an environment-wide package. |
+| `ENV-001` | `api` | Read the exact selected environment as the maker. |
+| `ENV-002` | `api` | Verify explicit successful Dataverse provisioning; a linked URL is insufficient. |
+| `WD-DA-PKG-001` | `api` | Verify native HR identity and the `msdyn_EssWorkdayRuntime` package. |
+| `WD-DA-TOPIC-001` | `api` | Verify six required system topics exactly once and active. Optional employee conversations need not be enabled. |
+| `WD-DA-WIRING-001` | `api` | Verify one active ConversationStart initialization immediately before User Context Validate, without redundant initialization in User Context V2. |
+| `WD-DA-FLOW-001` | `api` | Verify the three reviewed runtime flows are distinct, present and active. |
+| `WD-DA-AUTH-001` | `api` | Verify the exact bot's MCSBot authorization and linked team's WriteAccess on both agent-facing runtime flows; this does not change grants. |
+| `WD-DA-ATTACH-001` | `manual` | Verify both Workday connection settings/bindings and Allow permission to share parameters. Apply its completion policy only in the host assessment (C8). |
+| `DV-CONN-001` | `api` | Verify one active, bound runtime Dataverse connection reference with the expected connector. |
+| `ENV-004` | `api` | Join the complete selected-agent dependency inventory to maker-visible physical connection health. Invisible is unverified, not deleted. |
+| `WD-RUN-001` | `api` | Inspect the latest eligible run of one selected, agent-bound Workday flow, with the retained manual-recheck bound and verified response semantics (C2/C5). |
+
+ConversationStart is a separate wiring assertion, not a seventh required Workday
+system topic. Native DA storage and its Dataverse-backed runtime package are
+distinct. The old licensing, administrator and automatic-litmus checks are absent;
+do not submit their IDs, infer that they passed or remove those requirements from
+an existing local/legacy request.
+
+`maker-workday-other-user` combines all fourteen entries with the mandatory
+employee handoff. `maker-only` performs all inspections but does not force that
+handoff on healthy history. `workday-other-user` is the focused history workflow.
+Both handoff scenarios continue with only agent/content/history; C8 governs
+retention of the full assessment across that narrower response.
+
+## Shared P0 handling
+
+### B1 - Backend data acquisition is outside ADK's responsibility
+
+Local WeveNova can use fixtures during development. Do not inspect its data
+source or require live dependency wiring as an ADK rollout gate. Consume the
+configured service contract. Preserve declared simulation and unavailable
+outcomes; simulated findings exercise the workflow but do not sign off a real
+deployment. This is expected development behavior, not a per-check correction.
+
+### B2 - FlightCheck owns the caller evidence contract
+
+Hosted target identity is `environmentId`, `agentId` and service `ring`.
+The service ring is not the agent's Dev/Test/Prod deployment realm. Version `2`
+of the agent and content assertions evaluates optional declared expectations
+for realm, authoring/ALM and saved schema. A request that omits an expectation
+does not establish that comparison. These stronger assertions still do not
+supply a legacy report or automatically admit a complete local selection.
+
+FlightCheck must compare the complete caller contract before selecting hosted
+and again before returning completion evidence. The requirements are defined
+in [backend-routing.md](backend-routing.md): exact target/account, stronger
+assertions, saved expectations, freshness/provenance and caller output evidence.
+Setup's maintenance reports and Connect's phase/provider/invocation evidence
+remain requirements, not optional formatting. Keep this mapping in the skill;
+do not add Python adapters, backend decisions in consumers, forged legacy output
+or report persistence in the stateless service.
+
+### B3 - Coverage grows incrementally
+
+P0 intentionally omits `DA-CONN-*` and provider/phase-specific Connect checks.
+Setup's complete access/connection/content batch and Connect's full phase
+batches therefore remain local. The hosted `setup`, `connect` and `workday`
+selectors are narrower service selections, not migration mappings for the
+existing scopes/profiles. ServiceNow and local-file checks are not covered.
+This is planned scope, not a defect. Do not split a batch or drop missing checks
+to make it fit; supported hosted-only diagnostics can run independently.
+
+### B4 - Use the host's configured MCP
+
+The backend exposes native MCP at `/mcp/flightCheck`; a host-local configuration
+can already supply it. Discover those tools and use the retained maker account.
+Absence from ADK's default registration is not a defect or reason to add a
+Python bridge. Keep transport configuration outside Setup/Connect. If the actual
+configured tool is unavailable, report that host error without switching an
+already selected hosted assessment to local.
+
+## Check-specific contracts
+
+### C1 - Content shape and schema parity
+
+`FlightCheckDependencyClient.ReadComponentsAsync` validates each nonempty string
+`$kind`, selected-bot identity and schema before counting components.
+`AuthoredComponentsCheck` compares content with the fresh agent schema where
+available and with a declared `expectedSchema`. The catalog bounds that input to
+1-256 ASCII letters, digits or underscores, starting with a letter or underscore.
+Keep the comparison server-side and case-insensitive; do not return live schema
+or raw component payloads.
+
+When a caller requires its saved schema, send that declared expectation. Agreement
+between two live reads alone is not proof of the saved expectation. Pass means
+the accepted assertion was verified; an established mismatch fails and missing
+or malformed evidence stays Not verified. Keep Core/SDK inputs, catalog schemas
+and the receiving service validation aligned; never infer proof from the clone.
+
+**Verification cases:** both live reads agree with each other but disagree with
+the clone; missing/blank/non-string `$kind`; missing schema evidence in the backend
+read. A known schema mismatch must not pass; missing or malformed evidence stays
+Not verified without disclosing the underlying values.
+
+### C2 - Selected-flow history has a distinct hosted contract
+
+Catalog `v4` uses `WD-RUN-001`, but its assertion is not equivalent to the local
+check with that ID. Every API/MCP caller uses the same server-side validation:
+
+- **Provider binding:** after verifying agent attachment, read the selected
+  flow's metadata and require the Workday connector identity
+  `shared_workdaysoap`. Missing, denied or malformed metadata and a non-Workday
+  flow remain Not verified; do not read their history or ask to repeat a test.
+- **Selection and verdict:** inspect the latest eligible agent-facing response
+  for one selected flow over 60 minutes, excluding runs before a supplied
+  `notBefore`. A latest pending run stays pending; never skip it for an older
+  success. Local `WD-RUN-001`
+  keeps its discovered-flow-set/any-recent-scoreable-success verdict. An earlier
+  success followed by a failure can pass the local aggregate and fail this
+  hosted diagnostic. Pin backend, catalog/check version and assertion, not just
+  the shared ID, to prevent an accidental replacement.
+- **Required input:** publish `required: ["flowId"]` in `apiInputSchema`.
+  A missing selection remains `flowSelectionRequired`, not a request to start
+  another test. ADK collects only the declared flow selection.
+
+Keep agent-facing response-branch validation. Top-level `Succeeded` alone,
+history access denial, incomplete history and an employee-path transaction
+must not be conflated.
+
+### C3 - The employee transaction stays outside FlightCheck
+
+The maker asks the intended employee to use the selected deployed ESS HR agent,
+their own Workday connection and an approved read-only question. The answer stays
+private. FlightCheck neither invokes that transaction nor impersonates the employee.
+The host records only the returned manual action's nonsensitive fields and waits
+for completion or an explicit retry. A declined or unfinished action does not
+authorize a history continuation. `flowInProgress` means wait and recheck the
+same run, not start another transaction. Keep connection-settings verification
+and the employee-test action separate, as [hosted.md](hosted.md) specifies.
+
+### C4 - Declared realm and authoring requirements
+
+`AgentAccessCheck` evaluates optional `expectedRealm` (`dev`, `test`, `prod`)
+and `authoringMode` (`devEnrolled`, `devOrUnenrolled`) against fresh native-agent
+evidence. The service ring `prod` does not mean the agent's realm is Prod.
+Use the retained caller's requirements; do not impose Dev eligibility on every
+diagnostic or equate read access with authoring eligibility. Missing/unknown
+evidence stays unverified and established mismatches fail. Return bounded
+findings, never the underlying realm or ALM payload.
+
+### C5 - A Workday connector does not establish response-branch semantics
+
+`ReadWorkdayFlowBindingAsync` establishes connector identity, not response
+classifier applicability. The acquisition boundary must separately verify that
+the selected flow definitions for the scored window implement the reviewed
+response semantics. Unknown branches remain Not verified, not Fail or Pass;
+top-level Succeeded alone is insufficient. Definite terminal run failures remain
+failures. A failed classifier read retains its dependency status instead of
+blaming an unverified flow definition. Return fixed reasons, not action names or
+payloads. Mock classifier evidence is explicitly simulated, not live verification.
+
+### C6 - Planning preserves classified dependency failures
+
+`FlightCheckService.PlanAsync` maps access denial/not-found to nondisclosing 403,
+unavailability/dependency cancellation to 503, timeout to 504, and invalid or
+identity-mismatched responses to 502. Malformed input returns the bounded 400
+contract before dependency reads. Caller cancellation remains cancellation.
+Preserve these categories through MCP instead of describing every error as a
+permission problem. Do not expose downstream bodies or identifiers and do not
+switch an already hosted assessment to local after failure.
+
+### C7 - Maker-visible access is not a role or entitlement assertion
+
+Catalog v4 checks access to the selected resources; it does not select the legacy
+Environment Maker or licensing handlers. Role labels, retained adapter fixtures
+and catalog presence are not proof of authorization or employee rights. Preserve
+any additional legacy caller requirements as unverified, not implicit passes.
+
+### C8 - Per-call coverage and accumulated assessment are separate
+
+Catalog v4 publishes `assessmentPolicy.version: "1"`; every response declares
+`coverage.scope: "currentCall"`. The service is stateless and keeps manual rows
+Not verified. A history continuation therefore lists earlier maker checks as
+unassessed for that call, not necessarily absent from the host assessment.
+
+The host retains the original target/account, selector, catalog/check versions,
+applicable inputs (including flow), handoff and original observation timestamps.
+Replace rerun findings even when they fail or become unverified. Keep unrechecked
+findings with their original freshness, but invalidate older findings and manual
+observations throughout the transitive dependent closure of any prerequisite
+that no longer passes. Never refresh old timestamps to make evidence look current.
+
+Apply `requiredForReadiness`, `failureBlocksReadiness` and each manual completion
+policy. The connection-settings action satisfies its manual prerequisite only
+with the declared required value/outcome and valid dependencies. Employee-test
+confirmation does not satisfy an API prerequisite. API prerequisites require
+fresh nonsimulated service evidence. Blocking failures mean Not ready;
+missing, unverified, invalidated or simulated prerequisites mean Coverage gap;
+completed prerequisites reach at most Runtime test required. Full Workday
+coverage remains false.
+
+For example, the combined scenario returns fourteen checks and two manual
+actions. Its history recheck returns three checks. Keep the other eleven
+findings and the connection-settings observation in the report, replacing only
+the three rerun findings and applying prerequisite invalidation. Do not present
+the three-check response as the complete maker assessment.
+
+Keep raw service states, current-call coverage and composed readiness separately
+visible. Send neither manual answers nor earlier findings to the service and add
+no service store. Unsupported/missing policy means pending assessment requirements,
+not an invented readiness verdict. The service's contract tests do not establish
+that a particular host has correctly rendered or retained this composition.
+
+### C9 - Passive history is supporting evidence, not employee attribution
+
+`WD-RUN-001` has `requiredForReadiness: false` and
+`failureBlocksReadiness: false`. Its pending or failed result remains visible,
+but it cannot clear other failures or make an employee record a maker prerequisite.
+A fresh success does not prove which employee ran the flow or verify their
+returned data. The manual workflow needs no new employee-identity attribution.
+Automatic selected-DA execution is absent from v4; its endpoint/audience/scope
+contract is a separate unresolved dependency, not permission to substitute a
+generic chat API or administrative reads.
+
+## Automatic admission
+
+Only reviewed equivalents belong under `checks` in hosted-equivalence.json;
+`blockedChecks` documents exclusions from legacy replacement, not a prohibition
+on explicit hosted diagnostics. `hostedOnly` means no reviewed legacy equivalent;
+C2 denotes intentionally different history semantics even with a matching ID. Before adding an equivalent,
+verify the complete assertion/dependency closure, target constraints and caller
+result contract. Exercise malformed components,
+schema/realm mismatch, mixed/multiple-flow history, missing coverage and
+hosted failures. An intentional assertion change needs a distinct identity
+or a version change plus a new equivalence review.
+
+Source locations in WeveNova are relative to `sources\dev\WeveNova`:
+`core\compute\FlightCheck\` contains the named handlers, catalog, planner,
+findings and service; `core\core\FlightCheck\` contains the observation/input/result
+models; `services\app\FlightCheck\FlightCheckDependencyClient.cs` owns the projections.
+ADK comparisons are under `solutions\ess-maker-skills\scripts\`:
+`flightcheck\checks\native_agent.py`, `flightcheck\checks\workday.py`, and
+`setup_existing_da.py`. The current service/host composition contract is documented in WeveNova's
+`docs\Design\flightcheck-assessment.md`. The PM employee-test requirement is
+`ideas-exp\specs\ess\flightcheck\spec.md` FR-67/68. Source and the discovered
+catalog establish implemented behavior; design intent alone does not.
