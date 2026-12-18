@@ -16,6 +16,27 @@ def _text(name):
     return (SKILLS / name).read_text(encoding="utf-8")
 
 
+def test_planner_telemetry_belongs_to_admitted_operations_not_helper_commands():
+    text = _text("planner/SKILL.md")
+    assert text.index("## Intent gate") < text.index("## Capability telemetry")
+    telemetry = text.split("## Capability telemetry", 1)[1].split("## Planner overview", 1)[0]
+    for phrase in (
+        "new substantive planning operation",
+        "scripts/emit_capability.py planner --invocation-source direct",
+        "--invocation-source delegated",
+        "setup-status", "snapshot-config", "capture-setup", "capture-discover",
+        "Do not emit", "Do not emit\nagain for a continuation",
+        "never retry an emission whose delivery is unknown",
+    ):
+        assert phrase in telemetry
+    assert text.count("scripts/emit_capability.py planner") == 1
+    assert "in-process on every call" not in text
+    for path in (".github/prompts/planner.prompt.md", ".github/skills/planner/SKILL.md"):
+        entry = (SKILLS.parents[1] / path).read_text(encoding="utf-8")
+        assert "**Capability telemetry**" in entry
+        assert "scripts/emit_capability.py planner" not in entry
+
+
 def test_plan_orientation_precedes_questions_and_permissions():
     text = _text("planner/SKILL.md")
     assert text.index("## Orient the maker") < text.index("## Gate")
