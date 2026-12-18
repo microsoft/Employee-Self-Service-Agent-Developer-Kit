@@ -144,22 +144,42 @@ beginDialog:
 
     - kind: BeginDialog
       id: get_leave_balance
-      displayName: Get Leave Balance
+      displayName: Read leave balances through the SOAP adapter
       input:
         binding:
-          parameters: ="{""params"":[{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """},{""key"":""{As_Of_Effective_Date}"",""value"":""" & Text(Topic.AsOfEffectiveDate, "yyyy-MM-dd") & """}]}"
+          requestParametersJson: |-
+            =JSON({
+              Employee_ID: Global.ESS_UserContext_Employee_Id,
+              As_Of_Effective_Date: Text(Topic.AsOfEffectiveDate, "yyyy-MM-dd")
+            }, JSONFormat.Compact)
           scenarioName: msdyn_WorkdayHCMRuntimeEmployeeGetVacationBalance
 
-      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
+      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemReadSOAPExecution
       output:
         binding:
-          errorResponse: Topic.balanceErrorResponse
+          connectorStatus: Topic.balanceConnectorStatus
+          errorMessage: Topic.balanceErrorResponse
+          failureReason: Topic.balanceFailureReason
           isSuccess: Topic.balanceIsSuccess
-          workdayResponse: Topic.balanceResponse
+          responseJson: Topic.balanceResponse
+
+    - kind: ConditionGroup
+      id: check_balance_result
+      conditions:
+        - id: balance_lookup_failed
+          condition: =IsBlank(Topic.balanceIsSuccess) || Topic.balanceIsSuccess <> true
+          actions:
+            - kind: SendActivity
+              id: balance_lookup_error
+              activity: I couldn't retrieve your leave balances from Workday. Nothing was submitted. Please ask to request time off again later. If this continues, contact your support team.
+
+            - kind: EndDialog
+              id: end_on_balance_error
 
     - kind: ParseValue
       id: parse_balance
       variable: Topic.parsedBalance
+      errorPolicy: DefaultBlank
       valueType:
         kind: Record
         properties:
@@ -188,6 +208,19 @@ beginDialog:
                 Value: String
 
       value: =Topic.balanceResponse
+
+    - kind: ConditionGroup
+      id: validate_balance_data
+      conditions:
+        - id: balance_data_invalid
+          condition: =IsBlank(Topic.parsedBalance) || CountRows(Topic.parsedBalance.PlanID) <> CountRows(Topic.parsedBalance.RemainingBalance)
+          actions:
+            - kind: SendActivity
+              id: invalid_balance_message
+              activity: Workday returned incomplete leave balance information, so I couldn't prepare your request. Nothing was submitted. Please try again later or contact your support team.
+
+            - kind: EndDialog
+              id: end_on_invalid_balance
 
     # ================================================================
     # PLAN BALANCE CONFIGURATION
@@ -270,7 +303,6 @@ beginDialog:
                     {
                       type: "Container",
                       style: "emphasis",
-                      bleed: true,
                       items: [
                         {
                           type: "TextBlock",
@@ -531,39 +563,14 @@ beginDialog:
       id: validate_dates
       conditions:
         - id: end_before_start
-          condition: =!IsBlank(Topic.endDate) && !IsBlank(Topic.startDate) && DateValue(Topic.endDate) < DateValue(Topic.startDate)
+          condition: =IfError(IsBlank(Topic.endDate) || IsBlank(Topic.startDate) || DateValue(Topic.endDate) < DateValue(Topic.startDate), true)
           actions:
             - kind: SendActivity
               id: date_error_msg
-              activity: The end date can't be earlier than the start date.
+              activity: Enter valid start and end dates, with the end date on or after the start date. Nothing was submitted. Please ask to request time off again with the corrected dates.
 
-            # Ask user if they want to try again
-            - kind: Question
-              id: ask_retry_dates
-              interruptionPolicy:
-                allowInterruption: false
-
-              variable: Topic.retryDateChoice
-              prompt: Would you like to try with different dates (Yes/No)?
-              entity: BooleanPrebuiltEntity
-
-            - kind: ConditionGroup
-              id: handle_retry_date_choice
-              conditions:
-                - id: user_wants_retry_dates
-                  condition: =Topic.retryDateChoice = true
-                  actions:
-                    - kind: GotoAction
-                      id: goto_form_on_date_retry
-                      actionId: collect_time_off
-
-              elseActions:
-                - kind: SendActivity
-                  id: end_on_no_date_retry
-                  activity: No problem! Let me know if you need anything else.
-
-                - kind: CancelAllDialogs
-                  id: cancel_on_no_date_retry
+            - kind: EndDialog
+              id: end_on_invalid_dates
 
     # ========================================================
     # V3: Build list of dates and pass to Plugin
@@ -611,6 +618,41 @@ beginDialog:
         - id: should_continue_building
           condition: =DateValue(Topic.currentDate) <= DateValue(Topic.endDate)
           actions:
+            - kind: BeginDialog
+              id: submit_time_off_date
+              displayName: Submit time off date through the SOAP adapter
+              input:
+                binding:
+                  requestParametersJson: |-
+                    =JSON({
+                      Employee_ID: Global.ESS_UserContext_Employee_Id,
+                      timeoff_Date: Topic.currentDate,
+                      timeoff_Time_Off_Type: Topic.timeOffType,
+                      timeoff_Hours_Per_Day: Topic.hoursPerDay,
+                      timeoff_Comment: Topic.timeOffComment,
+                      timeoff_Reason: Topic.resolvedReasonID
+                    }, JSONFormat.Compact)
+                  scenarioName: msdyn_WorkdayHCMRuntimeEmployeeEnterTimeOff_MultiDay
+
+              dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemWriteSOAPExecution
+              output:
+                binding:
+                  connectorStatus: Topic.connectorStatus
+                  errorMessage: Topic.errorResponse
+                  failureReason: Topic.failureReason
+                  isSuccess: Topic.isSuccess
+                  responseJson: Topic.workdayResponse
+
+            - kind: ConditionGroup
+              id: stop_date_loop_on_failure
+              conditions:
+                - id: date_submission_failed
+                  condition: =IsBlank(Topic.isSuccess) || Topic.isSuccess <> true
+                  actions:
+                    - kind: GotoAction
+                      id: goto_result_on_date_failure
+                      actionId: init_last_error
+
             # Append date to list (with comma separator if not first)
             - kind: SetVariable
               id: append_date
@@ -634,29 +676,8 @@ beginDialog:
       variable: Topic.totalDays
       value: =Topic.newIterator
 
+    # Legacy behavior removed:
     # Make single API call - Plugin will build XML entries from date list
-    - kind: BeginDialog
-      id: execute_workday_multiday
-      displayName: Submit Multi-Day Time Off Request
-      input:
-        binding:
-          parameters: |-
-            ="{""params"":[" &
-            "{""key"":""{Employee_ID}"",""value"":""" & Global.ESS_UserContext_Employee_Id & """}," &
-            "{""key"":""{timeoff_Dates}"",""value"":""" & Topic.dateList & """}," &
-            "{""key"":""{timeoff_Time_Off_Type}"",""value"":""" & Topic.timeOffType & """}," &
-            "{""key"":""{timeoff_Hours_Per_Day}"",""value"":""" & Topic.hoursPerDay & """}," &
-            "{""key"":""{timeoff_Comment}"",""value"":""" & Topic.timeOffComment & """}," &
-            "{""key"":""{timeoff_Reason}"",""value"":""" & Topic.resolvedReasonID & """}" &
-            "]}"
-          scenarioName: msdyn_WorkdayHCMRuntimeEmployeeEnterTimeOff_MultiDay
-
-      dialog: gptagent_copilotforemployeeselfservicehr.topic.WorkdaySystemGetCommonExecution
-      output:
-        binding:
-          errorResponse: Topic.errorResponse
-          isSuccess: Topic.isSuccess
-          workdayResponse: Topic.workdayResponse
 
     # Parse error message for display
     - kind: SetVariable
@@ -667,59 +688,93 @@ beginDialog:
     - kind: SetVariable
       id: parse_error_message
       variable: Topic.friendlyErrorMessage
-      value: =IfError(Text(ParseJSON(Topic.lastErrorMessage).error.message), IfError(Text(ParseJSON(Topic.lastErrorMessage).message), Topic.lastErrorMessage))
+      value: |-
+        =IfError(
+          With({diagnostic: ParseJSON(Topic.lastErrorMessage)},
+            Coalesce(
+              Concat(
+                Filter(Table(diagnostic.ConnectorDetails),
+                  Text(Value.Field) exactin ["message", "error.message", "error.innererror.message", "plainText"] &&
+                  !IsBlank(Text(Value.Value))),
+                Text(Value.Value), Char(10)),
+              Text(diagnostic.error.message),
+              Text(diagnostic.message),
+              ""
+            )
+          ),
+          If(!StartsWith(Trim(Topic.lastErrorMessage), "{") && !StartsWith(Trim(Topic.lastErrorMessage), "["), Topic.lastErrorMessage, "")
+        )
+
+    - kind: SetVariable
+      id: classify_submission_error
+      variable: Topic.failureCategory
+      value: |-
+        =With({message: Lower(Topic.friendlyErrorMessage)},
+          Switch(true,
+            Topic.failureReason exactin ["invalidRequest", "invalidConfiguration", "adapterConfigurationMissingOrInvalid", "invalidParameters", "invalidExtraction"], "configuration",
+            Topic.connectorStatus = 401 || Topic.connectorStatus = 403, "access",
+            Topic.failureReason = "serializationFailed" ||
+              Topic.connectorStatus = 429 || "rate limit" in message || "throttl" in message || "timeout" in message || "timed out" in message, "unknown",
+            (("insufficient" in message || "not enough" in message) && ("balance" in message || "leave" in message || "hours" in message || "days" in message)) ||
+              "negative balance" in message || ("balance" in message && ("exceed" in message || "available" in message)), "balance",
+            "exceed" in message || "maximum" in message || "limit" in message || "more than" in message || "greater than" in message || "at most" in message, "limit",
+            "overlap" in message || "already exists" in message || "duplicate" in message || "conflict" in message, "overlap",
+            "not eligible" in message || "ineligible" in message || "not entitled" in message, "eligibility",
+            "reason" in message && ("invalid" in message || "not valid" in message || "required" in message), "reason",
+            "not valid" in message || "invalid" in message || "validation" in message || "not allowed" in message, "validation",
+            "unknown"
+          )
+        )
 
     - kind: ConditionGroup
       id: report_result
       conditions:
         - id: request_failed
-          condition: =Topic.isSuccess = false
+          condition: =IsBlank(Topic.isSuccess) || Topic.isSuccess <> true
           actions:
-            # Use AI to generate a friendly, conversational error message
-            - kind: AnswerQuestionWithAI
-              id: generate_friendly_error
-              autoSend: false
-              variable: Topic.aiGeneratedError
-              userInput: =Topic.friendlyErrorMessage
-              additionalInstructions: Reframe the following Workday error message in a friendly way for an employee. Keep it to ONE short sentence describing what went wrong. Do NOT include suggestions or next steps. Do NOT apologize. Do NOT use technical jargon. Example output format - "The dates you selected conflict with an existing request."
-
-            # Set final error message with fallback
             - kind: SetVariable
               id: set_final_error_message
               variable: Topic.finalErrorMessage
-              value: =If(IsBlank(Topic.aiGeneratedError), "The dates you selected aren't available.", Topic.aiGeneratedError)
+              value: |-
+                =Switch(Topic.failureCategory,
+                  "configuration", "The agent's time off configuration is incomplete or invalid. Please contact your support team or request time off directly in Workday.",
+                  "access", "Workday didn't allow access to submit this request. Please check your Workday connection or contact your support team.",
+                  "balance", "Workday reports that this request exceeds your available leave balance. Reduce the requested hours or dates, or check your balance with HR.",
+                  "limit", "Workday reports that this request exceeds the allowed days or hours for this leave type. Shorten the date range or reduce the hours to meet your leave policy.",
+                  "overlap", "Workday reports that this request overlaps or duplicates existing time off. Review your existing requests before choosing different dates.",
+                  "eligibility", "Workday reports that you're not eligible for this leave type on the selected date. Choose an eligible leave type or check with HR.",
+                  "reason", "Workday reported a problem with the reason for this leave type. Please check the allowed reasons in Workday or ask your support team to verify the reason mapping.",
+                  "validation", "Workday didn't accept the request because it doesn't meet the leave rules or has invalid details. Review the leave type, dates, hours, and reason in Workday.",
+                  "I couldn't confirm whether Workday accepted this request. Please check your requests in Workday before submitting again to avoid duplicates. If the issue continues, contact your support team."
+                )
 
             - kind: SendActivity
               id: friendly_error_message
-              activity: "{Topic.finalErrorMessage}"
+              activity: |-
+                I stopped processing your time off request at {Topic.currentDate}.
 
-            # Ask user if they want to try again
-            - kind: Question
-              id: ask_retry
-              interruptionPolicy:
-                allowInterruption: false
-
-              variable: Topic.retryChoice
-              prompt: Would you like to try with different dates (Yes/No)?
-              entity: BooleanPrebuiltEntity
+                {Topic.finalErrorMessage}
 
             - kind: ConditionGroup
-              id: handle_retry_choice
+              id: report_partial_submission
               conditions:
-                - id: user_wants_retry
-                  condition: =Topic.retryChoice = true
+                - id: some_dates_submitted
+                  condition: =!IsBlank(Topic.dateList)
                   actions:
-                    - kind: GotoAction
-                      id: goto_form_on_retry
-                      actionId: collect_time_off
+                    - kind: SendActivity
+                      id: partial_submission_message
+                      activity: |-
+                        Workday reported successful submission for these dates: {Topic.dateList}. Those submissions have not been cancelled. I stopped at {Topic.currentDate} and did not attempt any later dates.
+
+                        Check Workday before retrying. Don't resubmit the successful dates. You can ask to request time off again for any remaining dates.
 
               elseActions:
                 - kind: SendActivity
-                  id: end_on_no_retry
-                  activity: No problem! Let me know if you need anything else.
+                  id: no_confirmed_submission_message
+                  activity: No dates were confirmed as submitted, and no later dates were attempted. Check Workday before retrying; you can then ask to request time off again with corrected details.
 
-                - kind: CancelAllDialogs
-                  id: cancel_on_no_retry
+            - kind: EndDialog
+              id: end_on_submission_error
 
       elseActions:
         - kind: SendActivity
