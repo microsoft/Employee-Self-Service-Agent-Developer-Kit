@@ -28,7 +28,7 @@
     "react-dom": "18.3.1",
     "rxjs": "5.5.12",
     "tsx": "4.23.15",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
