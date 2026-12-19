@@ -16,7 +16,7 @@
     "test:browser": "vite build --outDir .browser-dist && playwright test"
   },
   "dependencies": {
-    "@azure/msal-node": "7.0.1",
+    "@azure/msal-node": "7.1.0",
     "adaptivecards": "3.0.6",
     "botframework-webchat-component": "4.19.1",
     "dompurify": "3.4.16",
