@@ -13,10 +13,10 @@ via ``--checkpoint``:
     and Roles, Staffing, Time Off and Leave; Include Workday Owned Scope =
     Yes, required for the REST ``/workers/me`` call). Echoes the captured
     ``oauthClientId`` / ``tokenEndpoint``.
-  * ``WD-TENANT-001`` — Tenant Setup - Security is configured (redirect URL
-    set; OAuth 2.0 Clients + SAML enabled; SAML Service Provider ID matches
-    the exact Workday SAML entity ID) AND an active authentication rule allows
-    SAML for
+  * ``WD-TENANT-001`` — Tenant Setup - Security is configured (OAuth 2.0 Clients
+    + SAML enabled; SAML Service Provider ID matches the administrator-confirmed
+    Entra SAML Identifier; existing optional browser configuration preserved)
+    AND an active authentication rule allows SAML for
     the intended employee population. Echoes the captured ``restBaseUrl`` /
     ``soapBaseUrl`` / ``tenant`` / ``workdaySamlEntityId``.
 
@@ -161,15 +161,33 @@ def _check_tenant_security(config) -> list[CheckResult]:
     soap_base = _fmt(config, "soapBaseUrl")
     saml_entity_id = _fmt(config, "workdaySamlEntityId")
 
+    if saml_entity_id == _NOT_CAPTURED:
+        identity_guidance = (
+            "The administrator-confirmed SAML Identifier has not been captured. "
+            "Ask the Entra and Workday administrators to confirm the same exact "
+            "Service Provider ID, then record it as workdaySamlEntityId; do not "
+            "derive a replacement from the tenant name."
+        )
+    else:
+        identity_guidance = (
+            f"Verify the enabled SAML row uses Service Provider ID = {saml_entity_id}, "
+            "exactly matching the administrator-confirmed Entra SAML Identifier. "
+            "Do not replace a working value with a tenant-derived example."
+        )
+    browser_guidance = (
+        "Preserve any existing browser sign-on redirect and Entra Reply URLs. "
+        "A browser redirect is optional for this ESS SAML-bearer setup and "
+        "need not equal an Entra Reply URL."
+    )
+
     result = (
         "Workday admin task — verify in the Workday tenant, not "
         f"programmatically. Captured connection fields: tenant = {tenant}; "
         f"REST base = {rest_base}; SOAP base = {soap_base}; Workday SAML "
-        f"Service Provider ID = {saml_entity_id}. Confirm Tenant Setup - "
-        "Security has the "
-        "redirection URL set, OAuth 2.0 Clients and SAML enabled, and the "
-        "enabled SAML row uses the exact Service Provider ID above — and "
-        "that an active authentication rule allows SAML for the intended "
+        f"Service Provider ID = {saml_entity_id}. "
+        f"{identity_guidance} {browser_guidance} "
+        "Confirm Tenant Setup - Security has OAuth 2.0 Clients and SAML "
+        "enabled, and that an active authentication rule allows SAML for the intended "
         "employee population. If the existing active policy already provides "
         "that access, no policy change or activation is required."
     )
@@ -180,11 +198,10 @@ def _check_tenant_security(config) -> list[CheckResult]:
         description=_TENANT_DESC,
         result=result,
         remediation=(
-            "In Workday: (1) edit 'Tenant Setup - Security' — set the "
-            "redirection URL, enable OAuth 2.0 Clients and SAML, and verify "
-            "the SAML Service Provider ID equals "
-            "http://www.workday.com/{tenant}, not the api:// Entra application "
-            "ID URI; (2) open 'Manage Authentication Policies' and verify an active "
+            "In Workday: (1) open 'Tenant Setup - Security' and verify OAuth "
+            "2.0 Clients and SAML are enabled. "
+            f"{identity_guidance} {browser_guidance} "
+            "(2) open 'Manage Authentication Policies' and verify an active "
             "rule allows SAML for the intended employees. Do not invent an "
             "OAuth-client condition when the tenant UI does not expose one, "
             "and do not use an ISU/integration-system security-group rule for "
