@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 
-from flightcheck import registry
+from flightcheck import maker_diagnostics, registry
+from flightcheck.checks import da_validation, workday_da
 from flightcheck.da_checks import resolve_setup_checkpoint
-from flightcheck.da_execution import plan_da_checks
+from flightcheck.da_execution import DAExecutor, plan_da_checks, result_for
 from flightcheck.runner import LIFECYCLE_CHECKPOINT_SCHEMA_VERSION
 
 
@@ -27,22 +29,22 @@ SKILLS = (
 )
 FLIGHTCHECK = SKILLS / "flightcheck"
 
-# Reviewed catalog v4 ID -> local DA strategy. A shared ID is not an equivalence.
-LOCAL_STRATEGIES = {
-    "DA-AGENT-001": "native",
-    "DA-CONTENT-001": "native",
-    "ESS-SOLN-001": "native",
-    "ENV-001": "environment",
-    "ENV-002": "provisioning",
-    "WD-DA-PKG-001": "workday",
-    "WD-DA-TOPIC-001": "workday_topics",
-    "WD-DA-WIRING-001": "workday_wiring",
-    "WD-DA-FLOW-001": "workday",
-    "WD-DA-AUTH-001": "workday",
-    "WD-DA-ATTACH-001": "attachment",
-    "DV-CONN-001": "workday",
-    "ENV-004": "connections",
-    "WD-RUN-001": "run_history",
+# Registry declarations, not every client used inside a producer or its prerequisites.
+LOCAL_PRODUCERS = {
+    "DA-AGENT-001": ("native", {registry.AGENTBUILDER}),
+    "DA-CONTENT-001": ("native", {registry.AGENTBUILDER}),
+    "ESS-SOLN-001": ("native", {registry.AGENTBUILDER}),
+    "ENV-001": ("environment", {registry.BAP}),
+    "ENV-002": ("provisioning", {registry.BAP}),
+    "WD-DA-PKG-001": ("workday", {registry.DATAVERSE}),
+    "WD-DA-TOPIC-001": ("workday_topics", {registry.AGENTBUILDER}),
+    "WD-DA-WIRING-001": ("workday_wiring", {registry.AGENTBUILDER}),
+    "WD-DA-FLOW-001": ("workday", {registry.DATAVERSE}),
+    "WD-DA-AUTH-001": ("workday", {registry.DATAVERSE}),
+    "WD-DA-ATTACH-001": ("attachment", set()),
+    "DV-CONN-001": ("workday", {registry.DATAVERSE}),
+    "ENV-004": ("connections", {registry.AGENTBUILDER}),
+    "WD-RUN-001": ("run_history", {registry.DATAVERSE, registry.PP_ADMIN}),
 }
 
 
@@ -108,8 +110,7 @@ def test_skill_routes_one_assessment_before_running_python_or_mcp():
 def test_reviewed_maker_catalog_is_not_a_legacy_replacement_list():
     inventory = _table(_read("hosted-checks.md"), "Hosted check")
     assert {key: row[0] for key, row in inventory.items()} == {
-        key: "manual" if key == "WD-DA-ATTACH-001" else "api"
-        for key in LOCAL_STRATEGIES
+        key: "manual" if key == "WD-DA-ATTACH-001" else "api" for key in LOCAL_PRODUCERS
     }
     admission = json.loads(_read("hosted-equivalence.json"))
     assert admission["reviewedCatalogVersion"] == "v4"
@@ -125,13 +126,13 @@ def test_local_scopes_cannot_be_narrowed_to_the_maker_suite():
     full, _, _ = plan_da_checks(scope="full")
     local, local_plan, _ = plan_da_checks(local=True)
     servicenow, _, _ = plan_da_checks(scope="servicenow")
-    assert LOCAL_STRATEGIES.keys() < set(full)
+    assert LOCAL_PRODUCERS.keys() < set(full)
     assert local and all(spec.da.local for spec in local_plan)
     assert "SN-DA-AUTH-001" in servicenow
-    assert set(local + servicenow).isdisjoint(LOCAL_STRATEGIES)
+    assert set(local + servicenow).isdisjoint(LOCAL_PRODUCERS)
 
 
-@pytest.mark.parametrize("checkpoint", LOCAL_STRATEGIES)
+@pytest.mark.parametrize("checkpoint", LOCAL_PRODUCERS)
 def test_explicit_local_checkpoint_keeps_its_python_producer_and_prerequisites(
     checkpoint,
 ):
@@ -140,15 +141,61 @@ def test_explicit_local_checkpoint_keeps_its_python_producer_and_prerequisites(
     assert not aliases
     target = plan[-1]
     assert target.key == checkpoint
-    assert target.da.executable and target.da.strategy == LOCAL_STRATEGIES[checkpoint]
+    strategy, clients = LOCAL_PRODUCERS[checkpoint]
+    assert target.da.executable and target.da.strategy == strategy
+    assert target.clients == clients
+    requirements = registry.transitive_requirements(checkpoint)
+    assert requirements.pp_admin_flow_required is (checkpoint == "WD-RUN-001")
     prerequisites = ["DA-AGENT-001", "DA-CONTENT-001"]
     if checkpoint in prerequisites:
         prerequisites = prerequisites[: prerequisites.index(checkpoint)]
     elif checkpoint == "ENV-002":
         prerequisites.extend(["ENV-001", "ENV-004"])
     assert [item.key for item in plan[:-1]] == prerequisites
-    if checkpoint == "WD-RUN-001":
-        assert target.clients == {registry.DATAVERSE, registry.PP_ADMIN}
+
+
+@pytest.mark.parametrize("checkpoint", LOCAL_PRODUCERS)
+def test_local_executor_dispatches_to_the_expected_python_producer(
+    checkpoint, monkeypatch
+):
+    requested, plan, aliases = plan_da_checks(checkpoint=checkpoint)
+    runner = SimpleNamespace(da_explicit_selection=True, agent_slug="hr", env_id="dev")
+    runner.da_executor = DAExecutor(runner, SimpleNamespace(), requested, plan, aliases)
+
+    # Stub domain results, not HTTP. Group producers can satisfy several planned IDs.
+    def group(producer):
+        return lambda *_: [result_for(spec, "Passed", producer) for spec in plan]
+
+    monkeypatch.setattr(maker_diagnostics, "_check_native", group("native"))
+    monkeypatch.setattr(maker_diagnostics, "_check_environment", group("environment"))
+    monkeypatch.setattr(maker_diagnostics, "_check_connections", group("connections"))
+    monkeypatch.setattr(maker_diagnostics, "_check_workday", group("workday"))
+    monkeypatch.setattr(
+        workday_da, "_check_reviewed_workday_topics", group("workday_topics")
+    )
+    monkeypatch.setattr(
+        workday_da, "_check_runtime_template_wiring", group("workday_wiring")
+    )
+    monkeypatch.setattr(
+        da_validation,
+        "_provisioning",
+        lambda _, spec: result_for(spec, "Passed", "provisioning"),
+    )
+    monkeypatch.setattr(
+        da_validation,
+        "_run_history",
+        lambda _, spec: result_for(spec, "Passed", "run_history"),
+    )
+
+    rows = runner.da_executor.run(runner)
+    assert [row.checkpoint_id for row in rows] == [spec.key for spec in plan]
+    for row in rows:
+        if row.checkpoint_id == "WD-DA-ATTACH-001":
+            assert row.status == "Manual" and row.automation_type == "manual"
+            assert row.evidence["manualVerificationSteps"]
+        else:
+            assert row.status == "Passed"
+            assert row.result == LOCAL_PRODUCERS[row.checkpoint_id][0]
 
 
 def test_setup_requests_only_the_two_maintainable_checks():
@@ -178,7 +225,7 @@ def test_setup_requests_only_the_two_maintainable_checks():
 
 def test_connect_keeps_the_full_phase_and_invocation_bound_output():
     requested, _, _ = plan_da_checks(profile="workday-da:post-connection")
-    assert set(requested) - LOCAL_STRATEGIES.keys() == {"WD-CONN-012", "WD-REST-001"}
+    assert set(requested) - LOCAL_PRODUCERS.keys() == {"WD-CONN-012", "WD-REST-001"}
     assert "WD-DA-AUTH-001" in requested
     phase = (SKILLS / "connect" / "shared" / "lifecycle-runner.md").read_text(
         encoding="utf-8"
