@@ -69,16 +69,16 @@ Use the catalog, not these examples, as availability evidence. No wildcards,
 legacy profile IDs, mixed selector fields or automatic scenario remapping.
 Unrecognized selections remain unverified; do not quietly drop their checks.
 The maker catalog does not cover every local diagnostic or administrative task.
-Catalog `v4` contains thirteen API checks and the manual connection-settings
-check `WD-DA-ATTACH-001`. Its `WD-RUN-001` inspects the latest eligible run of
-one selected flow. The local check with the same ID retains its different
-discovered-flow-set/any-recent-scoreable-success assertion; matching IDs do not
-make them interchangeable. `WD-FLOW-HISTORY-001`, `WD-LITMUS-001` and the old
-licensing/administrator checks are not v4 selections.
+Catalog `v5` contains sixteen API checks and the manual connection-settings
+check `WD-DA-ATTACH-001`. For a sign-in, instructions or conversation inventory
+request, select the corresponding `DA-AUTH-001`, `DA-INSTRUCTIONS-001` or
+`DA-TOPIC-001` check. `agent_configuration` is a local producer name, not a
+check ID. `WD-FLOW-HISTORY-001`, `WD-LITMUS-001` and the old licensing and
+administrator checks are not v5 selections.
 
 For a complete hosted maker assessment that includes another employee's fresh
 test, select `maker-workday-other-user` when the catalog exposes it. It returns
-all fourteen checks plus separate connection-settings and employee-test actions.
+all seventeen checks and, when reached, separate connection-settings and employee-test actions.
 `maker-only` is the full inspection suite, but healthy history does not require
 a new employee test. `workday-other-user` forces that handoff but selects only
 history and agent/content prerequisites. Neither is a substitute for the combined
@@ -87,8 +87,8 @@ than silently dropping maker checks or the handoff. Preserve explicitly requeste
 focused selections.
 
 Build one request from the retained context, using only declared API inputs.
-This example includes a caller's optional Dev authoring and saved-schema
-requirements as well as the selected flow:
+This example uses the native ESS HR agent's Dev authoring and saved-schema
+requirements. The service discovers the active Workday flows:
 
 ```json
 {
@@ -97,30 +97,41 @@ requirements as well as the selected flow:
     "environmentId": "00000000-0000-4000-8000-000000001111",
     "agentId": "00000000-0000-4000-8000-000000002222",
     "ring": "prod",
-    "catalogVersion": "v4",
+    "catalogVersion": "v5",
     "selector": {"type": "scenario", "scenarioId": "maker-workday-other-user"},
     "checkInputs": {
       "DA-AGENT-001": {"expectedRealm": "dev", "authoringMode": "devEnrolled"},
-      "DA-CONTENT-001": {"expectedSchema": "Example_SavedSchema"},
-      "WD-RUN-001": {"flowId": "00000000-0000-4000-8000-000000003334"}
+      "DA-CONTENT-001": {"expectedSchema": "gptagent_copilotforemployeeselfservicehr"}
     }
   }
 }
 ```
 
-The example IDs and catalog version are illustrative, never defaults; use the
-fresh catalog's version. For selected `WD-RUN-001`, its catalog schema
-requires `checkInputs` containing
-`{"WD-RUN-001": {"flowId": "<selected flow GUID>"}}`.
-Use a caller-supplied exact flow or retained selected-agent clone/host context,
-never a guessed ID. WeveNova verifies current agent attachment and the Workday
-connector binding before reading history. Missing required input stays
-unverified; collect only that declared input, not permission to start another
-test. Do not invent an input for a catalog that does not declare it.
-Catalog v4 also declares optional `expectedRealm` and `authoringMode` under
+Use the selected target, the fresh catalog's version and only the caller's
+actual expectations, never defaults from the example. For ordinary
+`WD-RUN-001`, omit its input. The v5
+aggregate looks for any verified agent-facing success in the last 60 minutes.
+Only if the caller requests a narrower scope, add **one** of these entries
+to `checkInputs`, using their exact selected-agent flow IDs:
+
+```json
+{"WD-RUN-001": {"flowIds": ["00000000-0000-4000-8000-000000003333", "00000000-0000-4000-8000-000000003334"]}}
+```
+
+```json
+{"WD-RUN-001": {"flowId": "00000000-0000-4000-8000-000000003334"}}
+```
+
+`flowIds` selects an aggregate subset of 1-16 distinct nonzero GUIDs. Even
+with one entry it is not `flowId`, which diagnoses **only the latest run**.
+Never guess an ID or silently narrow incomplete discovery. WeveNova verifies
+attachment and Workday binding before reading history. Do not invent inputs
+for a catalog that does not declare them.
+
+Catalog v5 also declares optional `expectedRealm` and `authoringMode` under
 `DA-AGENT-001`, and `expectedSchema` under `DA-CONTENT-001`. Send them when the
 retained caller contract requires those comparisons, using the catalog's exact
-constraints. Send only string values in each check's input object. Omit unused
+constraints. Send expectations as strings. Omit unused
 fields rather than sending `null`. If a required expectation is unavailable,
 keep that comparison **Not verified** even if the narrower check passes.
 These are expectations for server-side verification, not proof.
@@ -137,12 +148,10 @@ when `isSimulated` is true. Dependencies are expected, even
 for a single ID. Stop on a mismatch or malformed plan. **For a preview, return
 the plan and stop.** Otherwise send the original request, not the plan, to run.
 
-Call `flightcheck_run` once with the request. The combined maker scenario requires
-the manual employee handoff even if existing history is healthy. Ask the intended
-employee to open the selected deployed ESS HR agent with their own Workday
-connection and ask "What is my employee ID?", or another approved read-only
-question if that topic is disabled. Keep the answer private; the maker returns
-to FlightCheck to inspect fresh selected-flow history. FlightCheck does not execute
+Call `flightcheck_run` once with the request. Wait for the returned findings
+and reached manual actions before asking anyone to run a test. The combined
+scenario requires a handoff even if earlier history was healthy, but a blocked
+dependency is not a request to start a test. FlightCheck does not execute
 the employee transaction, impersonate the employee or require their identity.
 Do not trigger flows, publish, modify topics or
 connections, probe employee data directly, or request privileged access.
@@ -197,6 +206,9 @@ not in Setup/Connect or a new Python adapter.
 For each returned action, retain `actionId`, `checkId`, `whatToVerify`,
 `requiredFields`, `observationSchema`, `allowedOutcomes`, `completionPolicy`,
 `guidanceKey` and `requiredRole`. Do not invent extra evidence requirements.
+Match it to a `notVerified` finding with no blockers and a reason in the
+catalog's `manualContract.triggerReasonCodes`. Do not construct actions for
+other unverified checks. A mismatched action is a contract error.
 
 Use host-supplied approved guidance, or the host's Microsoft Learn search and
 fetch tools, to ground the specific verification. Search with the product,
@@ -221,9 +233,18 @@ into Pass. `WD-DA-ATTACH-001` requires its own `verified: true` and
 requires `testStarted: true` and `outcome: "completed"`. Completing one never
 completes the other. The employee confirmation permits a history recheck, not
 an API pass. It does not identify a run or verify the employee's answer.
-History access denial is not a request to repeat a test. For `flowInProgress`,
-keep the same handoff and confirmation, ask the maker to wait and recheck, and
-do not ask the employee to start another request.
+Use the returned instructions for the reached `WD-RUN-001` action:
+
+| Reason | Host action |
+| --- | --- |
+| `otherUserRunRequired` | Ask the intended employee to use the selected deployed ESS HR agent with their own Workday connection. |
+| `noRecentFlowRun` | For an initial maker test, use the selected agent's Copilot Studio Test pane, not VS Code chat. After an existing handoff, retain it and investigate missing history rather than requesting another transaction. |
+| `flowInProgress` | Wait for the current run. Keep the same handoff and confirmation; do not start another request. |
+
+For a new test, ask "What is my employee ID" or use an approved read-only
+question if that topic is disabled. Never enable a topic or collect the
+answer. A denied read, incomplete inventory or unverified response contract
+requires investigation, not another test prompt.
 
 ## 5. Continue without changing the original request
 
@@ -243,7 +264,7 @@ verification remains separately outstanding if it is not complete.
 
 Require a nonempty supported `nextSelector` within the original selection and
 its dependencies. Keep the original `selector`, target, ring and catalog
-version and `checkInputs` (including the selected flow) at the top level. Retain the
+version and `checkInputs` (including any explicit flow selection) at the top level. Retain the
 initial response, its maker findings and both manual actions in the assessment.
 Add only the returned values; this example's timestamp is illustrative:
 
@@ -270,7 +291,7 @@ service's coverage to erase gaps or declare full readiness from merged subsets.
 Distinguish per-call service coverage from the accumulated assessment. Compose
 assessment readiness only under a supported catalog contract defining required
 prerequisites and eligible manual completion policies; never infer that policy.
-Catalog v4 publishes assessment policy version `1`: use each definition's
+Catalog v5 publishes assessment policy version `1`: use each definition's
 `requiredForReadiness` and `failureBlocksReadiness`, and each manual action's
 `completionPolicy.satisfiesPrerequisite`, `requiredField`, `requiredValue` and
 `requiredOutcome`. API prerequisites require fresh nonsimulated service evidence;
@@ -300,7 +321,8 @@ Label simulated evidence prominently. Preserve the service request ID for
 diagnostics and the host's per-call correlation ID when available.
 
 Never announce full Workday Ready when `fullWorkdayCoverage` is false. A history
-pass establishes only the selected flow's eligible response; it does not identify
+pass establishes an eligible response in the selected scope, not that every
+flow succeeded. It does not identify
 the employee, validate the returned employee ID or complete other missing checks.
 Retain failed history with its reason and next action. Do not infer cause or readiness
 from a top-level historical flow success. Do not promise two-hour monitoring,

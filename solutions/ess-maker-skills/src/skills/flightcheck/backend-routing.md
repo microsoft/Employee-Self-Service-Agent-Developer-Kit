@@ -127,9 +127,11 @@ context. The shared hosted workflow requires neither a workspace nor Python.
    against the service catalog without requiring legacy equivalents. Missing
    checks remain unverified; never silently drop one or switch to Python;
    do not reinterpret an existing local scope as a narrower hosted scenario.
-   Local and hosted v4 `WD-RUN-001` have different history assertions despite
-   sharing an ID. Do not map the local aggregate to the hosted selected-flow
-   check. The removed `WD-FLOW-HISTORY-001` and `WD-LITMUS-001` are not aliases.
+   For a hosted `WD-RUN-001` diagnostic, use the catalog's aggregate by default.
+   Do not narrow it to a single flow unless the caller requests that diagnostic.
+   The service verifies response definitions and bounds discovery; the aggregate
+   is not automatic admission for a legacy run. The removed
+   `WD-FLOW-HISTORY-001` and `WD-LITMUS-001` are not aliases.
 5. Pin the chosen backend, full original selection, target, account and, for
    hosted, catalog version in the current assessment. Only then execute.
    A plan must agree with the admitted selection and dependency closure.

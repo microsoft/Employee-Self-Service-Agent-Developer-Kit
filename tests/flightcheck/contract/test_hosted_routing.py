@@ -33,6 +33,9 @@ FLIGHTCHECK = SKILLS / "flightcheck"
 LOCAL_PRODUCERS = {
     "DA-AGENT-001": ("native", {registry.AGENTBUILDER}),
     "DA-CONTENT-001": ("native", {registry.AGENTBUILDER}),
+    "DA-AUTH-001": ("agent_configuration", set()),
+    "DA-INSTRUCTIONS-001": ("agent_configuration", set()),
+    "DA-TOPIC-001": ("agent_configuration", set()),
     "ESS-SOLN-001": ("native", {registry.AGENTBUILDER}),
     "ENV-001": ("environment", {registry.BAP}),
     "ENV-002": ("provisioning", {registry.BAP}),
@@ -113,12 +116,13 @@ def test_reviewed_maker_catalog_is_not_a_legacy_replacement_list():
         key: "manual" if key == "WD-DA-ATTACH-001" else "api" for key in LOCAL_PRODUCERS
     }
     admission = json.loads(_read("hosted-equivalence.json"))
-    assert admission["reviewedCatalogVersion"] == "v4"
+    assert admission["reviewedCatalogVersion"] == "v5"
     assert admission["resultContracts"] == ["diagnostic"]
     assert admission["checks"] == {}
     assert admission["blockedChecks"].keys() == inventory.keys()
     assert "C2" in admission["blockedChecks"]["WD-RUN-001"]
-    assert "one selected" in inventory["WD-RUN-001"][1]
+    assert "across active Workday flows by default" in inventory["WD-RUN-001"][1]
+    assert "explicit `flowId`" in inventory["WD-RUN-001"][1]
     assert "any-recent-scoreable-success" in _read("hosted-checks.md")
 
 
@@ -167,6 +171,9 @@ def test_local_executor_dispatches_to_the_expected_python_producer(
         return lambda *_: [result_for(spec, "Passed", producer) for spec in plan]
 
     monkeypatch.setattr(maker_diagnostics, "_check_native", group("native"))
+    monkeypatch.setattr(
+        maker_diagnostics, "_check_agent_configuration", group("agent_configuration")
+    )
     monkeypatch.setattr(maker_diagnostics, "_check_environment", group("environment"))
     monkeypatch.setattr(maker_diagnostics, "_check_connections", group("connections"))
     monkeypatch.setattr(maker_diagnostics, "_check_workday", group("workday"))
@@ -264,7 +271,7 @@ def test_mcp_examples_bind_the_target_selector_and_declared_inputs(hosted_exampl
         "selector",
         "checkInputs",
     }
-    assert (request["schemaVersion"], request["catalogVersion"]) == ("1", "v4")
+    assert (request["schemaVersion"], request["catalogVersion"]) == ("1", "v5")
     assert request["ring"] in {"prod", "preprod", "test"}
     assert UUID(request["environmentId"]).int and UUID(request["agentId"]).int
     assert request["selector"] == {
@@ -272,9 +279,7 @@ def test_mcp_examples_bind_the_target_selector_and_declared_inputs(hosted_exampl
         "scenarioId": "maker-workday-other-user",
     }
     inputs = request["checkInputs"]
-    assert set(inputs) == {"WD-RUN-001", "DA-AGENT-001", "DA-CONTENT-001"}
-    assert set(inputs["WD-RUN-001"]) == {"flowId"}
-    assert UUID(inputs["WD-RUN-001"]["flowId"]).int
+    assert set(inputs) == {"DA-AGENT-001", "DA-CONTENT-001"}
     assert inputs["DA-AGENT-001"] == {
         "expectedRealm": "dev",
         "authoringMode": "devEnrolled",
@@ -283,6 +288,39 @@ def test_mcp_examples_bind_the_target_selector_and_declared_inputs(hosted_exampl
     assert re.fullmatch(
         r"[A-Za-z_][A-Za-z0-9_]{0,255}", inputs["DA-CONTENT-001"]["expectedSchema"]
     )
+    assert workday_da.reviewed_workday_topic_schemas(
+        inputs["DA-CONTENT-001"]["expectedSchema"],
+        realm=inputs["DA-AGENT-001"]["expectedRealm"],
+    )
+
+
+def test_history_defaults_to_discovery_and_keeps_explicit_diagnostics_distinct(
+    hosted_examples,
+):
+    (request,) = (e["request"] for e in hosted_examples if "request" in e)
+    assert "WD-RUN-001" not in request["checkInputs"]
+    examples = [e["WD-RUN-001"] for e in hosted_examples if "WD-RUN-001" in e]
+    assert len(examples) == 2
+    (subset,) = (e["flowIds"] for e in examples if set(e) == {"flowIds"})
+    assert 1 < len(subset) <= 16
+    assert len({UUID(value) for value in subset}) == len(subset)
+    assert all(UUID(value).int for value in subset)
+    (latest,) = (e["flowId"] for e in examples if set(e) == {"flowId"})
+    assert UUID(latest).int
+
+
+def test_manual_work_is_scoped_to_reached_actions_and_never_restarts_a_run():
+    hosted = _read("hosted.md")
+    policy = " ".join(hosted.split())
+    assert "catalog's `manualContract.triggerReasonCodes`" in policy
+    actions = _table(hosted, "Reason")
+    assert set(actions) == {"noRecentFlowRun", "otherUserRunRequired", "flowInProgress"}
+    assert "Copilot Studio Test pane" in actions["noRecentFlowRun"][0]
+    assert "retain it" in actions["noRecentFlowRun"][0]
+    assert "selected deployed ESS HR agent" in actions["otherUserRunRequired"][0]
+    assert "do not start another request" in actions["flowInProgress"][0]
+    assert "Only actions named by `requiredActionIds` gate that continuation" in policy
+    assert "the employee-test action gates the history read" in policy
 
 
 def test_recheck_adds_only_the_returned_selector_and_exact_time_boundary(
