@@ -163,8 +163,8 @@ After every successful `attach` or unchanged existing-workspace resume, run the 
 Use the stable `--setup-check` selectors below for execution and maintenance. FlightCheck resolves each selector from its authoritative [inventory](../../../scripts/flightcheck/da_inventory.csv); do not substitute or maintain checkpoint IDs in these commands. Keep the stable selector names in evidence folder paths.
 
 Invoke `src/skills/flightcheck/SKILL.md` once for this whole readiness batch:
-pass the retained target/account, required checkpoints `DA-AGENT-001`,
-`DA-CONN-*`, and `DA-CONTENT-001`, and `resultContract: setup-maintenance`.
+pass the retained target/account, the `agent-access` and `agent-content`
+selectors, and `resultContract: setup-maintenance`.
 FlightCheck owns backend selection; do not select a mode/version or substitute
 the hosted `setup` scenario here. Provide these unchanged local execution
 recipes and dedicated evidence folders to FlightCheck, rather than executing

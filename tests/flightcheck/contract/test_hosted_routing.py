@@ -1,0 +1,299 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+"""Offline contracts for the skill's routing instructions and the real local DA planner."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from flightcheck import registry
+from flightcheck.da_checks import resolve_setup_checkpoint
+from flightcheck.da_execution import plan_da_checks
+from flightcheck.runner import LIFECYCLE_CHECKPOINT_SCHEMA_VERSION
+
+
+SKILLS = (
+    Path(__file__).resolve().parents[3]
+    / "solutions"
+    / "ess-maker-skills"
+    / "src"
+    / "skills"
+)
+FLIGHTCHECK = SKILLS / "flightcheck"
+
+# Reviewed catalog v4 ID -> local DA strategy. A shared ID is not an equivalence.
+LOCAL_STRATEGIES = {
+    "DA-AGENT-001": "native",
+    "DA-CONTENT-001": "native",
+    "ESS-SOLN-001": "native",
+    "ENV-001": "environment",
+    "ENV-002": "provisioning",
+    "WD-DA-PKG-001": "workday",
+    "WD-DA-TOPIC-001": "workday_topics",
+    "WD-DA-WIRING-001": "workday_wiring",
+    "WD-DA-FLOW-001": "workday",
+    "WD-DA-AUTH-001": "workday",
+    "WD-DA-ATTACH-001": "attachment",
+    "DV-CONN-001": "workday",
+    "ENV-004": "connections",
+    "WD-RUN-001": "run_history",
+}
+
+
+def _table(document: str, heading: str) -> dict[str, list[str]]:
+    lines = document[document.index(f"| {heading} |") :].splitlines()
+    rows = {}
+    for line in lines[2:]:
+        if not line.startswith("|"):
+            break
+        key, *values = [
+            re.sub(r"^`([^`]*)`$", r"\1", cell.strip())
+            for cell in line.strip("|").split("|")
+        ]
+        assert key not in rows, f"Duplicate {heading}: {key}"
+        rows[key] = values
+    return rows
+
+
+def _read(name: str) -> str:
+    return (FLIGHTCHECK / name).read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def hosted_examples():
+    blocks = re.findall(r"```json\n(.*?)\n```", _read("hosted.md"), re.S)
+    return [json.loads(block) for block in blocks]
+
+
+def test_skill_routes_one_assessment_before_running_python_or_mcp():
+    entry = _read("SKILL.md")
+    assert (
+        entry.index("backend-routing.md")
+        < entry.index("hosted.md")
+        < entry.index("## Local experience")
+    )
+    routing = _read("backend-routing.md")
+    assert _table(
+        routing,
+        "Mode | Direct maker diagnostic | Legacy assessment with a contract gap",
+    ) == {
+        "Absent": ["local", "local"],
+        "local": ["local", "local"],
+        "auto": ["hosted", "local"],
+        "hosted": ["hosted", "blocked"],
+    }
+    policy = " ".join(routing.split())
+    assert "`/flightcheck hosted`" in policy
+    assert (
+        "selects hosted-only for that assessment without changing the saved policy"
+        in policy
+    )
+    assert (
+        "do not filter by local roles, profiles or the legacy equivalence list"
+        in policy
+    )
+    assert "Do not split a batch into individually routed checkpoints" in policy
+    assert (
+        "a failed check **never** triggers local execution. A retry remains hosted"
+        in policy
+    )
+
+
+def test_reviewed_maker_catalog_is_not_a_legacy_replacement_list():
+    inventory = _table(_read("hosted-checks.md"), "Hosted check")
+    assert {key: row[0] for key, row in inventory.items()} == {
+        key: "manual" if key == "WD-DA-ATTACH-001" else "api"
+        for key in LOCAL_STRATEGIES
+    }
+    admission = json.loads(_read("hosted-equivalence.json"))
+    assert admission["reviewedCatalogVersion"] == "v4"
+    assert admission["resultContracts"] == ["diagnostic"]
+    assert admission["checks"] == {}
+    assert admission["blockedChecks"].keys() == inventory.keys()
+    assert "C2" in admission["blockedChecks"]["WD-RUN-001"]
+    assert "one selected" in inventory["WD-RUN-001"][1]
+    assert "any-recent-scoreable-success" in _read("hosted-checks.md")
+
+
+def test_local_scopes_cannot_be_narrowed_to_the_maker_suite():
+    full, _, _ = plan_da_checks(scope="full")
+    local, local_plan, _ = plan_da_checks(local=True)
+    servicenow, _, _ = plan_da_checks(scope="servicenow")
+    assert LOCAL_STRATEGIES.keys() < set(full)
+    assert local and all(spec.da.local for spec in local_plan)
+    assert "SN-DA-AUTH-001" in servicenow
+    assert set(local + servicenow).isdisjoint(LOCAL_STRATEGIES)
+
+
+@pytest.mark.parametrize("checkpoint", LOCAL_STRATEGIES)
+def test_explicit_local_checkpoint_keeps_its_python_producer_and_prerequisites(
+    checkpoint,
+):
+    requested, plan, aliases = plan_da_checks(checkpoint=checkpoint)
+    assert requested == (checkpoint,)
+    assert not aliases
+    target = plan[-1]
+    assert target.key == checkpoint
+    assert target.da.executable and target.da.strategy == LOCAL_STRATEGIES[checkpoint]
+    prerequisites = ["DA-AGENT-001", "DA-CONTENT-001"]
+    if checkpoint in prerequisites:
+        prerequisites = prerequisites[: prerequisites.index(checkpoint)]
+    elif checkpoint == "ENV-002":
+        prerequisites.extend(["ENV-001", "ENV-004"])
+    assert [item.key for item in plan[:-1]] == prerequisites
+    if checkpoint == "WD-RUN-001":
+        assert target.clients == {registry.DATAVERSE, registry.PP_ADMIN}
+
+
+def test_setup_requests_only_the_two_maintainable_checks():
+    setup = (SKILLS / "foundation-setup" / "da-existing-dev.md").read_text(
+        encoding="utf-8"
+    )
+    keys = re.findall(
+        r"^python scripts/flightcheck/cli\.py --setup-check (\S+)", setup, re.M
+    )
+    requested, _, _ = plan_da_checks(profile="workday-da:setup-readiness")
+    assert (
+        tuple(map(resolve_setup_checkpoint, keys))
+        == requested
+        == ("DA-AGENT-001", "DA-CONTENT-001")
+    )
+    assert re.findall(r"maintain-flightcheck .*?--setup-check (\S+)", setup) == keys
+    assert "DA-CONN-*" not in _read("hosted-checks.md")
+    for caller in (
+        setup,
+        (SKILLS / "connect" / "servicenow" / "entry.md").read_text(encoding="utf-8"),
+    ):
+        assert "DA-CONN-*" not in caller
+        assert "resultContract: setup-maintenance" in caller
+        assert "setup_existing_da.py maintain-flightcheck" in caller
+        assert "flightcheck.mode" not in caller
+
+
+def test_connect_keeps_the_full_phase_and_invocation_bound_output():
+    requested, _, _ = plan_da_checks(profile="workday-da:post-connection")
+    assert set(requested) - LOCAL_STRATEGIES.keys() == {"WD-CONN-012", "WD-REST-001"}
+    assert "WD-DA-AUTH-001" in requested
+    phase = (SKILLS / "connect" / "shared" / "lifecycle-runner.md").read_text(
+        encoding="utf-8"
+    )
+    assert "resultContract: connect-checkpoint" in phase
+    assert "flightcheck.mode" not in phase
+    assert LIFECYCLE_CHECKPOINT_SCHEMA_VERSION in phase
+    assert "--compact-result" in phase
+    assert '--invocation-id "{CHECKPOINT_INVOCATION_ID}"' in phase
+
+
+def test_mcp_examples_bind_the_target_selector_and_declared_inputs(hosted_examples):
+    hosted = _read("hosted.md")
+    assert _table(hosted, "Tool") == {
+        "flightcheck_catalog": ["{}", "GET /api/beta/flightcheck/catalog"],
+        "flightcheck_plan": ['{"request": { ... }}', "POST /api/beta/flightcheck/plan"],
+        "flightcheck_run": ['{"request": { ... }}', "POST /api/beta/flightcheck/run"],
+    }
+    assert "Omit unused fields rather than sending `null`" in " ".join(hosted.split())
+    selectors = [example for example in hosted_examples if "type" in example]
+    assert {
+        "type": "checks",
+        "checkIds": ["DA-AGENT-001", "DA-CONTENT-001"],
+    } in selectors
+    assert {"type": "scenario", "scenarioId": "setup"} in selectors
+    assert {"type": "suite", "suiteId": "prerequisites"} in selectors
+    (call,) = (example for example in hosted_examples if "request" in example)
+    assert set(call) == {"request"}
+    request = call["request"]
+    assert set(request) == {
+        "schemaVersion",
+        "catalogVersion",
+        "environmentId",
+        "agentId",
+        "ring",
+        "selector",
+        "checkInputs",
+    }
+    assert (request["schemaVersion"], request["catalogVersion"]) == ("1", "v4")
+    assert request["ring"] in {"prod", "preprod", "test"}
+    assert UUID(request["environmentId"]).int and UUID(request["agentId"]).int
+    assert request["selector"] == {
+        "type": "scenario",
+        "scenarioId": "maker-workday-other-user",
+    }
+    inputs = request["checkInputs"]
+    assert set(inputs) == {"WD-RUN-001", "DA-AGENT-001", "DA-CONTENT-001"}
+    assert set(inputs["WD-RUN-001"]) == {"flowId"}
+    assert UUID(inputs["WD-RUN-001"]["flowId"]).int
+    assert inputs["DA-AGENT-001"] == {
+        "expectedRealm": "dev",
+        "authoringMode": "devEnrolled",
+    }
+    assert set(inputs["DA-CONTENT-001"]) == {"expectedSchema"}
+    assert re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]{0,255}", inputs["DA-CONTENT-001"]["expectedSchema"]
+    )
+
+
+def test_recheck_adds_only_the_returned_selector_and_exact_time_boundary(
+    hosted_examples,
+):
+    hosted = _read("hosted.md")
+    (delta,) = (example for example in hosted_examples if "continuation" in example)
+    assert set(delta) == {"continuation"}
+    continuation = delta["continuation"]
+    assert set(continuation) == {"nextSelector", "notBefore"}
+    assert continuation["nextSelector"] == {
+        "type": "checks",
+        "checkIds": ["WD-RUN-001"],
+    }
+    assert re.fullmatch(
+        r".*T\d\d:\d\d:\d\d\.\d{7}[+-]\d\d:\d\d", continuation["notBefore"]
+    )
+    assert "Copy `notBefore` as the exact returned string" in " ".join(hosted.split())
+
+
+def test_hosted_results_keep_service_evidence_separate_from_manual_completion():
+    hosted = _read("hosted.md")
+    fields = _table(hosted, "Field")
+    assert set(fields) == {
+        "schemaVersion",
+        "catalogVersion",
+        "requestId",
+        "target",
+        "executionStatus",
+        "results[]",
+        "results[].state",
+        "coverage",
+        "manualRequests",
+        "continuation",
+    }
+    assert re.findall(r"`(\w+)`", fields["executionStatus"][0]) == [
+        "complete",
+        "awaitingManual",
+        "partial",
+    ]
+    assert re.findall(r"`(\w+)`", fields["results[].state"][0]) == [
+        "pass",
+        "fail",
+        "notVerified",
+        "notApplicable",
+    ]
+    for field, names in {
+        "results[]": "checkId checkVersion source reasonCode observedAt runStartedAt blockedBy owner requiredRole nextAction furthestStep",
+        "coverage": "scope readiness requiredCheckIds unassessedCheckIds deferredCheckIds fullWorkdayCoverage isSimulated",
+        "continuation": "kind nextSelector notBefore requiredActionIds pendingCheckIds",
+    }.items():
+        assert set(re.findall(r"`(\w+)`", fields[field][0])) == set(names.split())
+    assert set(_table(hosted, "Kind")) == {"none", "recheck", "advance"}
+    policy = " ".join(hosted.split())
+    assert '`scope: "currentCall"`' in fields["coverage"][0]
+    assert '`source: "mock"` or `coverage.isSimulated: true`' in policy
+    assert "Never use them to complete a real caller gate" in policy
+    assert (
+        "The employee confirmation permits a history recheck, not an API pass" in policy
+    )
+    assert "A history-only continuation must not replace the full-maker table" in policy

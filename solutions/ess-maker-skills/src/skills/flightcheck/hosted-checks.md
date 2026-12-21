@@ -106,10 +106,11 @@ or report persistence in the stateless service.
 ### B3 - Coverage grows incrementally
 
 Running the maker `setup` or `connect` scenario is a diagnostic, not an
-instruction to run the corresponding lifecycle. In particular the lifecycle
-batches require other checks such as `DA-CONN-*` and provider/phase evidence.
-Do not split those batches or treat an inline maker report as their completion
-record. ServiceNow and local-file checks are not in the v4 maker suite.
+instruction to run the corresponding lifecycle. Setup needs maintenance
+reports for agent access and content. Connect needs its complete phase,
+including provider-specific checks and invocation evidence. Do not split a
+batch or treat an inline maker report as its completion record. ServiceNow
+and local-file checks are not in the v4 maker suite.
 
 ### B4 - Use the host's configured MCP
 

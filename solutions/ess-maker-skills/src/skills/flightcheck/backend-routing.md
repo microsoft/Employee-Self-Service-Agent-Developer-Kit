@@ -71,11 +71,18 @@ context already needed for this invocation. The optional setting is:
 {"flightcheck": {"mode": "auto"}}
 ```
 
-| Mode | Meaning |
-| --- | --- |
-| Absent, or `local` | Rollout is off. Use the existing local implementation without contacting the hosted service. |
-| `auto` | Use the service catalog for direct maker diagnostics. For legacy assessments require equivalent coverage and a compatible result contract before replacing the local runner. |
-| `hosted` | Hosted-only. An unsupported request remains unverified; never execute local checks. |
+| Mode | Direct maker diagnostic | Legacy assessment with a contract gap |
+| --- | --- | --- |
+| Absent | `local` | `local` |
+| `local` | `local` | `local` |
+| `auto` | `hosted` | `local` |
+| `hosted` | `hosted` | `blocked` |
+
+`local` uses the Python runner without contacting the hosted service.
+`hosted` uses the service catalog and authenticated host tools. `blocked`
+leaves the request unverified without executing either backend. A legacy
+assessment in `auto` can use hosted only when the complete coverage and
+output contract are equivalent, as defined below.
 
 A malformed setting or unreadable/invalid configuration is an error, not a
 default. Do not write this setting during ordinary Setup or Connect. A direct

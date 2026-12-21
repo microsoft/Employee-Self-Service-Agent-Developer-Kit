@@ -86,7 +86,9 @@ request. If the combined scenario is unavailable, report the coverage gap rather
 than silently dropping maker checks or the handoff. Preserve explicitly requested
 focused selections.
 
-Build one request from the retained context, using only declared API inputs:
+Build one request from the retained context, using only declared API inputs.
+This example includes a caller's optional Dev authoring and saved-schema
+requirements as well as the selected flow:
 
 ```json
 {
@@ -97,7 +99,11 @@ Build one request from the retained context, using only declared API inputs:
     "ring": "prod",
     "catalogVersion": "v4",
     "selector": {"type": "scenario", "scenarioId": "maker-workday-other-user"},
-    "checkInputs": {"WD-RUN-001": {"flowId": "00000000-0000-4000-8000-000000003334"}}
+    "checkInputs": {
+      "DA-AGENT-001": {"expectedRealm": "dev", "authoringMode": "devEnrolled"},
+      "DA-CONTENT-001": {"expectedSchema": "Example_SavedSchema"},
+      "WD-RUN-001": {"flowId": "00000000-0000-4000-8000-000000003334"}
+    }
   }
 }
 ```
@@ -126,7 +132,8 @@ Learn text, local paths, tenant ID, credentials or legacy CLI options.
 Use `flightcheck_plan` for a requested preview and for an auto-routed request's
 compatibility check. Planning reads the selected agent; it does not evaluate
 checks or save a job. Check the target, version, `selectedCheckIds`, expanded
-`checkIds` and `layers` against the catalog. Dependencies are expected, even
+`checkIds` and `layers` against the catalog. Label simulated target access
+when `isSimulated` is true. Dependencies are expected, even
 for a single ID. Stop on a mismatch or malformed plan. **For a preview, return
 the plan and stop.** Otherwise send the original request, not the plan, to run.
 
@@ -151,9 +158,13 @@ completion. A returned prerequisite blocker remains visible.
 
 | Field | Meaning |
 | --- | --- |
+| `schemaVersion` | Response schema `"1"`. |
+| `catalogVersion` | The version pinned at discovery. |
+| `requestId` | Preserve this service request ID for each call, including a partial run or recheck. |
+| `target` | Match `environmentId`, `agentId` and `ring` to the retained selection. |
 | `executionStatus` | `complete`, `awaitingManual`, or `partial`; none means all checks passed. A service/transport failure outside a valid response is Run failed, not a fourth response value. |
 | `results[].state` | `pass`, `fail`, `notVerified`, or `notApplicable`. Preserve the exact value. |
-| `results[]` | Preserve `checkId`, `checkVersion`, `source`, `reasonCode`, `observedAt`, `runStartedAt`, `blockedBy`, `owner`, `requiredRole` and `nextAction`. |
+| `results[]` | Preserve `checkId`, `checkVersion`, `source`, `reasonCode`, `observedAt`, `runStartedAt`, `blockedBy`, `owner`, `requiredRole`, `nextAction` and `furthestStep` when present. |
 | `coverage` | Preserve `scope`, `readiness`, `requiredCheckIds`, `unassessedCheckIds`, `deferredCheckIds`, `fullWorkdayCoverage` and `isSimulated`. `scope: "currentCall"` does not describe the accumulated assessment. |
 | `manualRequests` | Reached human work, not completed checks. |
 | `continuation` | `kind`, `nextSelector`, `notBefore`, `requiredActionIds` and `pendingCheckIds`; not a server job or resume token. |
