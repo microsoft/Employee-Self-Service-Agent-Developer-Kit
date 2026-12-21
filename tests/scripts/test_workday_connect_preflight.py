@@ -21,6 +21,16 @@ def isolate_local_prerequisites(monkeypatch):
     # Target/package tests isolate local probes covered in test_workday_connect_prerequisites.
     import workday_connect_preflight as preflight
     monkeypatch.setattr(preflight, "check_prerequisites", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        preflight, "read_dev_template_mode",
+        lambda _root, **kwargs: {
+            "mode": "hybrid", "flowCount": 1,
+            "identity": {
+                "username": kwargs["maker_username"] or "maker@example.com",
+                "tenantId": kwargs["tenant_id"],
+            },
+        },
+    )
 
 
 def _write_foundation(

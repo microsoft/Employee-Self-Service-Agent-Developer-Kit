@@ -1345,6 +1345,7 @@ def _preflight(
         maker_username=args.maker_username,
         store=store,
         defer_completion=True,
+        hybrid_baseline=lambda: _ensure_migration_baseline(store),
     )
     _run_profile_gate(store, "workday-da:setup-readiness")
     store.set_phase_status("preflight", "complete")
@@ -1499,12 +1500,14 @@ def main() -> None:
                 result = handler(args, store)
             else:
                 with store.operation_guard():
+                    if args.command != "preflight":
+                        store.require_supported_template_mode()
                     if args.command not in {
                         "preflight",
                         "repair-dataverse-target",
                     }:
                         store.require_address_recovery_resolved()
-                    if args.command != "repair-dataverse-target":
+                    if args.command not in {"repair-dataverse-target", "preflight"}:
                         _ensure_migration_baseline(store)
                     result = handler(args, store)
         _emit(args.command, result)

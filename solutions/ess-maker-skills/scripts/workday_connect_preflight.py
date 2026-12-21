@@ -36,6 +36,7 @@ from workday_connect_model import (
     validate_state,
 )
 from workday_connect_prerequisites import check_prerequisites
+from workday_connect_mode import WorkdayConnectModeError, read_dev_template_mode
 from workday_connect_store import WorkdayConnectStore, _atomic_write_json
 
 
@@ -693,6 +694,7 @@ def run_preflight(
     pac_resolver: Callable[[], Path] = resolve_pac_executable,
     pac_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     defer_completion: bool = False,
+    hybrid_baseline: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     active_catalog = catalog or load_catalog()
     state_store = store or WorkdayConnectStore(workspace_root)
@@ -706,6 +708,227 @@ def run_preflight(
     intended_maker = str(
         maker_username or stored_maker or ""
     ).strip() or None
+    foundation = _read_json(workspace_root / ".local" / "config.json")
+    setup_state = _read_json(workspace_root / ".local" / "setup" / "config.json")
+    native_target = _foundation_target(foundation, setup_state, catalog=active_catalog)
+    if state.get("activeTargetRealm", "dev") != "dev":
+        raise WorkdayConnectPreflightError(
+            "Run Workday Preflight for Development. Promoted targets reuse the Dev-derived mode."
+        )
+    mode_source = {
+        "agentId": native_target.agent["botId"],
+        "schemaName": native_target.agent["schemaName"],
+        "environmentId": native_target.environment_id,
+        "tenantId": native_target.tenant_id,
+        "ring": native_target.foundation_ring,
+        "realm": "dev",
+    }
+    try:
+        observation = read_dev_template_mode(
+            workspace_root, agent=native_target.agent,
+            environment_id=native_target.environment_id,
+            tenant_id=native_target.tenant_id,
+            ring=native_target.foundation_ring,
+            maker_username=intended_maker,
+            foundation=foundation,
+        )
+        if observation.get("mode") not in {"hybrid", "non-hybrid"}:
+            raise WorkdayConnectModeError("Dev configuration did not establish a known template mode.")
+    except (AgentBuilderError, OSError, RuntimeError, ValueError, SystemExit) as exc:
+        state_store.record_template_mode({
+            **mode_source, "mode": "unknown", "flowCount": None,
+            "makerUsername": intended_maker,
+            "reason": "The selected agent's exact Dev configuration could not be verified.",
+        })
+        error = WorkdayConnectPreflightError(
+            "Workday template mode is unknown. The selected agent's exact Dev "
+            "configuration must contain a valid flows object. Retry native sign-in "
+            "or restore access to that configuration; no Dataverse or package "
+            f"discovery was attempted. {exc}",
+            details={"templateMode": "unknown"},
+        )
+        error.suppress_blocker_persistence = any(
+            phase.get("status") == "complete" for phase in state["phases"].values()
+        )
+        raise error from exc
+    hybrid = observation["mode"] == "hybrid"
+    intended_maker = intended_maker or observation["identity"]["username"]
+    mode_evidence = {
+        **mode_source, "mode": observation["mode"],
+        "flowCount": observation["flowCount"],
+        "makerUsername": observation["identity"]["username"],
+    }
+    if not hybrid:
+        # Preserve native progress across unknown-mode retries without converting hybrid evidence.
+        native_progress = any(
+            evidence.get("templateMode") == "non-hybrid"
+            and str(evidence.get("agentId") or "").casefold()
+            == native_target.agent["botId"].casefold()
+            and environment_id_key(evidence.get("environmentId"))
+            == native_target.environment_id
+            for evidence in state["phases"]["preflight"]["evidence"]
+        )
+        legacy_progress = (
+            not native_progress
+            and any(
+                phase.get("status") == "complete" or phase.get("completedActions")
+                for phase in state["phases"].values()
+            )
+        )
+        if legacy_progress:
+            state_store.record_template_mode(mode_evidence)
+            error = WorkdayConnectPreflightError(
+                "The Dev template is non-hybrid, but this lifecycle already has "
+                "hybrid progress. That progress was preserved; this build cannot "
+                "migrate it to a non-hybrid lifecycle."
+            )
+            error.suppress_blocker_persistence = True
+            raise error
+        target = native_target
+        identity = observation["identity"]
+        required_schema = None
+        package_installed = False
+    else:
+        if hybrid_baseline is not None:
+            hybrid_baseline()
+            state = state_store.load()
+        target, identity, required_schema, package_installed = _hybrid_preflight_target(
+            workspace_root, dataverse_url=dataverse_url, state=state,
+            active_catalog=active_catalog, pac_resolver=pac_resolver,
+            pac_runner=pac_runner, intended_maker=intended_maker,
+            token_provider=token_provider, identity_provider=identity_provider,
+            query=query,
+        )
+
+    existing_operator = (
+        state_store.load().get("operators", {}).get("powerPlatformMaker") or {}
+    )
+    existing_credential_stores = (
+        existing_operator.get("credentialStores") or {}
+        if isinstance(existing_operator, dict)
+        else {}
+    )
+    pac_status = existing_credential_stores.get("pac") or "not-required"
+    state_store.merge_section(
+        "scope",
+        {
+            "agent": target.agent,
+            "dataverseUrl": target.dataverse_url,
+            "environmentId": target.environment_id,
+            "architecture": target.architecture,
+            "packageFlavor": target.package_flavor if hybrid else None,
+            "ring": target.foundation_ring,
+            "vertical": "hr",
+            "entraTenantId": identity["tenantId"],
+        },
+    )
+    state_store.merge_section(
+        "operators",
+        {
+            "powerPlatformMaker": {
+                "username": identity["username"],
+                "tenantId": identity["tenantId"],
+                "credentialStores": (
+                    {"dataverse-msal": "verified", "pac": pac_status}
+                    if hybrid else {"agentbuilder-msal": "verified"}
+                ),
+            }
+        },
+    )
+    state_store.record_template_mode(mode_evidence)
+    prerequisite_checks = check_prerequisites(
+        workspace_root,
+        state_store.load(),
+        package_installed=package_installed,
+        pac_resolver=pac_resolver,
+        runner=pac_runner,
+    )
+    state_store.record_preflight_checks(prerequisite_checks)
+    blocked = [
+        check for check in prerequisite_checks if check["status"] == "blocked"
+    ]
+    if blocked:
+        error = WorkdayConnectPreflightError(
+            "Workday prerequisites need attention: "
+            + "; ".join(check["name"] for check in blocked)
+            + ". Choose Help me fix it or recheck after repair.",
+            details={"verificationChecks": prerequisite_checks},
+        )
+        error.suppress_blocker_persistence = True
+        raise error
+    state_store.complete_action(
+        "preflight",
+        "verify-target",
+        evidence={
+            "outcome": "passed",
+            **(
+                {"environmentUrl": target.dataverse_url}
+                if hybrid else {
+                    "environmentId": target.environment_id,
+                    "agentId": target.agent["botId"],
+                    "templateMode": "non-hybrid",
+                }
+            ),
+            "account": identity["username"],
+        },
+    )
+    state_store.record_lifecycle_event(
+        "roles-attested",
+        phase="preflight",
+        outcome="success",
+        once_per_lifecycle=True,
+    )
+    if not defer_completion:
+        state_store.set_phase_status("preflight", "complete")
+    final_state = state_store.load()
+    return {
+        "scope": final_state["scope"],
+        "operator": final_state["operators"]["powerPlatformMaker"],
+        "package": (
+            {
+                "flavor": target.package_flavor,
+                "schemaName": required_schema,
+                "installed": package_installed,
+                "action": "unchanged" if package_installed else "deferred",
+            }
+            if hybrid else {"required": False, "action": "not-applicable"}
+        ),
+        "verificationChecks": [
+            {
+                "name": "Selected ESS HR agent and Power Platform environment",
+                "status": "verified",
+            },
+            {
+                "name": (
+                    "Dataverse access, maker account, and Entra tenant"
+                    if hybrid else "Native agent access, maker account, and Entra tenant"
+                ),
+                "status": "verified",
+            },
+            *prerequisite_checks,
+        ],
+        "authenticationPlan": (
+            authentication_plan() if hybrid else [
+                plan for plan in authentication_plan()
+                if plan["store"] not in {"pac", "dataverse-msal"}
+            ]
+        ),
+        "status": state_store.status(),
+    }
+
+
+def _hybrid_preflight_target(
+    workspace_root: Path, *,
+    dataverse_url: str | None,
+    state: dict[str, Any],
+    active_catalog: dict[str, Any],
+    pac_resolver: Callable[[], Path],
+    pac_runner: Callable[..., subprocess.CompletedProcess],
+    intended_maker: str | None,
+    token_provider: Callable[..., str],
+    identity_provider: Callable[..., dict[str, str]],
+    query: Callable[..., list[dict[str, Any]]],
+) -> tuple[PreflightTarget, dict[str, str], str, bool]:
     target = resolve_target(
         workspace_root,
         dataverse_url=dataverse_url,
@@ -756,103 +979,7 @@ def run_preflight(
     package = active_catalog["packages"][target.package_flavor]
     required_schema = package["solutionSchemaName"]
     package_installed = required_schema.casefold() in installed
-
-    existing_operator = (
-        state_store.load().get("operators", {}).get("powerPlatformMaker") or {}
-    )
-    existing_credential_stores = (
-        existing_operator.get("credentialStores") or {}
-        if isinstance(existing_operator, dict)
-        else {}
-    )
-    pac_status = existing_credential_stores.get("pac") or "not-required"
-    state_store.merge_section(
-        "scope",
-        {
-            "agent": target.agent,
-            "dataverseUrl": target.dataverse_url,
-            "environmentId": target.environment_id,
-            "architecture": target.architecture,
-            "packageFlavor": target.package_flavor,
-            "ring": target.foundation_ring,
-            "vertical": "hr",
-            "entraTenantId": identity["tenantId"],
-        },
-    )
-    state_store.merge_section(
-        "operators",
-        {
-            "powerPlatformMaker": {
-                "username": identity["username"],
-                "tenantId": identity["tenantId"],
-                "credentialStores": {
-                    "dataverse-msal": "verified",
-                    "pac": pac_status,
-                },
-            }
-        },
-    )
-    prerequisite_checks = check_prerequisites(
-        workspace_root,
-        state_store.load(),
-        package_installed=package_installed,
-        pac_resolver=pac_resolver,
-        runner=pac_runner,
-    )
-    state_store.record_preflight_checks(prerequisite_checks)
-    blocked = [
-        check for check in prerequisite_checks if check["status"] == "blocked"
-    ]
-    if blocked:
-        error = WorkdayConnectPreflightError(
-            "Workday prerequisites need attention: "
-            + "; ".join(check["name"] for check in blocked)
-            + ". Choose Help me fix it or recheck after repair.",
-            details={"verificationChecks": prerequisite_checks},
-        )
-        error.suppress_blocker_persistence = True
-        raise error
-    state_store.complete_action(
-        "preflight",
-        "verify-target",
-        evidence={
-            "outcome": "passed",
-            "environmentUrl": target.dataverse_url,
-            "account": identity["username"],
-        },
-    )
-    state_store.record_lifecycle_event(
-        "roles-attested",
-        phase="preflight",
-        outcome="success",
-        once_per_lifecycle=True,
-    )
-    if not defer_completion:
-        state_store.set_phase_status("preflight", "complete")
-    final_state = state_store.load()
-    return {
-        "scope": final_state["scope"],
-        "operator": final_state["operators"]["powerPlatformMaker"],
-        "package": {
-            "flavor": target.package_flavor,
-            "schemaName": required_schema,
-            "installed": package_installed,
-            "action": "unchanged" if package_installed else "deferred",
-        },
-        "verificationChecks": [
-            {
-                "name": "Selected ESS HR agent and Power Platform environment",
-                "status": "verified",
-            },
-            {
-                "name": "Dataverse access, maker account, and Entra tenant",
-                "status": "verified",
-            },
-            *prerequisite_checks,
-        ],
-        "authenticationPlan": authentication_plan(),
-        "status": state_store.status(),
-    }
+    return target, identity, required_schema, package_installed
 
 
 def prepare_connections_package(
@@ -871,6 +998,7 @@ def prepare_connections_package(
     active_catalog = catalog or load_catalog()
     state_store = store or WorkdayConnectStore(workspace_root)
     state = state_store.load()
+    state_store.require_supported_template_mode()
     if state["phases"]["workday-admin"]["status"] != "complete":
         raise WorkdayConnectPreflightError(
             "Complete the Microsoft Entra and Workday administrator phases "

@@ -53,6 +53,23 @@ or create a Markdown state mirror.
 
 - `scope` contains exact agent, Dataverse environment, architecture, package,
   Entra tenant, and Workday tenant targeting.
+- Optional top-level `templateMode` records the Connect-owned Dev observation:
+  `mode` (`hybrid`, `non-hybrid`, or `unknown`), `flowCount`, `realm: dev`,
+  source `agentId`, `schemaName`, `environmentId`, `tenantId`, `ring`, and
+  `makerUsername`. Unknown observations contain `flowCount: null` and an
+  explicit `reason`; they never clear a prerequisite by default.
+  Store no configuration response, flow bindings, connection values, or tokens.
+  This metadata is outside `scope`, target snapshots, and existing readiness
+  fingerprints so observing an unchanged hybrid template does not invalidate
+  approved plans, completed phases, profile evidence, resume, or Ready state.
+  Dev identity changes discard the observation; a saved hybrid observation
+  cannot authorize a different Dev target. Test/Prod retain the Dev source
+  while continuing to validate their own identity, access, and readiness.
+  Existing states without an observation retain legacy lifecycle behavior;
+  every Preflight performs explicit native mode detection.
+  Non-hybrid Preflight leaves `scope.dataverseUrl` empty and `packageFlavor`
+  null, marks the package not applicable, and saves only native credential
+  provenance. Later non-hybrid stages are blocked in this first stack layer.
 - `activeTargetRealm` selects the DEV, TEST, or PROD lifecycle projected into
   the top-level `scope`, `operators`, `lifecycle`, `phases`, and `status`
   fields for backward-compatible controller operations.

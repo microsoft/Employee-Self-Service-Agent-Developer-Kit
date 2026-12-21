@@ -974,6 +974,7 @@ _PROVIDER_CONNECT_CONFIG_KEYS = frozenset({
     "tenantId",
     "tokenEndpoint",
     "tokenHost",
+    "templateMode",
     "vertical",
     "verticals",
     "workdaySamlEntityId",

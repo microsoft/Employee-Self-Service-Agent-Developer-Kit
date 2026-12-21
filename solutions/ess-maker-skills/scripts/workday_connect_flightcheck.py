@@ -15,6 +15,7 @@ import tempfile
 from typing import Any, Mapping
 
 from workday_connect_model import PHASE_REQUIRED_ACTIONS
+from workday_connect_mode import is_non_hybrid
 from workday_connect_readiness_policy import (
     CHECKPOINT_PHASES,
     PHASE_ORDER as _PHASE_ORDER,
@@ -90,12 +91,18 @@ def _administrator_handoff_phase(
     return phase_id
 
 
-def _customer_remediation(phase_id: str, error_type: str) -> str:
+def _customer_remediation(
+    phase_id: str, error_type: str, state: Mapping[str, Any],
+) -> str:
     if error_type == "flightcheck-transport-error":
         return (
             "Readiness validation did not finish. Review the validation error "
-            "before retrying; keep the existing package and completed setup "
-            "unchanged."
+            "before retrying; "
+            + (
+                "keep completed setup unchanged."
+                if phase_id == "preflight" and is_non_hybrid(state)
+                else "keep the existing package and completed setup unchanged."
+            )
         )
     if error_type in {
         "flightcheck-timeout",
@@ -108,6 +115,10 @@ def _customer_remediation(phase_id: str, error_type: str) -> str:
         )
     guidance = {
         "preflight": (
+            "Review the selected Development agent, maker access, and native "
+            "authored content, then rerun Preflight. Dataverse and the Workday "
+            "runtime package are not required for this template."
+            if is_non_hybrid(state) else
             "Review the selected environment, agent, package installation, "
             "and capacity, then rerun Preflight."
         ),
@@ -253,6 +264,9 @@ def _config_projection(state: Mapping[str, Any]) -> dict[str, Any]:
         "agents": [dict(agent)] if isinstance(agent, Mapping) and agent else [],
         "agent": dict(agent) if isinstance(agent, Mapping) else {},
     }
+    mode = state.get("templateMode")
+    if isinstance(mode, Mapping) and mode.get("mode") != "hybrid":
+        projection["templateMode"] = dict(mode)
     return {
         key: value
         for key, value in projection.items()
@@ -584,6 +598,7 @@ def _validate_results(
             customer_remediation=_customer_remediation(
                 owning_phase,
                 "flightcheck-missing-checkpoints",
+                state,
             ),
         )
     if emitted != set(rows):
@@ -661,6 +676,7 @@ def _validate_results(
                 + _customer_remediation(
                     owning_phase,
                     "flightcheck-profile-not-ready",
+                    state,
                 )
             ),
         )
@@ -713,6 +729,7 @@ def evaluate_contract(
             customer_remediation=_customer_remediation(
                 owning_phase,
                 "flightcheck-execution-error",
+                state,
             ),
         )
     checkpoint_statuses, suppressions, remediation_ids = _validate_results(
@@ -744,6 +761,7 @@ def evaluate_contract(
             customer_remediation=_customer_remediation(
                 owning_phase,
                 "flightcheck-client-unavailable",
+                state,
             ),
         )
     context = parsed["validationContext"]
@@ -866,6 +884,7 @@ def run_profile(
                 customer_remediation=_customer_remediation(
                     phase_id,
                     "flightcheck-timeout",
+                    effective_state,
                 ),
                 input_fingerprint=input_fingerprint,
             ) from exc
@@ -879,6 +898,7 @@ def run_profile(
                 customer_remediation=_customer_remediation(
                     phase_id,
                     "flightcheck-transport-error",
+                    effective_state,
                 ),
                 input_fingerprint=input_fingerprint,
             )
@@ -892,6 +912,7 @@ def run_profile(
                 customer_remediation=_customer_remediation(
                     phase_id,
                     "malformed-flightcheck-contract",
+                    effective_state,
                 ),
                 input_fingerprint=input_fingerprint,
             ) from exc
@@ -908,7 +929,7 @@ def run_profile(
             exc.phase_id = exc.phase_id or phase_id
             exc.customer_remediation = (
                 exc.customer_remediation
-                or _customer_remediation(exc.phase_id, exc.error_type)
+                or _customer_remediation(exc.phase_id, exc.error_type, effective_state)
             )
             exc.input_fingerprint = input_fingerprint
             raise
@@ -921,6 +942,7 @@ def run_profile(
                 customer_remediation=_customer_remediation(
                     phase_id,
                     "flightcheck-transport-error",
+                    effective_state,
                 ),
                 input_fingerprint=input_fingerprint,
             )

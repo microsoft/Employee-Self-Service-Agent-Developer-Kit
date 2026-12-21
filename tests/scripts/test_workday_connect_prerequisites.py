@@ -18,6 +18,22 @@ from workday_connect_model import default_state, PHASE_REQUIRED_ACTIONS
 from workday_connect_store import WorkdayConnectStore
 
 
+@pytest.fixture(autouse=True)
+def isolate_template_discovery(monkeypatch):
+    import workday_connect_preflight as preflight
+
+    monkeypatch.setattr(
+        preflight, "read_dev_template_mode",
+        lambda _root, **kwargs: {
+            "mode": "hybrid", "flowCount": 1,
+            "identity": {
+                "username": kwargs["maker_username"] or "maker@example.com",
+                "tenantId": kwargs["tenant_id"],
+            },
+        },
+    )
+
+
 @pytest.fixture
 def probes(monkeypatch):
     commands = []
@@ -96,6 +112,40 @@ def test_healthy_probes_are_read_only_and_use_selected_identity(tmp_path, probes
         for command, _ in probes["commands"]
     )
     assert not list(tmp_path.iterdir())
+
+
+def test_non_hybrid_probes_keep_common_checks_without_flow_tooling(tmp_path, probes):
+    state = _state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("PAC or PowerShell must not be used for a non-hybrid template")
+
+    checks = prerequisites.check_prerequisites(
+        tmp_path, state, package_installed=False,
+        pac_resolver=forbidden, runner=forbidden,
+    )
+    assert [row["id"] for row in checks] == ["object-model", "workspace", "connection-api"]
+    assert all(row["status"] == "verified" for row in checks)
+    assert len(probes["api_calls"]) == 1
+
+
+def test_non_hybrid_connection_api_failure_cannot_fall_back_to_pac(tmp_path, probes, monkeypatch):
+    from agentbuilder import AgentBuilderError
+
+    state = _state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+
+    def unavailable(_context):
+        raise AgentBuilderError("API unavailable")
+
+    monkeypatch.setattr(prerequisites, "_api_connections", unavailable)
+    checks = prerequisites.check_prerequisites(
+        tmp_path, state, package_installed=False,
+        pac_resolver=lambda: pytest.fail("No PAC fallback expected"),
+    )
+    assert checks[-1]["id"] == "connection-api"
+    assert checks[-1]["status"] == "blocked"
 
 
 @pytest.mark.parametrize("configured_version", [None, "2022-03-01-preview"])

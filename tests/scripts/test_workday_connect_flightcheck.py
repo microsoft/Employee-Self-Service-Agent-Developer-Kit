@@ -190,6 +190,38 @@ def test_evaluate_contract_accepts_complete_automated_profile():
     assert summary["target"]["agentId"] == "bot-id"
 
 
+def test_profile_projection_keeps_hybrid_inputs_and_forwards_non_hybrid_evidence():
+    from workday_connect_flightcheck import _config_projection
+
+    state = _state()
+    original = _config_projection(state)
+    state["templateMode"] = {"mode": "hybrid", "flowCount": 1}
+    assert _config_projection(state) == original
+    state["templateMode"] = {"mode": "non-hybrid", "flowCount": 0}
+    projected = _config_projection(state)
+    assert projected["templateMode"] == state["templateMode"]
+    assert projected["templateMode"] is not state["templateMode"]
+
+
+@pytest.mark.parametrize("non_hybrid", [False, True])
+def test_preflight_remediation_requires_package_only_for_hybrid(non_hybrid):
+    from workday_connect_flightcheck import evaluate_contract, WorkdayConnectFlightCheckError
+
+    state = _state()
+    if non_hybrid:
+        state["templateMode"] = {"mode": "non-hybrid"}
+    with pytest.raises(WorkdayConnectFlightCheckError) as raised:
+        evaluate_contract(_contract(status="Failed"), state, PROFILE)
+    if non_hybrid:
+        assert "Dataverse and the Workday runtime package are not required" in raised.value.customer_remediation
+        assert "package installation" not in raised.value.customer_remediation
+    else:
+        assert raised.value.customer_remediation.endswith(
+            "Review the selected environment, agent, package installation, "
+            "and capacity, then rerun Preflight."
+        )
+
+
 def test_requested_context_can_omit_agent_id_when_resolved_context_matches():
     from workday_connect_flightcheck import evaluate_contract
 

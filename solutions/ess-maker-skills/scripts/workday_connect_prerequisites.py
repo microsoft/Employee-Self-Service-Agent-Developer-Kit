@@ -26,6 +26,7 @@ from workday_connect_agent import (
     verify_local_runtime_workspace,
 )
 from workday_connect_auth import WorkdayConnectIdentityError
+from workday_connect_mode import is_non_hybrid
 from workday_connect_runtime import (
     AUTHORIZATION_SCRIPT,
     WorkdayConnectRuntimeError,
@@ -95,9 +96,8 @@ def _run(
     return completed.stdout or ""
 
 
-def check_prerequisites(
+def _hybrid_tooling_checks(
     root: Path,
-    state: Mapping[str, Any],
     *,
     package_installed: bool,
     pac_resolver: Callable[[], Path] = resolve_pac_executable,
@@ -260,6 +260,24 @@ def check_prerequisites(
             "Runtime uses the same Python environment as Connect.", [],
         ))
 
+    return checks
+
+
+def check_prerequisites(
+    root: Path,
+    state: Mapping[str, Any],
+    *,
+    package_installed: bool,
+    pac_resolver: Callable[[], Path] = resolve_pac_executable,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[dict[str, Any]]:
+    """Inspect only the selected template mode's prerequisites."""
+    root = root.resolve()
+    scripts = Path(__file__).parent
+    checks = [] if is_non_hybrid(state) else _hybrid_tooling_checks(
+        root, package_installed=package_installed,
+        pac_resolver=pac_resolver, runner=runner,
+    )
     try:
         validate_object_model_runtime()
     except ObjectModelConverterError as exc:
@@ -333,7 +351,7 @@ def check_prerequisites(
         ))
     except (AgentBuilderError, requests.RequestException, OSError, ValueError,
             WorkdayConnectRuntimeError) as exc:
-        fallback_available = next(
+        fallback_available = any(
             check["status"] == "verified" for check in checks
             if check["id"] == "pac-discovery"
         )

@@ -25,6 +25,48 @@ applies only while that Development foundation target and maker are unchanged.
 
 ## Dataverse address recovery
 
+The Dataverse recovery and discovery requirements below apply only to a
+Dev configuration with a non-empty `flows` object (hybrid). Before any
+Dataverse URL lookup, authentication, package query, or local flow-tooling
+probe, the controller reads the selected agent's exact native Dev
+configuration using the same maker, tenant, environment, and ring. It verifies
+the returned Dev realm, agent ID, and schema; neither package presence nor
+`workflowCount` determines the mode. Do not ask the maker to choose a mode.
+
+An explicit `flows: {}` selects non-hybrid Preflight. Do not run Dataverse
+address recovery, request a Dataverse URL, install or require PAC, or require
+the PowerShell flow-authorization script or its runtime Python invoker for
+that template. Native identity/access/content, local agent workspace,
+Object Model serialization, and Power Platform connection API checks remain
+required. `/setup` and its completion rules are unchanged.
+
+The same native Preflight FlightCheck profile is reused. Connect forwards its
+Dev-mode evidence; the shared initializer verifies the source agent, schema,
+environment, tenant, ring, and maker before bypassing Dataverse authentication
+for non-hybrid. An unused configured or explicit Dataverse URL does not make
+Dataverse required. Unknown or mismatched mode evidence blocks the check;
+it never authorizes a bypass. Hybrid keeps the existing initialization and
+remediation. Standalone profile runs may use the existing `--connect-config`
+option with the recorded Workday state instead of asking the maker to choose
+a mode or rerunning Dev flow classification.
+
+Missing, malformed, unavailable, or mismatched Dev configuration is **unknown**,
+not non-hybrid. Show the controller's blocker and stop; do not infer mode from
+installed packages, missing components, or another agent's saved observation.
+Do not publish/export the agent or rerun Setup just to obtain a mode.
+
+This stack layer implements **Preflight only** for non-hybrid templates.
+After it passes, stop instead of entering administrator, Connections, Runtime,
+or maker-validation guides. Explain that later non-hybrid Connect stages are
+not yet available in this build; never report Workday Connect as Ready.
+Existing hybrid messages, elicitation text, options, ordering, and continuation
+remain unchanged. A detected template change never authorizes converting or
+resetting existing hybrid progress.
+
+The Dev-derived observation is Connect-owned and is reused for promotion;
+never classify Test or Production independently. Promoted-target identity,
+access, and readiness validation remain mandatory.
+
 When Preflight reports that Setup and environment inventory disagree on the
 Dataverse address, keep the same agent, environment, ring, and maker. Explain
 that web and API addresses advertised for that exact environment are both
