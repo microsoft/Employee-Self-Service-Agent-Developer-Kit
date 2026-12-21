@@ -99,6 +99,272 @@ def _no_pac():
     pytest.fail("PAC must not be used after a successful API response or identity mismatch")
 
 
+def _native_connection_state(ring="test"):
+    state = _api_state(ring)
+    state["scope"].update(dataverseUrl="", packageFlavor=None)
+    state["scope"]["agent"]["schemaName"] = "gptagent_copilotforemployeeselfservicehr"
+    state["templateMode"] = {
+        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "agentId": BOT_ID, "schemaName": state["scope"]["agent"]["schemaName"],
+        "environmentId": native.MOCK_ENV_ID, "tenantId": TENANT_ID,
+        "ring": ring, "makerUsername": "maker@contoso.com",
+    }
+    return state
+
+
+@pytest.mark.parametrize("ring", ["prod", "preprod", "test"])
+@pytest.mark.parametrize("dataverse_state", ["absent", "connected", "disconnected", "ambiguous"])
+@responses.activate
+def test_non_hybrid_connections_need_only_workday_and_native_api(monkeypatch, ring, dataverse_state):
+    state = _native_connection_state(ring)
+    connections = _connections()["value"]
+    if dataverse_state == "absent":
+        connections = connections[:1]
+    else:
+        state["scope"].update(dataverseUrl="https://unused.crm.dynamics.com", packageFlavor="runtime")
+        if dataverse_state == "disconnected":
+            connections[1]["properties"]["statuses"] = [{"status": "Disconnected"}]
+        elif dataverse_state == "ambiguous":
+            connections.append({**deepcopy(connections[1]), "name": "another-dataverse"})
+    before = deepcopy(state)
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_kw: _api_token())
+    monkeypatch.setattr(runtime, "_require_shared_connection_selection", lambda *_a: pytest.fail("No shared package references"))
+    response = native.list_connections(items=connections)
+    response["url"] = response["url"].replace(
+        native.MOCK_CONNECTIVITY_BASE,
+        f"https://api.{'' if ring == 'prod' else ring + '.'}powerplatform.com",
+    )
+    responses.add(**response)
+    evidence = runtime.verify_physical_connections(state, pac_resolver=_no_pac)
+    assert evidence["connectionIds"] == {"workday": WORKDAY_CONNECTION}
+    assert evidence["connections"] == [{"connector": "shared_workdaysoap", "displayName": "Workday"}]
+    assert len(responses.calls) == 1 and responses.calls[0].request.method == "GET"
+    assert state == before
+
+
+@pytest.mark.parametrize("problem", ["missing", "disconnected", "ambiguous"])
+@responses.activate
+def test_non_hybrid_connections_still_require_one_connected_workday(monkeypatch, problem):
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_kw: _api_token())
+    connections = _connections()["value"][:1]
+    if problem == "missing":
+        connections = []
+    elif problem == "disconnected":
+        connections[0]["properties"]["statuses"] = [{"status": "Disconnected"}]
+    else:
+        connections.append({**deepcopy(connections[0]), "name": "another-workday"})
+    responses.add(**native.list_connections(items=connections))
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="exactly one connected shared_workdaysoap") as raised:
+        runtime.verify_physical_connections(_native_connection_state(), pac_resolver=_no_pac)
+    assert raised.value.details["connector"] == "shared_workdaysoap"
+
+
+@pytest.mark.parametrize("change", ["maker", "tenant", "agent", "environment", "ring"])
+def test_non_hybrid_connections_reject_stale_mode_before_discovery(monkeypatch, change):
+    state = _native_connection_state()
+    key = {"maker": "makerUsername", "tenant": "tenantId", "agent": "agentId",
+           "environment": "environmentId", "ring": "ring"}[change]
+    state["templateMode"][key] = "prod" if change == "ring" else "another-target"
+    monkeypatch.setattr(runtime, "_api_connections", lambda *_a: pytest.fail("No discovery for stale mode"))
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="selected Dev target and maker"):
+        runtime.verify_physical_connections(state, pac_resolver=_no_pac)
+
+
+def test_non_hybrid_api_failure_never_falls_back_to_pac(monkeypatch):
+    def unavailable(_context):
+        raise runtime.AgentBuilderError("Connection discovery unavailable")
+    monkeypatch.setattr(runtime, "_api_connections", unavailable)
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="PAC and Dataverse are not required") as raised:
+        runtime.verify_physical_connections(_native_connection_state(), pac_resolver=_no_pac)
+    assert raised.value.details["apiDiscoveryError"] == "Connection discovery unavailable"
+
+
+def test_non_hybrid_rejects_mismatched_target_identity_before_discovery(monkeypatch):
+    state = _native_connection_state()
+    state["targets"]["dev"] = {"identity": {"environmentId": "another-environment"}}
+    monkeypatch.setattr(runtime, "_api_connections", lambda *_a: pytest.fail("No discovery for another environment"))
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="selected Dev target and maker"):
+        runtime.verify_physical_connections(state, pac_resolver=_no_pac)
+
+
+@pytest.mark.parametrize("realm", ["dev", "test", "prod"])
+def test_non_hybrid_runtime_summary_never_promises_hybrid_flow_operations(realm):
+    from workday_connect_model import next_phase_summary
+
+    state = _native_connection_state()
+    state["activeTargetRealm"] = realm
+    for phase in ("preflight", "entra", "workday-admin"):
+        state["phases"][phase]["status"] = "complete"
+    summary = next_phase_summary(state)
+    assert summary["id"] == "runtime"
+    assert summary["whatHappens"] == ["Non-hybrid Runtime is not yet available in this build."]
+
+
+def test_non_hybrid_rejects_dataverse_selection_and_runtime_before_auth(monkeypatch):
+    monkeypatch.setattr(runtime, "_api_connections", lambda *_a: pytest.fail("No API call expected"))
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Dataverse connection is not applicable"):
+        runtime.verify_physical_connections(_native_connection_state(), dataverse_connection_id=DATAVERSE_CONNECTION)
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Non-hybrid Runtime is not yet available"):
+        runtime.run_runtime_operation(
+            _native_connection_state(), apply=True,
+            token_provider=lambda *_a, **_kw: pytest.fail("No Dataverse sign-in"),
+        )
+
+
+@pytest.mark.parametrize("non_hybrid,installed,dataverse_present", [
+    (False, True, True), (False, False, True),
+    (True, False, False), (True, True, True),
+])
+@responses.activate
+def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection(
+    tmp_path, monkeypatch, capsys, non_hybrid, installed, dataverse_present,
+):
+    """Exercise preparation, discovery failure/retry, preview, confirm and resume."""
+    import workday_connect as controller
+    import workday_connect_preflight as preflight
+    from workday_connect_model import PHASE_REQUIRED_ACTIONS
+    from workday_connect_store import WorkdayConnectStore
+    from tests.scripts.test_workday_connect_store import _complete_phase
+
+    state = _native_connection_state()
+    scope = state["scope"]
+    scope["workdayTenant"] = "contoso"
+    if dataverse_present:
+        scope.update(dataverseUrl="https://org.crm.dynamics.com", packageFlavor="runtime")
+    if not non_hybrid:
+        state["templateMode"].update(mode="hybrid", flowCount=1)
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    store.merge_section("scope", scope)
+    store.merge_section("operators", {
+        "powerPlatformMaker": {
+            "username": "maker@contoso.com", "tenantId": TENANT_ID,
+            "credentialStores": {"agentbuilder-msal": "verified"},
+        },
+    })
+    store.merge_section("identifiers", {
+        "workdaySamlEntityId": "http://www.workday.com/contoso",
+        "oauthClientId": "workday-client",
+    })
+    store.merge_section("endpoints", {
+        "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso/token",
+        "soapBaseUrl": "https://example.workday.com/ccx/service",
+        "restBaseUrl": "https://example.workday.com/ccx/api",
+    })
+    store.record_template_mode(state["templateMode"])
+    for phase in ("preflight", "entra", "workday-admin"):
+        _complete_phase(store, phase, set(PHASE_REQUIRED_ACTIONS[phase]))
+    administrators = deepcopy({key: store.load()["phases"][key] for key in ("entra", "workday-admin")})
+    (tmp_path / ".local" / "config.json").write_text(
+        json.dumps({"agentBuilderApiVersion": runtime.DEFAULT_API_VERSION}), encoding="utf-8",
+    )
+    gates = []
+    monkeypatch.setattr(controller, "_run_profile_gate", lambda _store, profile: gates.append(profile))
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_kw: _api_token())
+    verify = runtime.verify_physical_connections
+    monkeypatch.setattr(controller, "verify_physical_connections", lambda state, **kwargs: verify(
+        state, **kwargs, pac_resolver=_no_pac,
+    ))
+    monkeypatch.setattr(runtime, "_run_authorization", lambda *_a, **_kw: pytest.fail("No flow authorization"))
+    package_calls = []
+
+    def token_provider(*_args, **_kwargs):
+        assert not non_hybrid, "No Dataverse authentication for non-hybrid"
+        package_calls.append("authenticate")
+        return "test-token"
+
+    def query(*_args, **_kwargs):
+        assert not non_hybrid, "No Dataverse package query for non-hybrid"
+        return [{"uniquename": "msdyn_EssWorkdayRuntime"}] if installed else []
+
+    def installer(*_args, **kwargs):
+        nonlocal installed
+        assert not non_hybrid, "No package installation for non-hybrid"
+        assert not installed, "Installed hybrid package must be reused"
+        installed = True
+        package_calls.append("install")
+        return {"authenticatedAccount": kwargs["preferred_username"]}
+
+    prepare = preflight.prepare_connections_package
+    monkeypatch.setattr(controller, "prepare_connections_package", lambda root, **kwargs: prepare(
+        root, **kwargs, token_provider=token_provider,
+        identity_provider=lambda *_a, **_kw: {"username": "maker@contoso.com", "tenantId": TENANT_ID},
+        query=query, installer=installer,
+    ))
+
+    def run(command, *arguments):
+        monkeypatch.setattr(controller.sys, "argv", [
+            "workday_connect.py", "--root", str(tmp_path), command, *arguments,
+        ])
+        controller.main()
+        output = capsys.readouterr().out
+        line = next(line for line in output.splitlines() if line.startswith(controller.RESULT_MARKER))
+        return json.loads(line.removeprefix(controller.RESULT_MARKER))
+
+    prepared = run("prepare-connections")
+    needs_install = prepared.get("requiresApproval") is True
+    if needs_install:
+        assert not non_hybrid
+        plan_file = tmp_path / "package-plan.json"
+        plan_file.write_text(json.dumps(prepared["plan"]), encoding="utf-8")
+        approval = run("prepare-connections-approve", "--plan-file", str(plan_file))
+        prepared = run("prepare-connections", "--install-plan-hash", approval["planHash"])
+    assert prepared["package"]["action"] == (
+        "not-applicable" if non_hybrid else "installed" if needs_install else "unchanged"
+    )
+    assert gates == ([] if non_hybrid else ["workday-da:package-ready"])
+    assert package_calls == (
+        [] if non_hybrid else ["authenticate", "authenticate", "install"] if needs_install
+        else ["authenticate"]
+    )
+    missing = _connections()["value"][1:] if dataverse_present else []
+    responses.add(**native.list_connections(items=missing))
+    with pytest.raises(SystemExit) as failed:
+        run("record-connections")
+    assert failed.value.code == 1
+    assert "shared_workdaysoap" in capsys.readouterr().err
+    assert store.load()["phases"]["connections"]["status"] == "blocked"
+    connections = _connections()["value"] if dataverse_present else _connections()["value"][:1]
+    responses.add(**native.list_connections(items=connections))
+    preview = run("record-connections")
+    assert preview["requiresConfirmation"]
+    assert store.load()["phases"]["connections"]["status"] != "complete"
+    arguments = ["--workday-connection-id", WORKDAY_CONNECTION, "--confirm-workday-target"]
+    if not non_hybrid:
+        arguments.extend(["--dataverse-connection-id", DATAVERSE_CONNECTION])
+    confirmed = run("record-connections", *arguments)
+    assert confirmed["verified"]
+    after = store.load()
+    assert after["phases"]["connections"]["status"] == "complete"
+    assert after["scope"]["dataverseUrl"] == scope["dataverseUrl"]
+    assert after["scope"]["packageFlavor"] == scope["packageFlavor"]
+    evidence = next(row for row in after["phases"]["connections"]["evidence"]
+                    if row["action"] == "physical-connections-verified")
+    assert set(evidence["connectionIds"]) == ({"workday"} if non_hybrid else {"workday", "dataverse"})
+    assert {key: after["phases"][key] for key in administrators} == administrators
+    assert run("record-connections", *arguments)["verified"]
+    status = run("status")
+    assert status["nextPhaseId"] == "runtime"
+    assert status["status"] != "ready"
+    assert all(call.request.method == "GET" for call in responses.calls)
+    assert len(responses.calls) == 4
+    if non_hybrid:
+        assert status["continuationBlocked"]
+        assert next(row for row in status["phases"] if row["id"] == "connections")["readiness"]["accepted"]
+        replacement_id = "55555555-5555-5555-5555-555555555555"
+        connections[0]["name"] = replacement_id
+        responses.add(**native.list_connections(items=connections))
+        replacement = ["--workday-connection-id", replacement_id, "--confirm-workday-target"]
+        review = run("record-connections", *replacement)
+        assert review["requiresConnectionReplacementConfirmation"]
+        assert review["replacedConnectors"] == ["Workday"]
+        assert run("record-connections", *replacement, "--confirm-connection-replacement")["verified"]
+        assert {key: store.load()["phases"][key] for key in administrators} == administrators
+        with pytest.raises(SystemExit):
+            run("runtime-plan")
+        assert "through Connections only" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("ring", "host"),
     [

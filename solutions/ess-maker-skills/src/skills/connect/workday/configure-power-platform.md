@@ -14,6 +14,28 @@ another question. Continue only from verified controller evidence.
 
 ## Connections
 
+Use the detected template mode; do not ask the maker to choose it.
+For non-hybrid, run the same preparation and discovery commands below, but
+preparation records that the package is not applicable without authentication,
+installation approval, or a Dataverse query. Only the native Workday physical
+connection is required. Reuse the Workday value card, creation walkthrough,
+selection, target confirmation, and replacement confirmation below.
+Existing Dataverse resources, runtime packages, or unrelated connections may
+remain in the environment. Ignore them for non-hybrid: do not require their
+absence, validate their readiness, or change or remove them.
+Do not request a Dataverse connection, package installation privilege, PAC,
+PowerShell authorization, or a Python flow invoker for non-hybrid.
+If native discovery fails, show the error and retry that API; do not fall back
+to PAC or ask for manual connection evidence.
+
+The package-installation, Dataverse-first gate, shared runtime-reference
+constraints, and PAC fallback below apply only to hybrid and remain unchanged.
+For non-hybrid, skip those portions and proceed directly to the shared Workday
+walkthrough. In the confirmation command, omit `--dataverse-connection-id`;
+only Workday must resolve exactly and be connected. Do not collect administrator
+values again. After Connections completes, stop at the controller's non-hybrid
+Runtime boundary; do not enter the Runtime guide or report Connect as Ready.
+
 Begin by preparing the selected Power Platform environment. Do not ask the
 maker to create physical connections until the supported Workday package is
 installed and verified.
@@ -308,6 +330,10 @@ bindings, retain the shared-binding conflict guidance. This replacement path
 does not authorize independently rebinding those shared references.
 
 ## Runtime approval and apply
+
+This Runtime section applies only to hybrid in this build. Non-hybrid
+Connections completion does not authorize runtime-package operations,
+flow authorization, invoker scripts, or hybrid runtime checks.
 
 Run runtime discovery. The controller reuses the exact connection IDs recorded
 in the Connections phase:

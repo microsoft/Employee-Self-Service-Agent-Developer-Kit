@@ -69,7 +69,13 @@ or create a Markdown state mirror.
   every Preflight performs explicit native mode detection.
   Non-hybrid Preflight leaves `scope.dataverseUrl` empty and `packageFlavor`
   null, marks the package not applicable, and saves only native credential
-  provenance. Later non-hybrid stages are blocked in this first stack layer.
+  provenance. Administrator procedures remain unchanged. Non-hybrid Connections
+  records `verify-package` with `outcome: not-applicable` and `required: false`,
+  never package installation or a package-readiness profile. The shared
+  connection discovery records only the live Workday connection and its
+  maker-confirmed target. Dataverse, PAC, flow tooling and shared package
+  reference bindings are not required. Runtime and maker validation remain
+  blocked for non-hybrid.
 - `activeTargetRealm` selects the DEV, TEST, or PROD lifecycle projected into
   the top-level `scope`, `operators`, `lifecycle`, `phases`, and `status`
   fields for backward-compatible controller operations.

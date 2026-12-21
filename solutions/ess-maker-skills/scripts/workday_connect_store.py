@@ -1414,30 +1414,41 @@ class WorkdayConnectStore:
 
         return self._mutate(mutation)
 
-    def require_supported_template_mode(self) -> None:
+    def require_supported_template_mode(self, *, phase_id: str | None = None) -> None:
         state = self.load()
         record = state.get("templateMode") or {}
         mode = record.get("mode")
         if mode is None:
             return
-        if mode == "hybrid":
+        if mode in {"hybrid", "non-hybrid"}:
             dev_scope = (
                 state["scope"] if state["activeTargetRealm"] == "dev"
                 else (state["targets"].get("dev") or {}).get("scope", {})
             )
-            if template_mode_matches_scope(record, dev_scope):
+            matches = template_mode_matches_scope(record, dev_scope)
+            if matches and mode == "hybrid":
                 return
+            if matches and mode == "non-hybrid":
+                maker = (state.get("operators") or {}).get("powerPlatformMaker") or {}
+                if record["makerUsername"].casefold() != str(maker.get("username") or "").casefold():
+                    matches = False
+                elif state["activeTargetRealm"] == "dev" and phase_id in {
+                    "entra", "workday-admin", "connections",
+                }:
+                    return
             message = (
                 "Saved template mode belongs to a different Dev target. "
                 "Retry Workday Preflight for the selected Development agent."
+                if not matches else
+                "This build supports non-hybrid Workday Connect through Connections only. "
+                "Non-hybrid Runtime and maker validation are not yet available. "
+                "No runtime package or flow operation was started."
             )
         else:
             message = (
                 "Dev template mode could not be established. Retry Workday Preflight."
                 if mode == "unknown" else
-                "This build supports only Preflight for this Workday template. "
-                "The remaining non-hybrid Connect stages are not yet available. "
-                "No runtime package or flow operation was started."
+                "The saved Workday template mode is not supported."
             )
         error = WorkdayConnectStoreError(
             message
@@ -2325,16 +2336,19 @@ class WorkdayConnectStore:
                 "summary": (
                     "Dev template mode could not be established."
                     if mode == "unknown" else
-                    "Only Preflight is available for this non-hybrid Workday template."
+                    "Non-hybrid Runtime and maker validation are not yet available."
                 ),
                 "nextAction": (
                     "Retry native Preflight for the same selected Development agent."
                     if mode == "unknown" else
-                    "Complete or repair native Preflight only. Later non-hybrid "
-                    "Connect stages are not yet available in this build."
+                    "Connections are verified. Non-hybrid Runtime is not yet available "
+                    "in this build; no flow operation was started."
                 ),
             }
-            if mode in {"unknown", "non-hybrid"} else None
+            if mode == "unknown" or (
+                mode == "non-hybrid"
+                and state["phases"]["connections"]["status"] == PhaseStatus.COMPLETE.value
+            ) else None
         )
         effective_state = effective_validation_state(
             self.workspace_root,
@@ -2348,7 +2362,8 @@ class WorkdayConnectStore:
             profile_names = {
                 str(profile.get("profile") or "") for profile in profiles
             }
-            required_profiles = set(
+            native_connections = mode == "non-hybrid" and definition.identifier.value == "connections"
+            required_profiles = set() if native_connections else set(
                 PHASE_REQUIRED_PROFILES[definition.identifier.value]
             )
             current_profiles = {
@@ -2372,7 +2387,7 @@ class WorkdayConnectStore:
             readiness_accepted = (
                 not address_recovery
                 and
-                bool(required_profiles)
+                (bool(required_profiles) or native_connections)
                 and
                 phase["status"] == PhaseStatus.COMPLETE.value
                 and required_profiles <= profile_names
@@ -2462,8 +2477,8 @@ class WorkdayConnectStore:
                 ),
             ) or mode_blocker,
             **(
-                {"templateMode": mode, "continuationBlocked": True}
-                if mode_blocker else {}
+                {"templateMode": mode, "continuationBlocked": bool(mode_blocker)}
+                if mode in {"unknown", "non-hybrid"} else {}
             ),
             **(
                 {"targetRecovery": dict(address_recovery["targetRecovery"])}

@@ -55,10 +55,11 @@ not non-hybrid. Show the controller's blocker and stop; do not infer mode from
 installed packages, missing components, or another agent's saved observation.
 Do not publish/export the agent or rerun Setup just to obtain a mode.
 
-This stack layer implements **Preflight only** for non-hybrid templates.
-After it passes, stop instead of entering administrator, Connections, Runtime,
-or maker-validation guides. Explain that later non-hybrid Connect stages are
-not yet available in this build; never report Workday Connect as Ready.
+This stack layer implements non-hybrid **Preflight through Connections**.
+Reuse the existing Entra and Workday administrator procedures unchanged, then
+follow the native-only Connections branch in `configure-power-platform.md`.
+After Connections passes, stop before Runtime or maker validation. Those
+non-hybrid stages are not yet available; never report Workday Connect as Ready.
 Existing hybrid messages, elicitation text, options, ordering, and continuation
 remain unchanged. A detected template change never authorizes converting or
 resetting existing hybrid progress.

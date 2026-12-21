@@ -90,14 +90,16 @@ def _configure(runner, args):
         authenticate_flightcheck_dependency, tenant_id=tenant_id, ring=ring,
         account_hint=account, cache_path=cache,
     )
-    non_hybrid_preflight = False
+    non_hybrid_native_profile = False
     mode = runner.config.get("templateMode")
-    if getattr(args, "profile", None) == "workday-da:setup-readiness" and mode is not None:
+    if getattr(args, "profile", None) in {
+        "workday-da:setup-readiness", "workday-da:external-prerequisites",
+    } and mode is not None:
         validate_mode_record(mode)
         if mode["mode"] == "unknown":
             raise ValueError("Workday template mode is unknown; retry native Connect Preflight.")
-        non_hybrid_preflight = mode["mode"] == "non-hybrid"
-        if non_hybrid_preflight and (
+        non_hybrid_native_profile = mode["mode"] == "non-hybrid"
+        if non_hybrid_native_profile and (
             runner.validation_context.get("realm") != "dev"
             or not template_mode_matches_scope(mode, {
                 "agent": selected, "environmentId": env_id,
@@ -106,7 +108,7 @@ def _configure(runner, args):
             or mode["makerUsername"].casefold() != account.casefold()
         ):
             raise ValueError("Workday template mode does not match the selected Dev target and maker.")
-    if not non_hybrid_preflight and (
+    if not non_hybrid_native_profile and (
         args.environment_url or (getattr(args, "profile", None) and runner.env_url)
     ):
         _Access(runner).dataverse()

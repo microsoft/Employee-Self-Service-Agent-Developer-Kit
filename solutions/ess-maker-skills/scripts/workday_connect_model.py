@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 import uuid
 
-from workday_connect_mode import WorkdayConnectModeError, validate_mode_record
+from workday_connect_mode import WorkdayConnectModeError, is_non_hybrid, validate_mode_record
 
 
 STATE_SCHEMA_VERSION = 12
@@ -1646,12 +1646,20 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     definition = PHASE_BY_ID[phase_id]
     what_happens = list(definition.what_happens)
+    non_hybrid = is_non_hybrid(state)
+    if non_hybrid and phase_id == Phase.CONNECTIONS.value:
+        what_happens = [
+            "Create or reuse the native Workday connection in the selected environment.",
+            "Verify the live connection and confirm its saved Workday target values.",
+        ]
+    if non_hybrid and phase_id == Phase.RUNTIME.value:
+        what_happens = ["Non-hybrid Runtime is not yet available in this build."]
     if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
         what_happens = [
             "Refresh the saved Dataverse address for the same Development target and maker.",
             "Retry Preflight without resetting completed administrator work.",
         ]
-    if phase_id == Phase.RUNTIME.value and state.get("activeTargetRealm") in {
+    if not non_hybrid and phase_id == Phase.RUNTIME.value and state.get("activeTargetRealm") in {
         "test", "prod",
     }:
         what_happens[1] = (

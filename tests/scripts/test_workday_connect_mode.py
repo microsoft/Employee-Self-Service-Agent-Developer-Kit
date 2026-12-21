@@ -175,7 +175,7 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     assert all(phase["status"] == "pending" for key, phase in state["phases"].items() if key != "preflight")
     assert state["status"] != "ready"
     assert result["status"]["templateMode"] == "non-hybrid"
-    assert result["status"]["continuationBlocked"]
+    assert not result["status"]["continuationBlocked"]
     assert state["templateMode"] == {
         "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
         "agentId": BOT_ID, "schemaName": SCHEMA, "environmentId": "agent-environment",
@@ -183,9 +183,10 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     }
     _run(tmp_path)
     assert len(observed) == 2
-    with pytest.raises(WorkdayConnectStoreError, match="only Preflight"):
+    with pytest.raises(WorkdayConnectStoreError, match="through Connections only"):
         WorkdayConnectStore(tmp_path).require_supported_template_mode()
-    with pytest.raises(WorkdayConnectStoreError, match="only Preflight"):
+    WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="connections")
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="Complete the Microsoft Entra"):
         preflight.prepare_connections_package(tmp_path, token_provider=_forbidden, installer=_forbidden)
 
 
@@ -251,7 +252,7 @@ def test_non_hybrid_controller_requires_shared_native_readiness(tmp_path, monkey
         assert observed == ["workday-da:setup-readiness"]
 
 
-def test_non_hybrid_cli_blocks_before_migration_or_administrator_handoff(tmp_path, monkeypatch, capsys):
+def test_non_hybrid_cli_blocks_runtime_before_migration_or_flow_operations(tmp_path, monkeypatch, capsys):
         import workday_connect as controller
 
         _write_foundation(tmp_path)
@@ -261,14 +262,14 @@ def test_non_hybrid_cli_blocks_before_migration_or_administrator_handoff(tmp_pat
         store = WorkdayConnectStore(tmp_path)
         before = copy.deepcopy(store.load()["phases"])
         monkeypatch.setattr(controller.sys, "argv", [
-            "workday_connect.py", "--root", str(tmp_path), "entra-handoff",
+            "workday_connect.py", "--root", str(tmp_path), "runtime-plan",
         ])
         monkeypatch.setattr(controller, "_ensure_migration_baseline", _forbidden)
-        monkeypatch.setitem(controller._COMMAND_HANDLERS, "entra-handoff", _forbidden)
+        monkeypatch.setitem(controller._COMMAND_HANDLERS, "runtime-plan", _forbidden)
         with pytest.raises(SystemExit) as raised:
             controller.main()
         assert raised.value.code == 1
-        assert "only Preflight" in capsys.readouterr().err
+        assert "through Connections only" in capsys.readouterr().err
         assert store.load()["phases"] == before
 
 

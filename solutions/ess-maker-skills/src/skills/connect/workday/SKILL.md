@@ -303,10 +303,11 @@ cannot be verified. Show the actual target blocker and supported recovery.
 ### Choose the presentation for the verified realm
 
 Before presenting a plan or participant question, check `continuationBlocked`.
-For `templateMode: non-hybrid`, use only the shared native Preflight checks
-while that phase is unfinished; after it completes, show the returned blocker
-and stop. Do not present hybrid package/flow requirements or later-stage role
-questions. For `templateMode: unknown`, show the native configuration blocker
+For `templateMode: non-hybrid`, use the shared native Preflight checks,
+the unchanged administrator handoffs, and native-only Connections. Do not
+present hybrid package/Dataverse/flow requirements. After Connections completes,
+show the returned blocker and stop before Runtime questions.
+For `templateMode: unknown`, show the native configuration blocker
 and use only the same Dev target's Preflight recovery. Historical Ready
 evidence does not override either gate. These routing rules do not alter any
 hybrid briefing, messages, questions, or option ordering.
@@ -352,6 +353,14 @@ generic six-phase Development plan.
 
 On the first start of a non-ready Development lifecycle, show this readiness
 briefing only after the realm and completion decisions above:
+
+The briefing below is unchanged for hybrid. For a known non-hybrid template,
+keep the administrator rows unchanged, describe Preflight as native
+agent/environment/maker verification, and describe Connections as creating or
+reusing and verifying only the Workday connection with Environment Maker
+access. Do not show package-installation or Dataverse authorization roles.
+Describe Runtime and maker validation as unavailable in this build rather than
+promising hybrid flow operations or completion.
 
 > Here's who may be needed to connect Workday to your ESS HR agent:
 >
@@ -462,6 +471,12 @@ exact `vscode_askQuestions` form before dispatching that phase:
 ]
 ```
 
+For non-hybrid only, replace the question with **Do you have Power Platform
+Environment Maker access to create or use the Workday connection in this
+environment?** Keep the header, option wording, ordering and initially unset
+selection below unchanged. The package-installation question remains unchanged
+for hybrid.
+
 When `nextPhaseId` is `connections`, show only its row and use this exact
 `vscode_askQuestions` form before dispatching that phase:
 
@@ -536,9 +551,10 @@ Dispatch from `nextPhaseId`:
 Preflight automatically classifies the exact selected Dev template from its
 explicit `flows` object, before Dataverse/package requirements. Do not ask
 the maker to select hybrid or non-hybrid. Follow the mode-specific boundaries
-in `install-extension.md`: this layer supports non-hybrid **Preflight only**.
-After non-hybrid Preflight, stop rather than dispatching another phase or
-presenting its role/approval questions, even if `nextPhaseId` names that phase.
+in `install-extension.md`: this layer supports non-hybrid through
+**Connections**. Reuse administrator handoffs unchanged. After non-hybrid
+Connections, stop before dispatching Runtime or maker validation or presenting
+their role/approval questions, even if `nextPhaseId` names that phase.
 Unknown mode blocks continuation. Do not reset saved hybrid progress or change
 any existing hybrid messages, elicitation wording, option order, or handoffs.
 Test and Production reuse the Dev-derived mode, never an independent flow

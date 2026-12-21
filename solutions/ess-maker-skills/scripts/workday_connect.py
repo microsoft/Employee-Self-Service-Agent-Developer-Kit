@@ -45,6 +45,7 @@ from workday_connect_flightcheck import (
     WorkdayConnectFlightCheckError,
     run_profile,
 )
+from workday_connect_mode import is_non_hybrid
 from workday_connect_preflight import (
     WorkdayConnectPreflightError,
     prepare_connections_package,
@@ -1024,8 +1025,9 @@ def _record_connections(
         "completedActions"
     ]:
         raise WorkdayConnectStoreError(
-            "Install or verify the Workday package before checking physical "
-            "connections."
+            "Prepare Connections before checking the Workday connection."
+            if is_non_hybrid(state) else
+            "Install or verify the Workday package before checking physical connections."
         )
     evidence = verify_physical_connections(
         state,
@@ -1388,7 +1390,8 @@ def _prepare_connections(
     if result.get("requiresApproval"):
         store.record_lifecycle_event("plan-generated", phase="connections")
         return result
-    _run_profile_gate(store, "workday-da:package-ready")
+    if not is_non_hybrid(store.load()):
+        _run_profile_gate(store, "workday-da:package-ready")
     result["status"] = store.status()
     return result
 
@@ -1397,6 +1400,10 @@ def _prepare_connections_approve(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
 ) -> dict[str, Any]:
+    if is_non_hybrid(store.load()):
+        raise WorkdayConnectStoreError(
+            "Package installation approval does not apply to a non-hybrid template."
+        )
     _, approved_hash = store.approve_plan(
         "connections",
         _json_input(args, "plan", "Connections package installation plan"),
@@ -1501,7 +1508,10 @@ def main() -> None:
             else:
                 with store.operation_guard():
                     if args.command != "preflight":
-                        store.require_supported_template_mode()
+                        store.require_supported_template_mode(
+                            phase_id=_COMMAND_PHASES.get(args.command)
+                            or getattr(args, "phase", None),
+                        )
                     if args.command not in {
                         "preflight",
                         "repair-dataverse-target",
