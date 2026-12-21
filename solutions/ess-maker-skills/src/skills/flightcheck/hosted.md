@@ -114,7 +114,10 @@ test. Do not invent an input for a catalog that does not declare it.
 Catalog v4 also declares optional `expectedRealm` and `authoringMode` under
 `DA-AGENT-001`, and `expectedSchema` under `DA-CONTENT-001`. Send them when the
 retained caller contract requires those comparisons, using the catalog's exact
-constraints. These are expectations for server-side verification, not proof.
+constraints. Send only string values in each check's input object. Omit unused
+fields rather than sending `null`. If a required expectation is unavailable,
+keep that comparison **Not verified** even if the narrower check passes.
+These are expectations for server-side verification, not proof.
 Never submit prior findings, manual answers, employee confirmation/identity,
 Learn text, local paths, tenant ID, credentials or legacy CLI options.
 
