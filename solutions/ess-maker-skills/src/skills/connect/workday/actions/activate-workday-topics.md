@@ -10,6 +10,11 @@ Stop if the active realm is unresolved; never assume Development.
 Run this action only after the reviewed Workday flows are connected to the
 agent and **Allow permission to share parameters** is enabled.
 
+For non-hybrid, the prerequisite is the one selected Workday connection in
+the native agent's Connection Settings. Parameter sharing is hybrid-only.
+There are no flows to attach. Use the source-bound non-hybrid mode recorded
+by Connect Preflight; never infer mode from an existing Dataverse URL.
+
 Every **Message** block is the exact text to show the user. Copy it verbatim.
 
 ---
@@ -18,6 +23,15 @@ Every **Message** block is the exact text to show the user. Copy it verbatim.
 
 Read `workspace/agents/{AGENT_SLUG}/.component-map.json`. This map is the
 materialized workspace projection of the source `agent.yml`.
+
+Use the reviewed inventory for the recorded template mode. The non-hybrid
+22-topic inventory replaces `WorkdaySystemGetCommonExecution` and
+`WorkdaySystemGetRESTExecution` with `WorkdaySystemReadSOAPExecution` and
+`WorkdaySystemWriteSOAPExecution`. All other reviewed schemas remain the same.
+Do not require or activate the two hybrid execution topics for non-hybrid,
+and do not include ServiceNow topics or unrelated customer dialogs.
+`push.py --activate` and controller verification use the same mode-specific
+inventory; activation still requires the complete exact mapped set.
 
 Resolve the repository-reviewed ESS HR Workday inventory. The resolver must
 match all 22 exact schema names in the checked-in contract, including the two

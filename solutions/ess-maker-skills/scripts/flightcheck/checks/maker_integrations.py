@@ -4,6 +4,7 @@
 """Optional integration applicability from the exact agent's captured read contracts."""
 
 from dataclasses import asdict
+from workday_connect_mode import is_non_hybrid
 
 from ._connection_dependencies import (
     READ_ERRORS, ConnectionAudit, _Access, _connector, _dependencies, _direct_references, _mapping, _nodes, _sap_only_topic,
@@ -40,7 +41,9 @@ def run_optional_integration_checks(runner, *, workday_configured=False):
         limitations.append(str(exc))
         active_limitations.append(str(exc))
     schema = payload["bot"]["schemaName"]
-    expected = {value.casefold() for value in reviewed_workday_topic_schemas(schema)}
+    expected = {value.casefold() for value in reviewed_workday_topic_schemas(
+        schema, non_hybrid=is_non_hybrid(getattr(runner, "config", {}) or {}),
+    )}
     flows = getattr(runner, "_maker_flow_details", {})
     access = _Access(runner)
     selected = getattr(runner, "da_integration_names", frozenset(CONNECTORS))

@@ -485,6 +485,7 @@ def plan_workspace_topic_updates(
     *,
     activate_topics=False,
     agent_schema=None,
+    non_hybrid=False,
 ):
     """Build guarded updates for scoped, existing MinimalBot topics."""
     if not only_globs:
@@ -535,6 +536,7 @@ def plan_workspace_topic_updates(
         workday_entries = resolve_workday_dialogs(
             agent_dir,
             agent_schema or "",
+            non_hybrid=non_hybrid,
         )
         workday_by_path = {
             entry["path"]: entry

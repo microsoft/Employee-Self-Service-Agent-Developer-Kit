@@ -33,6 +33,7 @@ from workday_connect_model import (
     WorkdayConnectModelError,
     load_catalog,
 )
+from workday_connect_mode import is_non_hybrid
 
 from ..agent_scope import active_agent, validate_agent_slug
 from ..runner import CheckResult, Priority, Role, Status
@@ -820,6 +821,7 @@ def _check_reviewed_workday_topics(runner) -> list[CheckResult]:
         slug, schema, _bot_id, components = _fetch_selected_components(runner)
         expected = reviewed_workday_topic_schemas(
             schema, realm=_validation_realm(runner),
+            non_hybrid=is_non_hybrid(getattr(runner, "config", {}) or {}),
         )
         if not expected:
             raise ValueError(
@@ -851,7 +853,14 @@ def _check_reviewed_workday_topics(runner) -> list[CheckResult]:
             name: components[name.casefold()]
             for name in expected if components.get(name.casefold())
         }
-        required = {f"{schema}.topic.{suffix}" for suffix in _REQUIRED_SYSTEM_TOPIC_SUFFIXES}
+        required_suffixes = _REQUIRED_SYSTEM_TOPIC_SUFFIXES
+        if is_non_hybrid(getattr(runner, "config", {}) or {}):
+            required_suffixes = (required_suffixes - {
+                "WorkdaySystemGetCommonExecution", "WorkdaySystemGetRESTExecution",
+            }) | {
+                "WorkdaySystemReadSOAPExecution", "WorkdaySystemWriteSOAPExecution",
+            }
+        required = {f"{schema}.topic.{suffix}" for suffix in required_suffixes}
         missing = sorted(required - present.keys())
         inactive = sorted(
             name for name in required & present.keys()
@@ -1136,6 +1145,34 @@ def _check_runtime_template_wiring(runner) -> list[CheckResult]:
 
 
 def _check_agent_flow_attachment(runner) -> list[CheckResult]:
+    if is_non_hybrid(getattr(runner, "config", {}) or {}):
+        steps = [
+            "Open the selected HR agent > Settings > Connection Settings as the recorded maker.",
+            "For the one Workday entry exposed by this agent, select the Workday connection verified in Connections.",
+            "Refresh Copilot Studio and confirm the selected Workday connection was retained.",
+        ]
+        missing_action = (
+            "Select or repair the verified Workday connection in the selected agent's "
+            "Connection Settings. Do not install a runtime package, authorize flows, "
+            "or remove existing Dataverse resources for this template."
+        )
+        return [_da_result(
+            "WD-DA-ATTACH-001", Status.MANUAL.value,
+            "Workday agent connection binding",
+            "The native Workday binding requires maker "
+            "inspection; no validated API proves these portal settings. "
+            "This is not a confirmed configuration defect.",
+            remediation=(
+                "\n".join(f"{index}. {step}" for index, step in enumerate(steps, 1))
+                + "\nIf missing or incorrect: " + missing_action
+            ),
+            priority=Priority.HIGH.value, automation_type="manual",
+            evidence={
+                "manualVerificationSteps": steps,
+                "ifMissingOrIncorrect": missing_action,
+                "verificationBoundary": "portal_settings_not_automatically_verified",
+            },
+        )]
     try:
         runtime = _load_runtime_contract()
     except ValueError as exc:

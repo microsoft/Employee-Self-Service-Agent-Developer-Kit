@@ -1093,12 +1093,23 @@ def _record_agent_binding(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
 ) -> dict[str, Any]:
+    state = store.load()
+    non_hybrid = is_non_hybrid(state)
     flow_attachment = _json_input(
         args,
         "attachment",
-        "Workday flow attachment confirmation",
+        "Workday connection binding confirmation" if non_hybrid else "Workday flow attachment confirmation",
     )
-    state = store.load()
+    if non_hybrid:
+        run_runtime_operation(
+            state,
+            apply=True,
+            api_version=configured_connection_api_version(store.workspace_root),
+            approved_hash=state["phases"]["runtime"].get("approvedPlanHash"),
+            verifier=lambda plan, approved_hash: store.verify_plan(
+                "runtime", plan, approved_hash,
+            ),
+        )
     revalidate_active_realm_target(store.workspace_root, store)
     live_evidence = verify_agent_binding(store.workspace_root, state)
     live_evidence["flowAttachment"] = flow_attachment
@@ -1106,20 +1117,33 @@ def _record_agent_binding(
         state,
         live_evidence,
     )
-    store.complete_action(
-        "runtime",
-        "agent-parameter-sharing-verified",
-        evidence={
-            "outcome": "verified",
-            "result": evidence["flowAttachment"][
-                "parameterSharingOutcome"
-            ],
-        },
-    )
+    if not non_hybrid:
+        store.complete_action(
+            "runtime",
+            "agent-parameter-sharing-verified",
+            evidence={
+                "outcome": "verified",
+                "result": evidence["flowAttachment"][
+                    "parameterSharingOutcome"
+                ],
+            },
+        )
+    if non_hybrid:
+        store.complete_action(
+            "runtime", "connection-references-bound",
+            evidence={
+                "outcome": "verified",
+                "environmentId": evidence["environmentId"],
+                "botId": evidence["botId"],
+                "makerUsername": evidence["makerUsername"],
+                "connectionId": evidence["flowAttachment"]["connectionId"],
+                "provenance": "maker-confirmed-selected-agent-settings",
+            },
+        )
     store.complete_action(
         "runtime",
         "flow-attachment-confirmed",
-        evidence={
+        evidence={"outcome": "not-applicable", "required": False} if non_hybrid else {
             "outcome": "verified",
             "environmentId": evidence["environmentId"],
             "botId": evidence["botId"],
@@ -1152,14 +1176,15 @@ def _record_agent_binding(
             "result": "live-agent-binding-verified",
         },
     )
-    _run_profile_gate(
-        store,
-        "workday-da:dataverse-ready",
-    )
-    _run_profile_gate(
-        store,
-        "workday-da:post-connection",
-    )
+    if not non_hybrid:
+        _run_profile_gate(
+            store,
+            "workday-da:dataverse-ready",
+        )
+        _run_profile_gate(
+            store,
+            "workday-da:post-connection",
+        )
     _run_profile_gate(
         store,
         "workday-da:post-agent-wiring",

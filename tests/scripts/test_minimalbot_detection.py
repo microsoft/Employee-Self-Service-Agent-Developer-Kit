@@ -721,8 +721,9 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
     "WorkdayEmployeeScenariosHandoff",
     "WorkdaySystemAccessCheck",
 ])
+@pytest.mark.parametrize("non_hybrid", [False, True])
 def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
-    tmp_path, extra_suffix,
+    tmp_path, extra_suffix, non_hybrid,
 ):
     schema = "gptagent_copilotforemployeeselfservicehr"
     expected_topics = frozenset(
@@ -735,6 +736,12 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
         )
     )
     assert mbe._REVIEWED_WORKDAY_TOPIC_SUFFIXES[schema] == expected_topics
+    if non_hybrid:
+        expected_topics = (expected_topics - {
+            "WorkdaySystemGetCommonExecution", "WorkdaySystemGetRESTExecution",
+        }) | {
+            "WorkdaySystemReadSOAPExecution", "WorkdaySystemWriteSOAPExecution",
+        }
     component_map = {}
     for index, suffix in enumerate(
         sorted(expected_topics),
@@ -746,6 +753,9 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
             "kind: AdaptiveDialog\n",
             encoding="utf-8",
         )
+        baseline_path = tmp_path / ".baseline" / path
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text("kind: AdaptiveDialog\n", encoding="utf-8")
         component_map[path] = {
             "componentKind": "DialogComponent",
             "componentId": f"workday-{index}",
@@ -768,7 +778,7 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
         encoding="utf-8",
     )
 
-    resolved = mbe.resolve_workday_dialogs(tmp_path, schema)
+    resolved = mbe.resolve_workday_dialogs(tmp_path, schema, non_hybrid=non_hybrid)
 
     assert len(resolved) == 22
     schemas = {entry["schemaName"] for entry in resolved}
@@ -776,6 +786,39 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
     assert f"{schema}.topic.GetReferenceData" in schemas
     assert f"{schema}.topic.WorkdayEmployeeScenariosHandoff" not in schemas
     assert f"{schema}.topic.WorkdaySystemAccessCheck" not in schemas
+    plan = push._minimalbot_topic_update_plan(
+        str(tmp_path), [entry["path"] for entry in resolved],
+        activate_topics=True, agent_schema=schema, non_hybrid=non_hybrid,
+    )
+    assert len(plan) == 22
+
+
+@pytest.mark.parametrize("defect", [None, "agent", "tenant", "maker", "unknown"])
+def test_native_activation_uses_only_source_bound_connect_mode(tmp_path, monkeypatch, defect):
+    monkeypatch.chdir(tmp_path)
+    config = _minimalbot_config(str(tmp_path))
+    config["tenantId"] = "tenant-id"
+    mode = {
+        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "agentId": BOT_ID, "environmentId": ENV_ID, "schemaName": "contoso",
+        "tenantId": "tenant-id", "ring": "test", "makerUsername": "maker@contoso.com",
+    }
+    if defect == "agent":
+        mode["agentId"] = "another-agent"
+    elif defect == "tenant":
+        mode["tenantId"] = "another-tenant"
+    elif defect == "maker":
+        mode["makerUsername"] = "another@contoso.com"
+    elif defect == "unknown":
+        mode.update(mode="unknown", flowCount=None, reason="configuration unavailable")
+    path = tmp_path / ".local" / "connect" / "workday-da" / "config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"templateMode": mode}), encoding="utf-8")
+    if defect:
+        with pytest.raises(mbe.MinimalBotEvaluationError, match="activation inventory"):
+            push._native_workday_activation(config, "maker@contoso.com")
+    else:
+        assert push._native_workday_activation(config, "maker@contoso.com")
 
 
 def test_minimalbot_activation_rejects_local_topic_content_changes(
