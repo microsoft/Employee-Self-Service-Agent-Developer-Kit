@@ -276,7 +276,7 @@ def test_configure_contextual_server_preserves_other_servers_and_inputs(
 def test_shipped_contextual_descriptors_render_complete_servers(
     tmp_path: Path,
 ) -> None:
-    for name in ("dataverse", "servicenow"):
+    for name in ("dataverse", "servicenow", "flightcheck"):
         source = SOLUTION_ROOT / "src" / "mcp" / name / "mcp.server.json"
         destination = tmp_path / "src" / "mcp" / name / "mcp.server.json"
         destination.parent.mkdir(parents=True)
@@ -292,8 +292,13 @@ def test_shipped_contextual_descriptors_render_complete_servers(
         ["--instance-url", "https://example.service-now.com/"],
         tmp_path,
     )
+    mcp_config.configure_server("flightcheck", [], tmp_path)
     config = json.loads((tmp_path / mcp_config.CONFIG_PATH).read_text())
 
+    assert config["servers"]["FlightCheck"] == {
+        "type": "http",
+        "url": "https://substrate.office.com/weveb2/mcp/flightCheck",
+    }
     assert config["servers"]["Dataverse"] == {
         "type": "http",
         "url": "https://org.example.com/api/mcp",

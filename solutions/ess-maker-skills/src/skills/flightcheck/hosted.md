@@ -29,14 +29,11 @@ Discover the configured tools before calling them. Current backend operations:
 | `flightcheck_plan` | `{"request": { ... }}` | `POST /api/beta/flightcheck/plan` |
 | `flightcheck_run` | `{"request": { ... }}` | `POST /api/beta/flightcheck/run` |
 
-The native MCP route is `/mcp/flightCheck` (case-sensitive). The host configures
-its trusted address and authentication; never construct it from customer text.
-Use an already configured local WeveNova MCP the same way; default ADK MCP
-registration and the backend's choice of data source are not P0 prerequisites.
-These implemented names replace the design's illustrative `*_get_catalog` and
-`*_run_checks` names. A host REST wrapper must preserve the same body/response
-contract. Do not send a JSON-RPC envelope as a tool argument or flatten `request`
-for the native tools. No caller identity is accepted in the request body.
+Use the host's authenticated native MCP connection to `/mcp/flightCheck`.
+For VS Code, [connection setup](hosted-checks.md#b4---use-the-hosts-configured-mcp)
+is separate from selecting a check. Never build a server address from an agent
+link or pass caller identity, tokens, a JSON-RPC envelope or HTTP headers as
+arguments. Keep the `request` wrapper for plan and run.
 
 ## 1. Discover and select
 
@@ -47,8 +44,12 @@ empty successful coverage. Pin this version for every plan, run and continuation
 
 Preserve an explicit check selection. Named scopes/scenarios must exist in the
 catalog and satisfy the original request; do not substitute a smaller selection.
-With no selection, ask which available checks to run, describing the initial
-coverage rather than promising a full readiness assessment.
+For "all maker checks" use `{"type":"suite","suiteId":"maker-only"}`.
+For a named scenario such as setup or connect, send its exact scenario ID.
+For individual checks use their exact ADK checkpoint IDs from the returned
+catalog. Never enumerate a suite from a local checklist, the compatibility
+file or this guide. With no selection, offer the discovered choices, including
+the full maker suite when present. Do not equate that suite with local `full`.
 
 Exactly one selector is allowed:
 
@@ -67,8 +68,7 @@ Exactly one selector is allowed:
 Use the catalog, not these examples, as availability evidence. No wildcards,
 legacy profile IDs, mixed selector fields or automatic scenario remapping.
 Unrecognized selections remain unverified; do not quietly drop their checks.
-The initial catalog deliberately covers only a P0 subset, not all Workday
-checks, ServiceNow, SAP, Custom Agents, Teams readiness or local files.
+The maker catalog does not cover every local diagnostic or administrative task.
 Catalog `v4` contains thirteen API checks and the manual connection-settings
 check `WD-DA-ATTACH-001`. Its `WD-RUN-001` inspects the latest eligible run of
 one selected flow. The local check with the same ID retains its different
@@ -94,7 +94,7 @@ Build one request from the retained context, using only declared API inputs:
     "schemaVersion": "1",
     "environmentId": "00000000-0000-4000-8000-000000001111",
     "agentId": "00000000-0000-4000-8000-000000002222",
-    "ring": "test",
+    "ring": "prod",
     "catalogVersion": "v4",
     "selector": {"type": "scenario", "scenarioId": "maker-workday-other-user"},
     "checkInputs": {"WD-RUN-001": {"flowId": "00000000-0000-4000-8000-000000003334"}}
@@ -121,9 +121,11 @@ Learn text, local paths, tenant ID, credentials or legacy CLI options.
 ## 2. Plan and execute
 
 Use `flightcheck_plan` for a requested preview and for an auto-routed request's
-compatibility check. A plan is not execution, evidence or a saved job. Validate
-its target, version, selected IDs and resolved dependencies against this
-assessment. An unexpected expansion or malformed plan blocks execution.
+compatibility check. Planning reads the selected agent; it does not evaluate
+checks or save a job. Check the target, version, `selectedCheckIds`, expanded
+`checkIds` and `layers` against the catalog. Dependencies are expected, even
+for a single ID. Stop on a mismatch or malformed plan. **For a preview, return
+the plan and stop.** Otherwise send the original request, not the plan, to run.
 
 Call `flightcheck_run` once with the request. The combined maker scenario requires
 the manual employee handoff even if existing history is healthy. Ask the intended
@@ -275,11 +277,13 @@ For a direct request, show the accumulated assessment under its supported policy
 and separately label the latest service response's current-call coverage and
 precise selection limits. Without a supported policy, show only per-call readiness
 and outstanding requirements. A history-only continuation must not replace the
-full-maker table or refresh timestamps on unrechecked findings. Show failed and Not verified checks with
-their known reason, next action and owner, followed by passes and separate
-manual observations/pending work. Use text states, not color alone. Keep
-technical IDs in the structured assessment; include them in chat when needed
-to identify requested checks or requested diagnostics.
+full-maker table or refresh timestamps on unrechecked findings. Produce an
+inline report with counts by state and one row per expanded check, including
+prerequisites. Show failures and Not verified first, then passes and Not
+applicable. Use the catalog ID and assertion, text state, reason or blocking
+IDs, next action and required role. List outstanding manual work separately.
+Label simulated evidence prominently. Preserve the service request ID for
+diagnostics and the host's per-call correlation ID when available.
 
 Never announce full Workday Ready when `fullWorkdayCoverage` is false. A history
 pass establishes only the selected flow's eligible response; it does not identify

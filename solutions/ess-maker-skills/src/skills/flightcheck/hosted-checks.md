@@ -2,25 +2,17 @@
 
 # Hosted checks: compatibility and contracts
 
-This inventories the fourteen maker-only entries in WeveNova catalog `v4`:
-thirteen API checks and one manual connection-settings check. It does not
-establish deployment availability.
-Use the service catalog at invocation time and
-[hosted-equivalence.json](hosted-equivalence.json) for automatic admission.
-Matching IDs or scenario names do not establish equivalent validation.
+WeveNova's `flightcheck_catalog` determines which maker checks are included.
+Use the exact checkpoint IDs shared with ESS ADK's
+[`da_inventory.csv`](../../../scripts/flightcheck/da_inventory.csv), not a
+second ID scheme or a subset derived from local role labels. The table below
+explains the reviewed v4 assertions; it is not a selector or an allowlist.
+Only automatic **replacement of a legacy assessment** uses
+[hosted-equivalence.json](hosted-equivalence.json). Matching IDs or scenario
+names do not establish equivalent validation.
 
-**Mock-backed development, incremental coverage and host-local MCP configuration
-are supported P0 conditions, not defects.** Hosted diagnostics can run through
-the configured tools. Automatic replacement of legacy assessments still needs
-assertion and caller-contract equivalence; that admission list remains empty.
-Once hosted is selected, neither failed nor simulated findings trigger a local
-fallback.
-
-The contracts below describe the reviewed v4 behavior, not an instruction to
-send old selections to a newer catalog. Automatic replacement of legacy
-assessments remains unadmitted: versioned assertions, complete selections and
-caller report contracts still require equivalence review. Discover the configured
-service's catalog before relying on any scenario or assertion.
+Use fresh discovery even during local development. Once hosted is selected,
+neither failed nor simulated findings trigger a local fallback.
 
 ## Evidence and privacy contract
 
@@ -49,6 +41,11 @@ Keep findings, expectations and manual answers out of service/client logs.
 
 ## Catalog inventory
 
+In v4 the `maker-only` and `workday` suites and the `setup` and `connect`
+scenarios each select all fourteen entries (thirteen API and one manual).
+The `prerequisites` suite selects only readiness prerequisites; the `topics`
+scenario selects the topic and wiring checks. Let the service expand dependencies.
+
 | Hosted check | Mode | Assertion and required handling |
 | --- | --- | --- |
 | `DA-AGENT-001` | `api` | Read the exact agent; evaluate declared realm/authoring expectations server-side (C4). |
@@ -58,7 +55,7 @@ Keep findings, expectations and manual answers out of service/client logs.
 | `ENV-002` | `api` | Verify explicit successful Dataverse provisioning; a linked URL is insufficient. |
 | `WD-DA-PKG-001` | `api` | Verify native HR identity and the `msdyn_EssWorkdayRuntime` package. |
 | `WD-DA-TOPIC-001` | `api` | Verify six required system topics exactly once and active. Optional employee conversations need not be enabled. |
-| `WD-DA-WIRING-001` | `api` | Verify one active ConversationStart initialization immediately before User Context Validate, without redundant initialization in User Context V2. |
+| `WD-DA-WIRING-001` | `api` | Require unique, active ConversationStart, runtime initialization, User Context V2 and User Context Validate topics. Initialization runs exactly once immediately before Validate and is not repeated in User Context V2. |
 | `WD-DA-FLOW-001` | `api` | Verify the three reviewed runtime flows are distinct, present and active. |
 | `WD-DA-AUTH-001` | `api` | Verify the exact bot's MCSBot authorization and linked team's WriteAccess on both agent-facing runtime flows; this does not change grants. |
 | `WD-DA-ATTACH-001` | `manual` | Verify both Workday connection settings/bindings and Allow permission to share parameters. Apply its completion policy only in the host assessment (C8). |
@@ -78,7 +75,7 @@ handoff on healthy history. `workday-other-user` is the focused history workflow
 Both handoff scenarios continue with only agent/content/history; C8 governs
 retention of the full assessment across that narrower response.
 
-## Shared P0 handling
+## Hosted assessment handling
 
 ### B1 - Backend data acquisition is outside ADK's responsibility
 
@@ -108,22 +105,29 @@ or report persistence in the stateless service.
 
 ### B3 - Coverage grows incrementally
 
-P0 intentionally omits `DA-CONN-*` and provider/phase-specific Connect checks.
-Setup's complete access/connection/content batch and Connect's full phase
-batches therefore remain local. The hosted `setup`, `connect` and `workday`
-selectors are narrower service selections, not migration mappings for the
-existing scopes/profiles. ServiceNow and local-file checks are not covered.
-This is planned scope, not a defect. Do not split a batch or drop missing checks
-to make it fit; supported hosted-only diagnostics can run independently.
+Running the maker `setup` or `connect` scenario is a diagnostic, not an
+instruction to run the corresponding lifecycle. In particular the lifecycle
+batches require other checks such as `DA-CONN-*` and provider/phase evidence.
+Do not split those batches or treat an inline maker report as their completion
+record. ServiceNow and local-file checks are not in the v4 maker suite.
 
 ### B4 - Use the host's configured MCP
 
-The backend exposes native MCP at `/mcp/flightCheck`; a host-local configuration
-can already supply it. Discover those tools and use the retained maker account.
-Absence from ADK's default registration is not a defect or reason to add a
-Python bridge. Keep transport configuration outside Setup/Connect. If the actual
-configured tool is unavailable, report that host error without switching an
-already selected hosted assessment to local.
+Use the existing trusted host configuration if present. For a commercial
+WeveNova deployment, the opt-in [FlightCheck descriptor](../../mcp/flightcheck/mcp.server.json)
+defines a native HTTP server. In VS Code, add its `server` object under
+`servers.FlightCheck` in the workspace MCP configuration and start that server.
+This requires no Python bridge. Do not overwrite an existing local endpoint or
+configure a server as part of running a check.
+
+Sign in through VS Code with the selected maker account and delegated
+`EmployeeSelfService.Configuration.Read`. The separate ESS ADK app identity
+and ReadWrite alone are not admitted. Keep the selected Power Platform ring;
+live reads currently require `prod`, not an inferred change of target.
+If tools are missing, distinguish server registration or sign-in from a
+disabled endpoint. If a check is absent from a successful catalog, report
+its ID and the returned version. If a call fails, retain its safe status and
+request/correlation ID when available. Never switch to the local runner.
 
 ## Check-specific contracts
 

@@ -53,9 +53,14 @@ Do not split a batch into individually routed checkpoints. A scope, wildcard or
 profile means its complete existing coverage, not the subset present in the
 hosted catalog. Do not infer an empty selection from missing information.
 
-For direct requests, preserve the requested scope or check IDs. With no scope,
-retain the local scope picker when the selected route is local. For explicit
-hosted requests, use the hosted workflow's catalog-driven selection.
+Distinguish a **maker diagnostic** from a **legacy assessment** before routing.
+A direct request for all maker checks, a service scenario such as "run FlightCheck
+for setup", a suite, or specific maker check IDs asks for an inline diagnostic.
+It does not ask Setup to run or certify its maintenance batch. A local CLI
+scope/profile, a request for the legacy aggregate verdict or a caller requiring
+maintenance files or compact evidence retains its entire legacy contract.
+If the distinction changes the requested assertion and is unclear, clarify it
+before executing. Never infer a legacy workflow just from a shared check ID.
 
 ## 2. Read the central rollout policy
 
@@ -69,12 +74,13 @@ context already needed for this invocation. The optional setting is:
 | Mode | Meaning |
 | --- | --- |
 | Absent, or `local` | Rollout is off. Use the existing local implementation without contacting the hosted service. |
-| `auto` | Prefer hosted only when the entire request has equivalent coverage and a compatible result contract. A known compatibility gap selects local for the whole assessment. |
+| `auto` | Use the service catalog for direct maker diagnostics. For legacy assessments require equivalent coverage and a compatible result contract before replacing the local runner. |
 | `hosted` | Hosted-only. An unsupported request remains unverified; never execute local checks. |
 
 A malformed setting or unreadable/invalid configuration is an error, not a
 default. Do not write this setting during ordinary Setup or Connect. A direct
-request explicitly saying **hosted FlightCheck** or `/flightcheck hosted`
+request explicitly saying **hosted FlightCheck**, `/flightcheck hosted` or
+requesting the hosted `maker-only` suite
 selects hosted-only for that assessment without changing the saved policy.
 An explicit direct local request similarly selects local. Consuming skills
 must not pass a mode, inspect this setting, or select a service version.
@@ -84,9 +90,13 @@ context. The shared hosted workflow requires neither a workspace nor Python.
 
 ## 3. Resolve compatibility before executing
 
-1. For `local`, select local immediately without applying hosted-only target
-   requirements.
-2. In `auto`, consult [hosted-equivalence.json](hosted-equivalence.json).
+1. For `local`, keep the existing local scope picker and prerequisites. Never
+   substitute local `full` for a service-only suite.
+2. For a maker diagnostic in `auto` or `hosted`, go straight to step 3.
+   WeveNova owns membership, dependencies, inputs and modes. Use the exact
+   published checkpoint IDs; do not filter by local roles, profiles or the
+   legacy equivalence list. For a **legacy assessment in auto** only, consult
+   [hosted-equivalence.json](hosted-equivalence.json).
    Only its `checks` entries admit equivalents; `blockedChecks` never does.
    It is an admission list, not the service catalog. A missing equivalence,
    unsupported result contract, legacy-only option, scope, profile, wildcard,
@@ -102,12 +112,13 @@ context. The shared hosted workflow requires neither a workspace nor Python.
    implemented in the backend; an approved host REST adapter may expose the
    same operations. Missing tools, sign-in errors, catalog failures, and invalid
    catalog responses are errors, not evidence of a coverage gap.
-4. In `auto`, for each required check and its dependencies compare the returned
+4. For legacy replacement in `auto`, for each check and dependency compare the returned
    `checkVersion`, `mode`, `assertion` and `dependsOn` with the admission list.
    All must match. A missing check, changed definition or `adminDeferred`
    replacement is a known coverage gap: select local for the entire request.
-   For hosted-only, validate the complete selection against the service catalog
-   without requiring legacy equivalents. Missing checks remain unverified;
+   For maker diagnostics and hosted-only requests, validate the complete selection
+   against the service catalog without requiring legacy equivalents. Missing
+   checks remain unverified; never silently drop one or switch to Python;
    do not reinterpret an existing local scope as a narrower hosted scenario.
    Local and hosted v4 `WD-RUN-001` have different history assertions despite
    sharing an ID. Do not map the local aggregate to the hosted selected-flow
@@ -116,18 +127,15 @@ context. The shared hosted workflow requires neither a workspace nor Python.
    hosted, catalog version in the current assessment. Only then execute.
    A plan must agree with the admitted selection and dependency closure.
 
-The P0 catalog is intentionally incremental. Backend data acquisition, including
+Backend data acquisition, including
 local development fixtures, is a WeveNova concern, not an ADK admission check.
 Use the configured host tools without inspecting backend mock settings or
 requiring a new checked-in MCP registration. Preserve any simulation declared
 by the response, but do not reject hosted diagnostics merely because they are
 simulated. Missing configured tools remain an explicit host error.
 
-The admission list is currently empty because complete **legacy assertions and
-caller evidence contracts** are not yet equivalent, not because P0 lacks every
-check or uses mocks. [hosted-checks.md](hosted-checks.md) distinguishes those
-contract gaps from intentional P0 scope. `auto` keeps existing requests local;
-explicit hosted requests can run catalog-supported diagnostics. Setup's
+The empty admission list applies only to **legacy replacement**, not to
+[hosted maker checks](hosted-checks.md). In `auto`, Setup's
 maintenance reports and Connect's provider/phase evidence are not interchangeable
 with the hosted response. Their adapters are not admitted in this rollout.
 
@@ -137,7 +145,7 @@ No consuming skill needs another backend/version branch. New hosted-only
 checks can be selected from the service catalog without a legacy equivalent;
 they cannot silently replace an existing caller's checks.
 
-On a known coverage gap, keep the reason with the assessment and say once:
+Only when `auto` selects local for a legacy coverage gap, retain the reason and say once:
 **The hosted service does not yet cover all of these validations. I'll run the
 existing checks for this assessment.** Do not present this as an API failure.
 

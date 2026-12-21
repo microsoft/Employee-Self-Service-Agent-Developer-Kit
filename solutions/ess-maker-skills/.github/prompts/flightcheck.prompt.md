@@ -29,7 +29,8 @@ Rules:
    Hosted findings are inline; do not read or open an older local report.
 4. For local execution, retain the skill's existing results JSON, report and
    consent contracts.
-5. Only the local CLI opens an HTML report. Hosted execution creates no report.
+5. Only the local CLI opens an HTML report. Present the hosted maker report
+   inline, including exact checkpoint IDs, blockers and pending manual work.
 6. For diagnostic-only DA results, stop after presenting the findings unless
    the maker explicitly asks for a repair. Other routes retain the skill's
    existing remediation workflow.
