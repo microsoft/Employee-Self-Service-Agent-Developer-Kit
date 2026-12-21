@@ -15,11 +15,18 @@ Top-level areas under `samples/` today:
 | `Facilities/` | flat (`<TopicFolder>/` directly) | Office/dining/guest/vehicle topics. |
 | `Workday/` | `Employee/`, `Manager/` | Workday DA GA topics, plus `WorkdayOSSTemplateConfigurationSetup.yaml` at the area root. |
 | `ServiceNow/` | empty placeholder | Currently empty. Only add a ServiceNow topic when an issue explicitly requests one and provides enough details. |
+| `WorkIQ/` | `WebChat/` | Standalone local React/Node client for WorkIQ REST, not a Copilot Studio topic. |
 
 Topic path patterns:
 
 - `samples/Facilities/<TopicFolder>/`
 - `samples/Workday/{Employee|Manager}/<TopicFolder>/`
+
+### Standalone WorkIQ client
+
+`samples/WorkIQ/WebChat/` is an exception to the topic-specific YAML/XML, sibling-topic, and trigger-authoring instructions below. Follow its README for local setup and validation; do not add a placeholder `topic.yaml` or connector configuration.
+
+Its `package.json`, `package-lock.json`, and `tsconfig.json` are JavaScript toolchain files, not ESS connector configurations. Their exact paths are filename exceptions in [`tools/validate_samples/whitelist.yml`](../tools/validate_samples/whitelist.yml). These exceptions do not apply to other files or samples and do not bypass diff-scope or secrets checks.
 
 ## A topic folder typically contains
 

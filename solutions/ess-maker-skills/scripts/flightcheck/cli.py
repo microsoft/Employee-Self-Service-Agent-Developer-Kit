@@ -107,6 +107,7 @@ from flightcheck.checks.cloud_policy import run_cloud_policy_checks
 from flightcheck.checks.infrastructure import run_infrastructure_checks
 from flightcheck.checks.native_agent import run_native_agent_checks
 from flightcheck import consent
+from flightcheck.da_checks import resolve_setup_checkpoint
 
 
 SCOPE_MAP = {
@@ -346,6 +347,10 @@ def _print_checkpoint_list():
     print()
     print("Families (-*) run every emitted member; an exact dynamic ID "
           "(e.g. WD-FLOW-002) runs the family and reports just that row.")
+    print("\nFoundation setup selectors (run one with --setup-check <KEY>):")
+    for spec in specs:
+        if spec.da and spec.da.setup_key:
+            print(f"  {spec.da.setup_key:<24} {spec.key}")
 
 
 def _print_unknown_checkpoint(target):
@@ -1421,6 +1426,7 @@ def _run_single_checkpoint(args, *, compact_stream=None):
     if needed & {
         registry.GRAPH,
         registry.PP_ADMIN,
+        registry.BAP,
         registry.PVA,
         registry.DATAVERSE,
         registry.POWERPLATFORM,
@@ -1508,29 +1514,37 @@ def _run_single_checkpoint(args, *, compact_stream=None):
             _record_graph_permission_failure(client_availability, plan.graph_permission_optional, e)
             graph = None
 
-    if registry.PP_ADMIN in needed:
+    pp_admin_clients = needed & {registry.PP_ADMIN, registry.BAP}
+    if pp_admin_clients:
         if not quiet_auth:
             print("Authenticating to Power Platform Admin API...")
         pp_admin = PPAdminClient(tenant_id)
         try:
             auth_kwargs = {"preferred_username": canonical_username}
-            if getattr(plan, "pp_admin_flow_required", True) is False:
+            if registry.PP_ADMIN not in needed:
+                auth_kwargs["include_powerapps"] = False
+            if (
+                registry.PP_ADMIN not in needed
+                or not getattr(plan, "pp_admin_flow_required", True)
+            ):
                 auth_kwargs["include_flow"] = False
             pp_admin.authenticate(**auth_kwargs)
             verify_authenticated_account(
                 "Power Platform Admin API",
                 getattr(pp_admin, "signed_in_username", None),
             )
-            mark_available(registry.PP_ADMIN)
+            for client_name in pp_admin_clients:
+                mark_available(client_name)
             if not quiet_auth:
                 print("  Power Platform: OK")
         except Exception as e:
             print(f"  Power Platform: WARNING — {e}")
-            mark_unavailable(registry.PP_ADMIN, e)
+            for client_name in pp_admin_clients:
+                mark_unavailable(client_name, e)
             pp_admin = None
 
     env_id = args.environment_id or config.get("environmentId") or None
-    if not env_id and registry.PP_ADMIN in needed and env_url:
+    if not env_id and pp_admin_clients and env_url:
         if pp_admin is None:
             print(
                 "ERROR: Power Platform Admin access is required to resolve "
@@ -2392,6 +2406,7 @@ def _run_profile(args):
     if needed & {
         registry.GRAPH,
         registry.PP_ADMIN,
+        registry.BAP,
         registry.PVA,
         registry.DATAVERSE,
         registry.POWERPLATFORM,
@@ -2482,27 +2497,33 @@ def _run_profile(args):
             _record_graph_permission_failure(client_availability, plan.graph_permission_optional, e)
             graph = None
 
-    if registry.PP_ADMIN in needed:
+    pp_admin_clients = needed & {registry.PP_ADMIN, registry.BAP}
+    if pp_admin_clients:
         if not quiet_auth:
             print("Authenticating to Power Platform Admin API...")
         pp_admin = PPAdminClient(tenant_id)
         try:
             auth_kwargs = {"preferred_username": canonical_username}
-            if getattr(plan, "pp_admin_flow_required", True) is False:
+            if registry.PP_ADMIN not in needed:
+                auth_kwargs["include_powerapps"] = False
+            if (
+                registry.PP_ADMIN not in needed
+                or not getattr(plan, "pp_admin_flow_required", True)
+            ):
                 auth_kwargs["include_flow"] = False
             pp_admin.authenticate(**auth_kwargs)
-            mark_available(
-                registry.PP_ADMIN,
-                verified_account(
-                    "Power Platform Admin API",
-                    getattr(pp_admin, "signed_in_username", None),
-                ),
+            account = verified_account(
+                "Power Platform Admin API",
+                getattr(pp_admin, "signed_in_username", None),
             )
+            for client_name in pp_admin_clients:
+                mark_available(client_name, account)
             if not quiet_auth:
                 print("  Power Platform: OK")
         except Exception as e:
             print(f"  Power Platform: WARNING — {e}")
-            mark_unavailable(registry.PP_ADMIN, e)
+            for client_name in pp_admin_clients:
+                mark_unavailable(client_name, e)
             pp_admin = None
 
     env_id = args.environment_id or config.get("environmentId") or None
@@ -2512,20 +2533,22 @@ def _run_profile(args):
         and bool(getattr(args, "environment_id", None))
         and bool(getattr(args, "environment_url", None))
     )
-    if not env_id and registry.PP_ADMIN in needed and env_url:
+    if not env_id and pp_admin_clients and env_url:
         if pp_admin is not None:
             try:
                 env_id = pp_admin.find_environment_id_by_dataverse_url(
                     env_url
                 )
             except Exception as e:
-                mark_unavailable(registry.PP_ADMIN, e)
+                for client_name in pp_admin_clients:
+                    mark_unavailable(client_name, e)
                 pp_admin = None
             if pp_admin is not None and not env_id:
-                mark_unavailable(
-                    registry.PP_ADMIN,
-                    "Dataverse environment binding could not be resolved",
-                )
+                for client_name in pp_admin_clients:
+                    mark_unavailable(
+                        client_name,
+                        "Dataverse environment binding could not be resolved",
+                    )
                 pp_admin = None
     elif env_id and pp_admin is not None and env_url:
         try:
@@ -2533,17 +2556,19 @@ def _run_profile(args):
                 env_url
             )
         except Exception as e:
-            mark_unavailable(registry.PP_ADMIN, e)
+            for client_name in pp_admin_clients:
+                mark_unavailable(client_name, e)
             pp_admin = None
             resolved_env_id = None
         if pp_admin is None:
             resolved_env_id = None
         if not resolved_env_id:
             if pp_admin is not None and not controller_binding:
-                mark_unavailable(
-                    registry.PP_ADMIN,
-                    "Dataverse environment binding could not be resolved",
-                )
+                for client_name in pp_admin_clients:
+                    mark_unavailable(
+                        client_name,
+                        "Dataverse environment binding could not be resolved",
+                    )
                 pp_admin = None
         elif normalize_environment_id(
             str(resolved_env_id)
@@ -2881,13 +2906,20 @@ def main():
         "--no-open", action="store_true",
         help="Don't open the HTML report in a browser after running",
     )
-    parser.add_argument(
+    checkpoint_selector = parser.add_mutually_exclusive_group()
+    checkpoint_selector.add_argument(
         "--checkpoint",
         help="Run exactly one checkpoint (or a family, e.g. WD-FLOW-*) by ID and "
              "report only its result. Hydrates the checkpoint's declared "
              "prerequisites under its registered client policy and initialises "
              "only the clients it needs. Mutually exclusive with "
              "--scope/--profile.",
+    )
+    checkpoint_selector.add_argument(
+        "--setup-check",
+        help="Run one foundation setup check by stable inventory key: "
+             "agent-access or agent-content. "
+             "Mutually exclusive with --checkpoint/--scope/--profile.",
     )
     parser.add_argument(
         "--compact-result",
@@ -3044,6 +3076,11 @@ def main():
              "JSON, then exit without running any checks.",
     )
     args = parser.parse_args()
+    if args.setup_check is not None:
+        try:
+            args.checkpoint = resolve_setup_checkpoint(args.setup_check)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.profile_config and not args.profile:
         parser.error("--profile-config requires --profile.")
     if args.output is None:
@@ -3419,7 +3456,10 @@ def main():
         print("Authenticating to Power Platform Admin API...")
         pp_admin = PPAdminClient(tenant_id)
         try:
-            pp_admin.authenticate()
+            if args.scope == "environment":
+                pp_admin.authenticate(include_powerapps=False, include_flow=False)
+            else:
+                pp_admin.authenticate()
             print("  Power Platform: OK")
         except Exception as e:
             print(f"  Power Platform: WARNING — {e}")

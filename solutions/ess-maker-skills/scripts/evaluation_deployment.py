@@ -30,8 +30,10 @@ from evaluation_promotion import (
 )
 from evaluation_review import (
     REVIEW_FILENAME,
+    REVIEW_COMPLETED,
     REVIEW_REQUESTED,
     ReviewMetadataError,
+    parse_review_marker,
     parse_review_metadata,
     set_review_metadata,
 )
@@ -40,7 +42,6 @@ from minimalbot_evaluation import (
     ComponentEditError,
     MinimalBotEvaluationClient,
     MinimalBotEvaluationError,
-    NATIVE_REVIEW_LOCAL_ONLY_WARNING,
     is_minimalbot,
 )
 
@@ -136,6 +137,11 @@ def _status(files: dict[str, str]) -> str | None:
     return parse_review_metadata(content)["status"] if content is not None else None
 
 
+def _feedback(files: dict[str, str]) -> str | None:
+    content = files.get(REVIEW_FILENAME)
+    return parse_review_metadata(content).get("feedback") if content is not None else None
+
+
 def _parent(files: dict[str, str]) -> str:
     parents = [
         name for name, content in files.items()
@@ -159,6 +165,7 @@ def _target(config: dict[str, Any], agent: Path) -> dict[str, Any]:
         "dataverseEndpoint": str(config.get("dataverseEndpoint") or "").rstrip("/"),
         "powerPlatformApiEndpoint": str(config.get("powerPlatformApiEndpoint") or ""),
     }
+
 
 def _prepare(
     set_folder: str | Path, *, action: str, config: dict[str, Any],
@@ -246,9 +253,26 @@ def _prepare(
         context["nativePending"] = native_pending
         client.verify_deployed_components(plan, remote)
         recovery = True
-    local_status = _status(source_files)
+    local_status, baseline_status = _status(source_files), _status(baseline)
+    parent_id = (
+        plan["sets"][0]["testSetId"] if native_pending else
+        selected_map.get(prefix + _parent(source_files), {}).get("botcomponentid")
+    )
+    remote_parent = client._remote_components(remote).get(str(parent_id), {})
+    remote_status = (parse_review_marker(remote_parent.get("description")) or {}).get("status")
+    if not native_pending and parent_id and remote_status != baseline_status:
+        raise EvaluationDeploymentError(
+            "Remote review state differs from the baseline. Refresh/reconcile "
+            "without implicitly completing or replacing a review."
+        )
     if action == "run":
-        blocked = local_status == REVIEW_REQUESTED
+        pending_change = local_status != baseline_status
+        blocked = (
+            (
+                pending_change and local_status != REVIEW_COMPLETED
+                and REVIEW_REQUESTED in (local_status, baseline_status)
+            ) or (not pending_change and remote_status == REVIEW_REQUESTED)
+        )
         if blocked:
             raise EvaluationDeploymentError(
                 "This test set is tagged for review and cannot run until "
@@ -270,7 +294,7 @@ def _prepare(
     ).hexdigest()
     context.update({
         "confirmationToken": token,
-        "requiresPush": bool(plan["changes"]) and not recovery,
+        "requiresPush": bool(plan["changes"] or plan.get("reviewChanges")) and not recovery,
         "changes": {"modified": changed, "new": new, "deleted": deleted},
         "recovering": recovery,
         "promotion": {
@@ -304,9 +328,7 @@ def _public(context: dict[str, Any], status: str) -> dict[str, Any]:
         result["deploymentBehavior"] = (
             "new_copy" if context["nativePlan"]["changes"] else "reuse"
         )
-        result["reviewMetadataPersisted"] = False
-        if REVIEW_FILENAME in context["files"]:
-            result["reviewWarning"] = NATIVE_REVIEW_LOCAL_ONLY_WARNING
+        result["reviewMetadataPersisted"] = status in SUCCESS_STATUSES
     return result
 
 
@@ -390,9 +412,21 @@ def deploy_evaluation_set(
             "sets": [{
                 "sourceFolder": str(source), "agentSetFolder": str(destination),
                 "testSetId": set_id,
-                "deployedReviewStatus": None,
+                "deployedReviewStatus": (
+                    (
+                        parse_review_marker(
+                            context["nativePlan"]["entries"][
+                                context["prefix"] + _parent(context["files"])
+                            ].get("description")
+                        ) or {}
+                    ).get("status")
+                ),
             }],
         }
+        from evaluation_runs import evaluation_page_url
+        result["evaluationPageUrl"] = evaluation_page_url(
+            config, result["environmentId"], result["botId"],
+        )
         try:
             (agent / ".evaluation-preview.json").unlink(missing_ok=True)
         except OSError as exc:

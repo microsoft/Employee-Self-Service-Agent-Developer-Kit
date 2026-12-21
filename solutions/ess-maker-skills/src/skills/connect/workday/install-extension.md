@@ -23,6 +23,61 @@ recheck across realms. It may invalidate saved progress when the resolved
 foundation target or maker changes. The handoff-preservation guidance below
 applies only while that Development foundation target and maker are unchanged.
 
+## Dataverse address recovery
+
+When Preflight reports that Setup and environment inventory disagree on the
+Dataverse address, keep the same agent, environment, ring, and maker. Explain
+that web and API addresses advertised for that exact environment are both
+accepted; an address for a different organization remains blocked.
+
+The controller classifies address-discovery failures with
+`targetRecovery.kind: dataverse-address-refresh` and records the selected agent,
+environment, tenant, and ring in the Preflight blocker. For an already completed
+Preflight, it instead preserves phase completion and administrator evidence in
+place, storing the issue in `phases.preflight.addressRecovery`. Controller
+status exposes its `targetRecovery` and requires Preflight recovery before other
+operations; historical completion is not current clearance to continue. Verify
+that identity and the current maker before using a retained completed-Setup recovery handoff.
+Unclassified target conflicts do not authorize an address-only repair.
+
+Offer a scoped address repair, including when Setup's completed menu was the
+entry point. Do not rerun Setup or choose **Redo setup for this agent** for an
+address-only repair. Do not choose **Add or change an external HR or IT system**;
+that returns to Connect without repairing the address. Do not invoke Setup automatically
+between Workday phases.
+
+Explain that repair refreshes read-only Power Platform inventory using the same
+maker. When the maker explicitly approves, recheck the foundation-only boundary
+and run the following command using the recorded identities, not new selections:
+
+```powershell
+python scripts/workday_connect.py repair-dataverse-target --agent-id <recorded-bot-id> --environment-id <recorded-environment-id> --tenant-id <recorded-tenant-id> --ring <recorded-ring> --maker-username <recorded-maker>
+```
+
+The controller verifies the exact target and maker before refreshing only the
+selected environment record in a tenant- and ring-bound cache, preserving
+unrelated records and wrapper metadata. A missing, malformed, or unbound cache
+is replaced with verified evidence for only the selected environment. Identity
+may be proven by inventory wrapper or selected-record metadata; explicit
+conflicts remain blocked. Repair corrects only a conflicting `.local/config.json`
+`dataverseEndpoint`. Healthy endpoints are retained. It does not reset canonical
+Setup, completed administrator evidence, or Workday state. Keep the existing
+workspace and preserve local edits. Do not enable or provision Dataverse.
+Missing or conflicting identity, failed sign-in, missing environment metadata,
+or an unproven saved Workday organization blocks repair; show the exact blocker
+and stop rather than transferring evidence to another target.
+
+After repair, return to this phase, recheck the foundation-only boundary, and
+retry Preflight for the same target and maker. Do not report recovery as
+successful until that retry passes. If a local file write was interrupted, retry
+the explicit repair; each file is published atomically, inventory before config,
+so a partial repair remains blocked rather than silently accepting a new URL.
+Repair alone does not clear a saved address-recovery record; only a successful
+Preflight retry does. Genuine target or maker changes retain the existing
+evidence-invalidation rules.
+
+## Discovery
+
 Explain only credential stores that may prompt during this phase:
 
 - Dataverse authentication verifies the exact environment and maker account.

@@ -18,6 +18,32 @@ Once complete, the installer asks in the terminal which experience you want — 
 
 > **GitHub Copilot subscription is required** for the in-editor maker experience. This script installs the toolchain and extension scaffolding; it does not grant the Copilot entitlement.
 
+## Release-scoped installs and updates
+
+Customer installs from this distribution stay on `main`. New clones fetch only
+that branch and no tags. VS Code checks and updates fetch that exact release
+branch, then fast-forward only; existing all-branch clones do not need their
+Git configuration rewritten. Feature branches and detached checkouts are not
+automatically switched. Local edits and diverged commits are never reset.
+
+Maintainers testing a branch or tag must explicitly opt in with
+`-AllowCustomRef -Branch <ref>` on Windows, or `--allow-custom-ref --branch <ref>`
+on a macOS bootstrap. For the macOS installer directly, set
+`ESS_ADK_ALLOW_CUSTOM_REF=true ESS_ADK_BRANCH=<ref>`. This is independent of
+the Maker/Developer layout choice. Explicit refs are fetched individually,
+including when rerunning an older single-branch clone.
+
+Existing users must rerun this distribution's installer (or install its bundled
+VSIX and reload VS Code) to replace an older updater. Pulling scripts alone
+does not replace the running extension. Custom Agent users must use the
+`main-ca` distribution's installer, not this one.
+
+Branch-scoping does not repair missing Git objects. If Git reports invalid
+objects or unresolved deltas, preserve the affected folder and command output
+and ask your administrator to investigate repository integrity. Do not delete
+`.git`, reset local work, or run cleanup as an automatic recovery step. If a
+fresh installation is needed, use a separate install directory.
+
 ## Authentication prompts
 
 The full Maker and Developer experiences use two independent authentication stages:
@@ -334,7 +360,7 @@ FLIGHTCHECK_ONLY=true bash install-ess-adk.sh
 ESS_ADK_INSTALL_ROOT=~/projects bash install-ess-adk.sh
 
 # Test against a branch:
-ESS_ADK_BRANCH=my-feature bash install-ess-adk.sh
+ESS_ADK_ALLOW_CUSTOM_REF=true ESS_ADK_BRANCH=my-feature bash install-ess-adk.sh
 ```
 
 For air-gapped environments, set `ESS_ADK_SOURCE_URL` in the bootstrap scripts to point at your internal mirror.

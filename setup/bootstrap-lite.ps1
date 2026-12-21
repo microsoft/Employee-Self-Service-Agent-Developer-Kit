@@ -24,7 +24,10 @@
     Forwarded to Install-EssAdk.ps1. See that script for details.
 
 .PARAMETER Branch
-    Forwarded to Install-EssAdk.ps1. Defaults to "main".
+    Defaults to "main". Other branches or tags require -AllowCustomRef.
+
+.PARAMETER AllowCustomRef
+    Maintainer/testing opt-in to download and install a custom branch or tag.
 
 .PARAMETER SourceBaseUrl
     Where to fetch the installer files from. Defaults to the raw GitHub URL of
@@ -35,9 +38,13 @@
 param(
     [string] $InstallRoot,
     [string] $Branch = 'main',
+    [switch] $AllowCustomRef,
     [string] $SourceBaseUrl
 )
 
+if ($Branch -cne 'main' -and -not $AllowCustomRef) {
+    throw "Customer installs use 'main'. Testing another branch or tag requires -AllowCustomRef."
+}
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -95,6 +102,7 @@ $scriptBlock = [ScriptBlock]::Create($scriptContent)
 # maker. Kept as a compat shim while the single bootstrap.ps1 becomes the
 # recommended entry point.
 $installerArgs = @{ Branch = $Branch; InstallMode = 'maker' }
+if ($AllowCustomRef) { $installerArgs.AllowCustomRef = $true }
 if ($InstallRoot) { $installerArgs.InstallRoot = $InstallRoot }
 
 & $scriptBlock @installerArgs

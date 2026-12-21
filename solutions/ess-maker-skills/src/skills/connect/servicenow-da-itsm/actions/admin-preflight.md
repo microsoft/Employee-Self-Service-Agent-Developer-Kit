@@ -106,6 +106,7 @@ explanation in `question` is sent as the chat message; the card shows only
 ```json
 [
   {
+    "topic": "ServiceNow instance",
     "header": "Which ServiceNow instance should {AGENT_DISPLAY_NAME} use?",
     "question": "Send its public HTTPS URL, not credentials.\n\nExample: `https://<your-instance>.service-now.com`\n\nUse only the instance address, without a portal path such as `/sp` or `/esc`. If you don't know it, ask your ServiceNow administrator.\n\n{DISCOVERY_ERROR_IF_ANY}",
     "allowFreeformInput": true

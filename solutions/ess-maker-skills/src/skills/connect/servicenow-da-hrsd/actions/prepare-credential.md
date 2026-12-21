@@ -112,6 +112,7 @@ show both verbatim. The native question carries only the completion decision:
 ```json
 [
   {
+    "topic": "Connection check",
     "header": "Did you create the connection, and does Copilot Studio show it as Connected for this agent?",
     "question": "If you reply in chat instead, name the connection you used, for example: \"I created {CONNECTION_DISPLAY_NAME}. Copilot Studio shows Connected.\"\n\nAnswering Yes triggers one fresh connection check and one check of the agent's saved settings. The name is optional guidance and is not a readiness gate.",
     "options": [
@@ -183,6 +184,7 @@ Ask the candidates one at a time:
 ```json
 [
   {
+    "topic": "Existing connection",
     "header": "Use the ServiceNow connection {CANDIDATE_LABEL_1}?",
     "question": "Fresh read-only inventory found multiple healthy exact ServiceNow connections in this environment. This one already uses Microsoft Entra ID User Login with the required Resource URI and Instance Name.\n\nNo new connection will be created. Make sure this agent's Connection Settings use the same connection.",
     "options": [

@@ -19,8 +19,8 @@ result must not trigger the setup-required welcome message or end Connect.
 For Workday, entry requires canonical state with `schema_version: 4`, complete
 workspace evidence, and `steps.SETUP-07.state: "done"` for the agent whose
 `agent.workspace_slug` matches `.local/config.json` `activeAgent`. Do not require
-`connect_ready: true`; this command configures the product-extension
-connections that may currently block runtime readiness. Missing preparation
+`connect_ready: true`; this command configures and verifies integration
+connections in its own workflow. Missing preparation
 automatically invokes Setup at entry and resumes the original request after
 materialization succeeds, as defined by the Workday entry point. Do not invoke
 Setup between Connect phases or after Connect completes.

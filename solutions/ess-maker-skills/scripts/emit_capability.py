@@ -20,6 +20,7 @@ Design rules (match adk_telemetry.py):
 
 Usage:
     python scripts/emit_capability.py topic_create
+    python scripts/emit_capability.py planner --invocation-source direct
     python scripts/emit_capability.py --list
 
 The capability MUST be one of ``adk_telemetry.ADK_CAPABILITIES`` (the single
@@ -86,16 +87,24 @@ def _parse_emission(args: list[str], connector: str) -> tuple[str, dict[str, str
     parser.add_argument("--outcome")
     parser.add_argument("--duration-ms", type=int)
     parser.add_argument("--deploy-target", choices=("sandbox", "production"))
+    parser.add_argument("--invocation-source", choices=("direct", "delegated"))
     options = parser.parse_args(args)
+    if options.invocation_source is not None and (options.capability.strip() != "planner" or options.event is not None):
+        parser.error("--invocation-source is supported only for planner capability usage")
     completion = (
         options.outcome, options.duration_ms, options.deploy_target,
     )
     if options.event is None:
         if options.agent_id is not None or any(value is not None for value in completion):
             parser.error("lifecycle fields require --event")
-        return "emit_capability_use", {
+        fields = {
             "adk_capability": options.capability.strip(), "connector": connector, "block": True,
         }
+        if options.capability.strip() == "planner":
+            if options.invocation_source is None:
+                parser.error("planner usage requires --invocation-source direct or delegated")
+            fields["invocation_source"] = options.invocation_source
+        return "emit_capability_use", fields
     if not options.agent_id or not options.agent_id.strip() or not options.capability.strip():
         parser.error("lifecycle emission requires non-empty --agent-id and capability")
     if options.capability.strip() != "push":
@@ -164,6 +173,9 @@ def main(argv: list[str]) -> int:
             "usage to the specific backend HR system (Workday vs ServiceNow) "
             "so PMs can report adoption / reliability by connector. Pass "
             "'legacy' for older events that predate connector attribution.\n\n"
+            "Planner: planner --invocation-source <direct|delegated>\n"
+            "Run once when an actual planning operation begins, not for each "
+            "Planner CLI command or bookkeeping call from another skill.\n\n"
             "Lifecycle: push --event "
             "<build-start|build-complete|agent-deploy> --agent-id <id>\n"
             "Completion additionally requires --outcome <value> "

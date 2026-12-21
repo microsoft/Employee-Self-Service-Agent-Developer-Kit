@@ -38,6 +38,234 @@ lands in two places:
 Prod project id: `311254257bbc417e860c76781d4863c8`.
 Dev project id:  `08e397b2c6c243eeaeb341e111c36167`.
 
+## Planner capability measurement
+
+Planner capability usage is recorded once at admission of a requested planning
+operation, not by each `scripts/planner/cli.py` invocation. Incidental
+`setup-status`, `snapshot-config`, `capture-setup`, and `capture-discover` calls
+from other skills do not emit Planner usage. A genuine maker-approved planning
+handoff still counts. Continuations, phases, and retries of the same operation
+do not add another capability event; a new independent request does.
+
+Schema 1.10.0 adds optional `invocation_source` to the existing
+`adk.capability.use` event: `direct` or `delegated`, with other SDK inputs
+normalized to `unknown`. Omitted values leave existing callers' event-specific
+properties unchanged. This is bounded technical metadata, not user text, an
+identity, a task description, or a calling skill's free-form name. Apply the
+existing-table schema/classification review below when rolling out this
+optional field; no new event class is introduced.
+
+Historical Planner counts measured CLI calls, including housekeeping, and
+cannot be reinterpreted as requested planning operations. The source field is
+absent on those historical events; do not infer direct/delegated intent from
+its absence. This counting change does not alter session, API, or error
+emitters, imply a completed plan, or retroactively correct existing reports.
+
+## Privacy tagging for new event classes
+
+**Every new telemetry event class requires a DataMap privacy-tagging review
+for its backing Kusto assets.** Adding an emitter, receiving HTTP 200/204 from
+OneCollector, or registering an Aria cube does not classify the stored table.
+Missing catalog tags can produce M365 Kusto GDPR Compliance findings in S360
+even when event payloads conform to the approved privacy scope.
+
+This is a **maintainer operation**, not a setup step for makers using the kit.
+It changes service-side catalog metadata; adding a property to an event
+envelope or merging a code-only PR does not remediate missing asset tags.
+
+When adding an event class, or changing the fields in an existing class:
+
+1. **Review the stored data against the approved privacy scope.** Include
+   pipeline-added fields, identifiers, error text, and retention, not just
+   properties explicitly emitted by the SDK. New or changed data outside that
+   scope needs privacy review before collection. Existing approval is not
+   blanket approval for future schemas.
+2. **Inventory the exact backing tables after ingestion.** Confirm the
+   physical cluster, database, table, and service ownership in the catalog.
+   The Aria query endpoint is not necessarily the canonical DataMap asset URI.
+   Check dev and prod separately; tags on one asset do not establish tags on
+   another. If the event reuses a table, revalidate that table's classification
+   against the changed schema.
+3. **Apply the reviewed classification with authorized DataMap tooling.**
+   For an asset confirmed to contain only data covered by the approved
+   nonpersonal scope, use `Privacy.Asset.NonPersonal`. If that classification
+   does not fit, obtain the appropriate privacy guidance and tags instead.
+   Do not tag an entire database or cluster to cover a new event class, and
+   preserve existing ownership, residency, lineage, and other metadata.
+4. **Read back the exact asset.** Verify that the intended tag is final and
+   applies to that table, there are no conflicting final privacy
+   classifications, and unrelated metadata is unchanged. Module installation
+   or a successful service-level permission check alone does not prove that
+   an asset write succeeded.
+5. **Verify downstream compliance separately.** Allow the catalog and S360
+   evaluator to refresh. Record the table URI, classification basis, write
+   and readback timestamps, and refreshed finding status in the appropriate
+   internal tracking item. Close a compliance bug only after the refreshed
+   finding is confirmed cleared, not merely because the tag write succeeded.
+   If access or propagation blocks completion, record an owner and follow-up
+   rather than claiming the event is fully onboarded.
+
+### Exact asset lookup does not require RDD discovery
+
+A `403` from the resource-discovery / RDD API does **not** establish that
+DataMap tag reads or writes are denied. Discovery and exact-resource tagging
+are separate API operations. Try the supported exact-resource read before
+declaring tagging blocked; do not request broader discovery access merely
+because that optional lookup failed.
+
+Resolve the exact physical catalog location from private deployment records
+or an authorized project owner. The URI shape is:
+
+```text
+https://<physical-cluster-host>/<database>/<table>
+```
+
+`https://kusto.aria.microsoft.com` is the authenticated **query gateway**,
+not the canonical asset host. A `404` for a guessed gateway-based asset URI
+does not prove the table is absent or its canonical asset inaccessible.
+Confirm the table exists using the gateway's database schema, then read the
+physical URI and check the returned `URI`, `Store`, and final
+`Microsoft.ServiceTree` owner against private service inventory. Resolve dev
+and prod independently; do not assume the same physical host for every
+project, region, or future deployment.
+
+Keep physical cluster addresses, ServiceTree IDs, package-feed locations,
+and verification evidence in private operational records. Public examples
+must use placeholders, not actual deployment identifiers.
+
+### Official PowerShell session
+
+Use the official `Microsoft.DataMap` module; the commands below were verified
+with version `1.9.4` in PowerShell 7. Obtain the approved organization-scoped
+package-feed location from internal installation guidance. An incorrect
+project-scoped feed URL can return `FeedIdNotFound` even when the correct
+feed is accessible.
+
+On Windows, the validated session setup loads the Microsoft-signed WAM
+runtime supplied by an installed `Az.Accounts` module. This avoids mistaking
+local broker/assembly-loading errors for denied DataMap permissions. Do not
+download an arbitrary replacement DLL or weaken signature checks.
+
+```powershell
+$az = Get-Module -ListAvailable Az.Accounts |
+    Where-Object { Test-Path (Join-Path $_.ModuleBase 'lib\netstandard2.0\msalruntime.dll') } |
+    Sort-Object Version -Descending | Select-Object -First 1
+if (-not $az) { throw 'An installed Az.Accounts WAM runtime is required for this Windows setup.' }
+$broker = Join-Path $az.ModuleBase 'lib\netstandard2.0\msalruntime.dll'
+$signature = Get-AuthenticodeSignature -LiteralPath $broker
+if ($signature.Status -ne 'Valid' -or
+    $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    throw 'Microsoft WAM runtime signature verification failed.'
+}
+[void][System.Runtime.InteropServices.NativeLibrary]::Load($broker)
+Import-Module Microsoft.DataMap -RequiredVersion 1.9.4
+[void][System.Reflection.Assembly]::Load('System.Text.Encodings.Web')
+[void][System.Reflection.Assembly]::Load('System.Text.Json')
+Set-DataMapConnectionSettings -Environment Production
+```
+
+Use normal corporate sign-in. Never print tokens or commit authentication
+state. An optional service-level `Test-UserPermission` check from
+`Microsoft.DataMap.Rbac` is not a substitute for the exact read, actual write,
+and readback. A real exact-resource `403` or write `TAG_ACCESS_EXCEPTION`
+remains an authorization blocker; do not infer success from module setup.
+
+### PipelineInfo_ClientIp: check the value, not just the column name
+
+The presence of `PipelineInfo_ClientIp` alone is **not a reason to block**
+the reviewed ADK nonpersonal classification. The stored Aria pipeline IPv4
+values checked for ADK have their last octet zeroed, rendered as `.000`;
+they are not full client IP addresses. The applicable internal privacy
+guidance treats removal of that octet as removing the individual IP
+identifier. This is different from hashing a full IP or retaining a raw one.
+
+For auth-attempt telemetry, the diagnostic fields are a random auth-attempt
+GUID, GUID-only correlation IDs, bounded authentication outcomes/categories,
+and duration, not a token, user account identifier, or raw exception field.
+Verify that the current stored schema retains those constraints and the
+approved retention. Those checks, together with the verified scrubbed IP
+representation, support the existing ADK System Metadata/OII classification;
+the column name does not introduce a new privacy blocker.
+
+Recheck the current table rather than treating that observation as a promise
+about future data. Run an aggregate-only query through the authenticated
+gateway; do not dump IP values into chat, a PR, or a public issue:
+
+```kusto
+adk_auth_attempt
+| extend ipParts=split(PipelineInfo_ClientIp, ".")
+| extend scrubbedIp=PipelineInfo_ClientIp matches regex @"^\d{1,3}\.\d{1,3}\.\d{1,3}\.000$"
+    and toint(ipParts[0]) between (0 .. 255)
+    and toint(ipParts[1]) between (0 .. 255)
+    and toint(ipParts[2]) between (0 .. 255)
+| summarize rows=count(),
+    populatedIp=countif(isnotempty(PipelineInfo_ClientIp)),
+    scrubbedIp=countif(scrubbedIp),
+    unexpectedIp=countif(isnotempty(PipelineInfo_ClientIp) and not(scrubbedIp))
+```
+
+Replace only the table identifier for another reviewed event class. A
+positive populated count with `unexpectedIp == 0` confirms the checked stored
+values match the known scrubbed format. An empty table or all-empty IP column
+provides no evidence of pipeline scrubbing. Full IPs, IPv6, other unexpected
+representations, new identifying fields, or data outside the approved scope
+require investigation/privacy guidance before applying `NonPersonal`.
+Scrubbed IPs alone do not classify the rest of a table, and this check does
+not establish upstream raw-IP processing or retention.
+
+### Read, tag one reviewed table, and independently verify
+
+After confirming the current schema, classification, and aggregate checks,
+use the authenticated session above. Replace both placeholders using private
+deployment records for the single reviewed table. Do not copy deployment
+identifiers or the resulting snapshots into this public repository.
+
+```powershell
+$uri = '<canonical table URI from private deployment records>'
+$expectedServiceId = '<service owner GUID from private inventory>'
+if ($uri.StartsWith('<') -or $expectedServiceId.StartsWith('<')) {
+    throw 'Replace both placeholders with the reviewed asset and owner first.'
+}
+$before = Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+if ($before.URI -ne $uri -or $before.Store -ne 'Kusto') {
+    throw 'Unexpected catalog asset identity.'
+}
+$owner = @($before.Tags | Where-Object {
+    $_.TagName -eq 'Microsoft.ServiceTree' -and $_.IsFinal -and
+    $_.TagProperties['ServiceId'] -eq $expectedServiceId
+})
+if ($owner.Count -eq 0) { throw 'Expected final ESS ADK ownership is missing.' }
+$conflicts = @($before.Tags | Where-Object {
+    $_.TagName -like 'Privacy.*' -and $_.IsFinal -and
+    $_.TagName -ne 'Privacy.Asset.NonPersonal'
+})
+if ($conflicts.Count -gt 0) { throw 'Review conflicting final privacy classifications first.' }
+Set-DataMapResourceTag -ResourceUri $uri -Store Kusto `
+    -TagName Privacy.Asset.NonPersonal -SkipPatternConversion
+$after = Get-DataMapResourceTag -ResourceUri $uri -IncludeNonFinalTags
+$final = @($after.Tags | Where-Object {
+    $_.TagName -eq 'Privacy.Asset.NonPersonal' -and $_.IsFinal -and
+    -not $_.IsInherited -and [string]::IsNullOrEmpty($_.Column) -and
+    [string]::IsNullOrEmpty($_.InnerField)
+})
+if ($after.URI -ne $uri -or $after.Store -ne 'Kusto' -or $final.Count -eq 0) {
+    throw 'Final direct table-level classification was not verified.'
+}
+```
+
+Save the before/after snapshots privately and compare all original tag IDs,
+properties, and final/inherited flags; preserve ownership, region, residency,
+lineage, and scanner suggestions. Repeat the read in a fresh authenticated
+process before reporting success. A `DataScan.Detection.IPAddress` detector tag
+is not the same as a final `Privacy.Subject.IPAddress` classification; scanner
+suggestions alone also do not override the reviewed scope. Do not delete
+detector tags or replace other tags to silence a concern or force a result.
+
+In the PR, link the internal tracking item containing the classification and
+verification evidence, or an explicitly owned follow-up if the table does not
+exist yet. Do not publish raw telemetry or internal investigation details in
+public repository content.
+
 ## How to connect to Kusto
 
 - Cluster: `https://kusto.aria.microsoft.com`
@@ -61,6 +289,48 @@ Column casing differs by table family:
 | `adk_session_start`, `adk_capability_use`, `adk_agent_create`, `adk_agent_deploy`, `adk_build_complete`, `adk_api_call`, `adk_connect_lifecycle` | snake_case | `tenant_id`, `tenant_name`, `instance_id`, `toolkit_git_sha`, `toolkit_git_branch` |
 
 Time column on every table: `EventInfo_Time` (UTC).
+
+## Connect journey and authentication evidence (schema 1.9)
+
+`adk_connect_lifecycle` retains its existing events and adds prospective fields:
+
+| Fields | Meaning |
+|---|---|
+| `correlation_id`, `event_id`, `event_sequence`, `event_timestamp`, `journey_started_at` | Durable journey identity, repeat-delivery identity and source chronology, independent of the 30-minute CLI session |
+| `step_id`, `step_index`, `step_attempt`, `flow_version`, `journey_schema_version` | Original connector step and comparable flow revision; a zero attempt/index/version is unknown, not a measured zero |
+| `environment_id`, `validation_realm`, `target_ring` | Selected environment, dev/test/prod agent validation realm and test/preprod/prod platform realm (API ring), when available |
+| `duration_kind` | Phase pause/completion durations are unpaused elapsed time, not measured human effort |
+
+Workday persists per-phase attempts across reloads and resets them for a new journey.
+ServiceNow retains original contract steps rather than only their coarse legacy phase
+aliases. Truncated legacy histories and migrated journeys do not invent attempt baselines.
+Source timestamps and sequences, not upload order, determine transition order.
+The API ring in `target_ring` is the runtime service ring. The
+`validation_realm` is the separate Dev/Test/Prod agent target. Historical events
+are not backfilled, and target changes do not retroactively label old events.
+An `abandoned` transition can record target rotation; it is not proof of an explicit
+user exit or an inactivity-based abandonment threshold.
+
+`adk_auth_attempt` records one terminal outcome for a complete shared AgentBuilder,
+Dataverse or Flow token acquisition. A silent-cache miss followed by interactive
+success counts once. Fields are `auth_attempt_id`, `auth_service`, `auth_method`,
+`outcome`, `error_category`, `duration_ms`, `adk_capability`, `connector`,
+`correlation_id`, `step_id`, `target_ring` and `validation_realm`, plus common
+dimensions. Capability attribution is
+derived from the bounded SDK entry point or an explicit operation context. Connect
+adds its current Workday or ServiceNow journey, step, service ring and agent target
+when lifecycle state is available. Categories, services and operation labels are bounded; credentials,
+user identity and raw error text are not collected. A failed acquisition must not
+inherit another tenant's cached identity. Emission is fail-open and does not change
+sign-in return values or exceptions.
+
+This first pass supports observed usage, step progress, cohort completion-to-date,
+retries and bounded blockers/sign-in outcomes. It does not instrument every Graph,
+ARM, PAC, provider or manual sign-in.
+Explicit prompt/wait/exit attribution, full restart linkage, first-ever customer
+classification, inactivity/return thresholds, feedback/exit-reason collection
+and post-setup runtime use remain follow-up work.
+No new maker prompts, approved thresholds or Aria chart changes are introduced.
 
 ## Internal test-tenant attribution
 
@@ -251,8 +521,8 @@ union withsource=EventTable adk_session_start, adk_capability_use
 After ingestion, verify both capabilities have a matching start for their
 session/install/tenant/agent-type/surface. The session may already have a dev
 start, so it need not be newly timestamped; recovery can also duplicate starts.
-Agent type follows the checkout (`main` = DA, `main-ca` = CA, PR branch =
-`unknown`); local cohort correctness is separately asserted by
+Agent type follows the toolkit's shipped release-line marker, including on
+feature branches; local cohort correctness is separately asserted by
 `test_first_activity_records_start_with_matching_attribution`.
 Do not use production dashboard changes as the immediate pass/fail signal.
 The existing `--emit-synthetic` smoke test explicitly starts a session first,
@@ -269,7 +539,25 @@ so it is not a reproduction of the capability-first defect.
 | `adk_version` / `adkVersion` | The shipped VS Code extension's `package.json` version — coarse, only bumps on manual maintainer commits |
 | `toolkit_git_sha` / `toolkitGitSha` | 7-char hex SHA of the clone's local `HEAD` — the precise upgrade posture signal |
 | `toolkit_git_branch` / `toolkitGitBranch` | Bounded classification: `main`, `main-ca`, `detached`, `other`, `unknown` |
-| `agent_type` / `agentType` | Derived from branch: `custom_agent` (`main-ca`) / `declarative_agent` (`main`) / `unknown`. Present once PR #336 / #337 are merged. |
+| `agent_type` / `agentType` | Toolkit release line: `custom_agent` (`ca`) / `declarative_agent` (`da`) / `unknown`. Independent of the selected agent and checkout branch. |
+
+### Toolkit release-line attribution
+
+`src/reference/toolkit-release.json` ships with `releaseLine: "da"` on `main`
+and `"ca"` on `main-ca`. It is toolkit metadata, not the selected agent's
+workspace `releaseLine`; it is available before setup and survives feature
+branches, linked worktrees, detached checkouts and source ZIPs. Both ADK and
+FlightCheck use it. Maintainers must preserve the branch-specific value when
+porting changes between release lines.
+
+An explicit `ESS_ADK_GIT_BRANCH` override retains priority and uses the legacy
+bounded branch classifier. Without an override, a malformed or unreadable
+marker produces `unknown`, never a guessed family or an emission failure.
+An absent marker retains the legacy branch/source fallback. The separate
+`toolkit_git_branch` / `toolkitGitBranch` field still reports the actual bounded
+checkout state; a feature branch can correctly emit `other` alongside a known
+agent type. This changes future attribution only; historical `unknown` events
+are not relabeled.
 
 `adk_connect_lifecycle` records privacy-safe provider lifecycle transitions.
 For Workday investigations, filter `connector == "workday"` and stitch one

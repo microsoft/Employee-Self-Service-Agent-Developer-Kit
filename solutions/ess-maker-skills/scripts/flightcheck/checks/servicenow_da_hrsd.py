@@ -2398,6 +2398,8 @@ def _test_evidence_outcome(
                 "empty-result",
                 "connector",
                 "unexpected",
+                "no-answer",
+                "wrong-content",
             }
             else "invalid"
         )

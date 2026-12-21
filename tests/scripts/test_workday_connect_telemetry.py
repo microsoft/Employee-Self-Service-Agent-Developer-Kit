@@ -6,6 +6,24 @@
 from __future__ import annotations
 
 
+def test_address_repair_emits_invocation_without_changing_saved_progress(tmp_path, monkeypatch):
+    import workday_connect as controller
+    from workday_connect_store import WorkdayConnectStore
+
+    events = []
+    monkeypatch.setattr(controller, "emit_lifecycle_event", lambda state, event: events.append((state, event)))
+    monkeypatch.setattr(controller, "repair_dataverse_target", lambda *_args, **_kwargs: {"repaired": True})
+    args = controller.build_parser().parse_args([
+        "--root", str(tmp_path), "repair-dataverse-target",
+        "--agent-id", "agent", "--environment-id", "environment",
+        "--tenant-id", "tenant", "--ring", "prod", "--maker-username", "maker@example.com",
+    ])
+    store = WorkdayConnectStore(tmp_path)
+    assert controller._repair_dataverse_target(args, store) == {"repaired": True}
+    assert events == [({}, {"event": "invoked", "phase": "preflight"})]
+    assert not store.config_path.exists()
+
+
 def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
     import adk_telemetry
     import workday_connect_telemetry
@@ -18,7 +36,11 @@ def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
 
     monkeypatch.setattr(adk_telemetry, "emit_connect_lifecycle", capture)
     state = {
-        "scope": {"agent": {"botId": "bot-id", "name": "Do not emit"}},
+        "scope": {
+            "entraTenantId": "8f7c8f9c-1234-4abc-9def-0123456789ab",
+            "environmentId": "Default-9f7c8f9c-1234-4abc-9def-0123456789ab",
+            "agent": {"botId": "bot-id", "name": "Do not emit"},
+        },
         "lifecycle": {
             "correlationId": "6f7c8f9c-1234-4abc-9def-0123456789ab",
         },
@@ -50,6 +72,18 @@ def test_workday_projection_uses_only_safe_bounded_event_fields(monkeypatch):
         "remediation_id": "WD-E2E-003",
         "correlation_id": "9c7f8f9c-1234-4abc-9def-0123456789ab",
         "agent_id": "",
+        "environment_id": "",
+        "validation_realm": "",
+        "target_ring": "",
+        "step_id": "runtime",
+        "step_index": 5,
+        "step_attempt": 0,
+        "flow_version": 1,
+        "event_sequence": 0,
+        "event_timestamp": "",
+        "journey_started_at": "",
+        "tenant_id": "",
+        "defer_delivery": True,
     }
 
 
@@ -77,7 +111,11 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
     )
     workday_connect_telemetry.emit_lifecycle_event(
         {
+            "activeTargetRealm": "test",
             "scope": {
+                "entraTenantId": "8f7c8f9c-1234-4abc-9def-0123456789ab",
+                "environmentId": "Default-9f7c8f9c-1234-4abc-9def-0123456789ab",
+                "ring": "prod",
                 "agent": {
                     "botId": "7f7c8f9c-1234-4abc-9def-0123456789ab",
                 }
@@ -91,6 +129,16 @@ def test_workday_projection_forwards_only_canonical_current_agent_id(
     assert (
         observed[1][1]["agent_id"]
         == "7f7c8f9c-1234-4abc-9def-0123456789ab"
+    )
+    assert observed[1][1]["validation_realm"] == "test"
+    assert observed[1][1]["target_ring"] == "prod"
+    assert (
+        observed[1][1]["tenant_id"]
+        == "8f7c8f9c-1234-4abc-9def-0123456789ab"
+    )
+    assert (
+        observed[1][1]["environment_id"]
+        == "9f7c8f9c-1234-4abc-9def-0123456789ab"
     )
 
 
@@ -107,7 +155,7 @@ def test_projection_and_flush_are_fail_open(monkeypatch):
     )
     monkeypatch.setattr(
         adk_telemetry,
-        "flush",
+        "flush_deferred",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             RuntimeError("collector unavailable")
         ),

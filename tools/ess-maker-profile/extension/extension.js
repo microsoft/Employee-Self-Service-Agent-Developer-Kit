@@ -1291,7 +1291,13 @@ function classifyPullError(text) {
     if (/not possible to fast-forward|non-fast-forward|diverge|would clobber existing tag/.test(t)) {
         return {
             kind: 'diverged',
-            guidance: 'Your local copy has diverged from the latest version. Re-run the ESS installer, or reset the clone with "git fetch origin && git reset --hard origin/main" (this discards local commits).',
+            guidance: 'Your local copy has diverged from the latest version. Preserve your local work and ask your administrator to reconcile it, or install a separate clean copy.',
+        };
+    }
+    if (/missing.*object|bad object|bad tree|invalid object|unresolved deltas|did not send all necessary objects/.test(t)) {
+        return {
+            kind: 'corrupt',
+            guidance: 'Git reports missing or invalid repository objects. Preserve this folder and the command output; ask your administrator to check repository integrity. A branch-scoped update cannot repair existing corruption.',
         };
     }
     if (/local changes|would be overwritten|unstaged|uncommitted|please commit|stash|overwritten by merge/.test(t)) {
@@ -1401,7 +1407,7 @@ async function checkForUpdate(context) {
         // fetch the branch (quietly) before counting. Any failure here is
         // non-fatal — we simply fall back to the generic message.
         let behindCount = null;
-        const fetchRes = await runGit(['fetch', '--quiet', 'origin', UPDATE_BRANCH], repoRoot);
+        const fetchRes = await runGit(releaseFetchArgs(), repoRoot);
         if (fetchRes.ok) {
             const countRes = await runGit(['rev-list', '--count', `HEAD..${remoteSha}`], repoRoot);
             if (countRes.ok) {
@@ -1444,14 +1450,42 @@ async function promptUpdate(context, repoRoot, behindCount) {
 }
 
 // Pull the latest and surface success/failure; offer a window reload on success.
+function releaseFetchArgs() {
+    return ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin',
+        `+refs/heads/${UPDATE_BRANCH}:refs/remotes/origin/${UPDATE_BRANCH}`];
+}
+
+async function applyReleaseUpdate(repoRoot) {
+    const checkBranch = async () => {
+        const res = await runGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], repoRoot);
+        return res.ok && res.stdout.trim() === UPDATE_BRANCH;
+    };
+    const wrongBranch = () => ({
+        ok: false, code: 1, stdout: '',
+        stderr: `Update stopped: the workspace is not on '${UPDATE_BRANCH}'. No branch was switched.`,
+    });
+    if (!await checkBranch()) return wrongBranch();
+    const dirty = await runGit(['diff-index', '--quiet', 'HEAD', '--'], repoRoot);
+    if (!dirty.ok) {
+        return dirty.code === 1
+            ? { ok: false, code: 1, stdout: '', stderr: 'Local changes must be saved or stashed before updating.' }
+            : dirty;
+    }
+    const fetched = await runGit(releaseFetchArgs(), repoRoot);
+    if (!fetched.ok) return fetched;
+    // The branch can change while the fetch or update notification is open.
+    if (!await checkBranch()) return wrongBranch();
+    return runGit(['merge', '--ff-only', `refs/remotes/origin/${UPDATE_BRANCH}`], repoRoot);
+}
+
 async function performUpdate(context, repoRoot) {
     const res = await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: 'Updating the ESS ADK\u2026', cancellable: false },
-        () => runGit(['-C', repoRoot, 'pull', '--ff-only'], repoRoot),
+        () => applyReleaseUpdate(repoRoot),
     );
     if (!res.ok) {
         const { kind, guidance } = classifyPullError(`${res.stdout}\n${res.stderr}`);
-        _log(`update: git pull --ff-only failed (${kind}, code ${res.code}): ${res.stderr.trim()}`);
+        _log(`update: release-scoped update failed (${kind}, code ${res.code}): ${res.stderr.trim()}`);
         await vscode.window.showWarningMessage(`ESS ADK update could not be completed. ${guidance}`);
         return;
     }

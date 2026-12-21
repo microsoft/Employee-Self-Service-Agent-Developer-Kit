@@ -787,8 +787,35 @@ AGENT_TYPES = frozenset({
 })
 
 
+_TOOLKIT_RELEASE_LINE_PATH = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "..", "src", "reference", "toolkit-release.json",
+))
+
+
+def get_toolkit_release_line() -> str | None:
+    """Read the shipped distribution marker; None means an older, unmarked kit."""
+    try:
+        with open(_TOOLKIT_RELEASE_LINE_PATH, encoding="utf-8") as stream:
+            data = json.load(stream)
+        line = data.get("releaseLine") if isinstance(data, dict) else None
+        if isinstance(line, str) and line.strip().lower() in {"da", "ca"}:
+            return line.strip().lower()
+        return "unknown"
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, UnicodeError):
+        return "unknown"
+
+
 def classify_agent_type(git_branch: str) -> str:
-    """Map a bounded toolkit branch to the CA/DA telemetry taxonomy."""
+    """Resolve the explicit branch override, shipped release line, then legacy branch."""
+    if not os.environ.get("ESS_ADK_GIT_BRANCH", "").strip():
+        release_line = get_toolkit_release_line()
+        if release_line is not None:
+            return {
+                "ca": AGENT_TYPE_CUSTOM,
+                "da": AGENT_TYPE_DECLARATIVE,
+            }.get(release_line, AGENT_TYPE_UNKNOWN)
     if not git_branch:
         return AGENT_TYPE_UNKNOWN
     normalized = git_branch.strip().lower()
@@ -803,7 +830,9 @@ def classify_flightcheck_agent_type(
     git_branch: str,
     invocation_source: str,
 ) -> str:
-    """Classify ADK-invoked FlightCheck runs as DA unless shipped from CA."""
+    """Honor distribution identity before the legacy ADK-invocation fallback."""
+    if not os.environ.get("ESS_ADK_GIT_BRANCH", "").strip() and get_toolkit_release_line() is not None:
+        return classify_agent_type(git_branch)
     normalized_branch = str(git_branch or "").strip().lower()
     if normalized_branch == "main-ca":
         return AGENT_TYPE_CUSTOM

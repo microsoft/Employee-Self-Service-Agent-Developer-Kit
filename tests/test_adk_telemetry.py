@@ -235,6 +235,59 @@ def test_script_error_respects_persisted_opt_out(captured_post):
     assert not captured_post
 
 
+def test_deferred_connect_lifecycle_is_durable_before_network(captured_post):
+    result = adk.emit_connect_lifecycle(
+        "invoked",
+        connector="servicenow",
+        correlation_id="11111111-2222-4333-8444-555555555555",
+        defer_delivery=True,
+    )
+
+    assert result["buffered"] is True
+    assert captured_post == []
+    buffered = [
+        json.loads(line)
+        for line in Path(adk.BUFFER_PATH).read_text(
+            encoding="utf-8"
+        ).splitlines()
+    ]
+    assert [event["name"] for event in buffered] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+
+    adk.flush_deferred()
+
+    assert [event["name"] for event in _captured_events(captured_post)] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+    assert not Path(adk.BUFFER_PATH).exists()
+
+
+@pytest.mark.parametrize("opt_out", ("environment", "persisted"))
+def test_deferred_flush_honors_opt_out_with_existing_queue(
+    captured_post,
+    monkeypatch,
+    opt_out,
+):
+    Path(adk.BUFFER_PATH).parent.mkdir(parents=True, exist_ok=True)
+    queued = adk.build_event("queued", {}, "o:test")
+    Path(adk.BUFFER_PATH).write_text(
+        json.dumps(queued) + "\n",
+        encoding="utf-8",
+    )
+    if opt_out == "environment":
+        monkeypatch.setenv("ESS_ADK_TELEMETRY", "off")
+    else:
+        adk.set_telemetry(False)
+
+    adk.flush_deferred()
+
+    assert captured_post == []
+    assert Path(adk.BUFFER_PATH).exists()
+
+
 def test_script_error_rejects_ca_and_unregistered_scripts(monkeypatch, captured_post):
     assert adk.emit_script_error("customer-script-with-secret", RuntimeError())["reason"] == "unsupported-script"
     monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "main-ca")
@@ -283,6 +336,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(adk, "RUNS_PATH", str(cfg_dir / "flightcheck-runs.json"))
     monkeypatch.setattr(adk, "_SYNC", True)
     monkeypatch.setattr(adk, "_IDENTITY", {"instance_id": "", "tenant_id": "", "tenant_name": ""})
+    monkeypatch.setattr(_fc, "_TOOLKIT_RELEASE_LINE_PATH", str(tmp_path / "toolkit-release.json"))
 
     # Isolate the persisted tenant-name cache (.local/.tenant_name) to tmp so
     # tests never read/write the repo's real .local dir. adk_telemetry calls
@@ -318,6 +372,15 @@ def _isolate(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(var, raising=False)
     return cfg_dir
+
+
+@pytest.mark.parametrize("release_line,expected", [("da", "declarative_agent"), ("ca", "custom_agent")])
+def test_common_dimensions_use_distribution_family_without_relabeling_branch(tmp_path, monkeypatch, release_line, expected):
+    (tmp_path / "toolkit-release.json").write_text(json.dumps({"releaseLine": release_line}), encoding="utf-8")
+    monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "other")
+    dims = adk.common_dimensions("cli")
+    assert dims["agent_type"] == expected
+    assert dims["toolkit_git_branch"] == "other"
 
 
 @pytest.fixture
@@ -866,6 +929,33 @@ def test_disabled_emit_does_not_post(monkeypatch, captured_post):
     assert captured_post == []
 
 
+@pytest.mark.parametrize(("source", "expected"), [
+    ("direct", "direct"),
+    (" DELEGATED ", "delegated"),
+    ("customer text must not be collected", "unknown"),
+])
+def test_planner_invocation_source_is_bounded_and_not_copied_to_session(captured_post, source, expected):
+    adk.emit_capability_use("planner", invocation_source=source, block=True)
+    events = _captured_events(captured_post)
+    assert [event["name"] for event in events] == [adk.EVENT_SESSION_START, adk.EVENT_CAPABILITY_USE]
+    assert "invocation_source" not in events[0]["data"]
+    assert events[1]["data"]["invocation_source"] == expected
+    assert "customer text must not be collected" not in json.dumps(events)
+
+
+def test_unspecified_invocation_source_keeps_legacy_capability_shape(captured_post):
+    adk.emit_capability_use("setup", block=True)
+    assert "invocation_source" not in _last_activity(captured_post)["data"]
+
+
+def test_independent_planning_operations_are_not_deduplicated_by_session(captured_post):
+    adk.emit_capability_use("planner", invocation_source="direct", block=True)
+    adk.emit_capability_use("planner", invocation_source="delegated", block=True)
+    events = _activity_events(captured_post)
+    assert [event["data"]["invocation_source"] for event in events] == ["direct", "delegated"]
+    assert events[0]["data"]["session_id"] == events[1]["data"]["session_id"]
+
+
 # --- session + run index --------------------------------------------------
 def test_session_persists_then_rolls_after_window():
     sid1, new1 = adk.get_session()
@@ -1100,7 +1190,14 @@ while not (root / "go").exists():
     if time.monotonic() > deadline:
         raise TimeoutError("worker barrier")
     time.sleep(0.01)
-assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
+if sys.argv[3] == "drain":
+    for _ in range(6):
+        if adk._buffer_flush(adk.resolve_ikey()[0]):
+            break
+    else:
+        raise AssertionError("Concurrent telemetry buffer did not drain.")
+else:
+    assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
 (root / (sys.argv[3] + ".json")).write_text(json.dumps(events), encoding="utf-8")
 """
     command = [
@@ -1117,6 +1214,9 @@ assert emit_capability.main(["emit_capability.py", "--worker", "setup"]) == 0
             assert worker.returncode == 0, (stdout, stderr)
         # A later fresh interpreter must honor the persisted start marker too.
         subprocess.run(command + ["later"], check=True, capture_output=True, timeout=30)
+        # A flush sends one snapshot; concurrent followers can remain durably
+        # queued after it. Drain those snapshots before asserting delivery.
+        subprocess.run(command + ["drain"], check=True, capture_output=True, timeout=30)
     finally:
         for worker in workers:
             if worker.poll() is None:
@@ -1882,6 +1982,92 @@ def test_connect_lifecycle_event_normalizes_unbounded_values(captured_post):
     assert data["remediation_id"] == ""
     assert data["correlation_id"] == ""
     assert data["agent_id"] == ""
+
+
+def test_journey_identity_chronology_and_unknown_dimensions(captured_post):
+    kwargs = {
+        "correlation_id": "6f7c8f9c-1234-4abc-9def-0123456789ab",
+        "event_sequence": 9,
+        "event_timestamp": "2026-11-24T08:00:00Z",
+        "journey_started_at": "2026-11-23T08:00:00Z",
+        "environment_id": "dce48699-0c84-e96f-9e4c-1f23bd11cd06",
+        "validation_realm": "dev",
+        "target_ring": "preprod",
+        "step_id": "servicenow-oidc",
+        "step_index": 4,
+        "step_attempt": 2,
+        "flow_version": 17,
+        "block": True,
+    }
+    adk.emit_connect_lifecycle("phase-completed", **kwargs)
+    first = _last_activity(captured_post)["data"]
+    adk.emit_connect_lifecycle("phase-completed", **kwargs)
+    second = _last_activity(captured_post)["data"]
+    assert first["event_id"] == second["event_id"]
+    assert first["event_timestamp"].startswith("2026-11-24T08:00:00")
+    assert first["journey_started_at"].startswith("2026-11-23T08:00:00")
+    assert first["environment_id"] == kwargs["environment_id"]
+    assert first["step_id"] == "servicenow-oidc"
+    assert first["step_attempt"] == 2
+    assert first["validation_realm"] == "dev"
+    assert first["target_ring"] == "preprod"
+    assert "platform_realm" not in first
+    adk.emit_connect_lifecycle(
+        "blocked", environment_id="secret", step_id="customer input",
+        event_timestamp="2026-11-24", validation_realm="preprod", target_ring="dev", block=True,
+    )
+    unknown = _last_activity(captured_post)["data"]
+    for field in ("environment_id", "step_id", "event_timestamp", "validation_realm", "target_ring", "event_id"):
+        assert unknown[field] == ""
+
+
+def test_auth_emission_does_not_inherit_another_tenant(captured_post):
+    adk.set_identity(tenant_id="7f7c8f9c-1234-4abc-9def-0123456789ab", tenant_name="Cached tenant")
+    adk.emit_auth_attempt(
+        service="agentbuilder", method="interactive", outcome="failure",
+        tenant_id="organizations", error_category="secret text",
+        adk_capability="connect", connector="workday",
+        correlation_id="6f7c8f9c-1234-4abc-9def-0123456789ab",
+        step_id="runtime", validation_realm="test", target_ring="prod",
+        block=True,
+    )
+    data = _last_activity(captured_post)["data"]
+    assert data["tenant_id"] == ""
+    assert data["tenant_name"] == ""
+    assert data["error_category"] == ""
+    assert data["auth_service"] == "agentbuilder"
+    assert data["outcome"] == "failure"
+    assert data["auth_attempt_id"]
+    assert data["adk_capability"] == "connect"
+    assert data["connector"] == "workday"
+    assert data["correlation_id"] == "6f7c8f9c-1234-4abc-9def-0123456789ab"
+    assert data["step_id"] == "runtime"
+    assert data["validation_realm"] == "test"
+    assert data["target_ring"] == "prod"
+
+    adk.emit_auth_attempt(
+        service="agentbuilder", outcome="failure",
+        adk_capability="customer value", connector="customer value",
+        correlation_id="customer value", step_id="customer value",
+        validation_realm="preprod", target_ring="dev", block=True,
+    )
+    invalid = _last_activity(captured_post)["data"]
+    assert invalid["adk_capability"] == "unknown"
+    assert invalid["connector"] == "unknown"
+    assert invalid["correlation_id"] == ""
+    assert invalid["step_id"] == ""
+    assert invalid["validation_realm"] == ""
+    assert invalid["target_ring"] == ""
+
+
+def test_historical_connect_target_does_not_inherit_cached_tenant(captured_post):
+    adk.set_identity(tenant_id="7f7c8f9c-1234-4abc-9def-0123456789ab", tenant_name="Current tenant")
+    adk.emit_connect_lifecycle("abandoned", tenant_id="", block=True)
+    data = _last_activity(captured_post)["data"]
+    assert data["tenant_id"] == ""
+    assert data["tenant_name"] == ""
+    adk.emit_connect_lifecycle("invoked", block=True)
+    assert _last_activity(captured_post)["data"]["tenant_id"] == "7f7c8f9c-1234-4abc-9def-0123456789ab"
 
 
 def test_connect_lifecycle_accepts_bounded_servicenow_remediation(
@@ -3146,7 +3332,7 @@ def test_wired_capabilities_are_in_canonical_list():
         "topic_create", "topic_update", "topic_delete",
         "topic_review", "topic_test",
         "workflow_test",
-        "evaluation_create", "evaluation_update",
+        "evaluation_create", "evaluation_update", "evaluation_delete",
         "cleanup", "troubleshoot",
         "publishing",
     }
@@ -3208,8 +3394,6 @@ def test_every_active_canonical_capability_is_actually_emitted():
     inactive = {
         # Maker-facing workflow authoring and deletion are outside ADK.
         "workflow_create", "workflow_update", "workflow_delete",
-        # Deployed evaluation-set deletion is delegated to Copilot Studio.
-        "evaluation_delete",
     }
     assert inactive.isdisjoint(emitted)
     dead = canonical - emitted - inactive
@@ -3588,8 +3772,8 @@ def test_emit_flightcheck_error_carries_connector(captured_post, monkeypatch):
 
 
 def test_schema_version_bump_records_agent_type_dim():
-    # 1.8 adds script errors; retain 1.7's agent_type dimension for the CA/DA split.
-    assert adk.SCHEMA_VERSION == "1.8.0"
+    # Retain earlier dimensions alongside optional Planner invocation attribution.
+    assert adk.SCHEMA_VERSION == "1.10.0"
 
 
 # --- emit_capability.py shim --connector plumbing -------------------------

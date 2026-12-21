@@ -20,6 +20,7 @@ from agentbuilder import (
 )
 
 from .agent_scope import active_agent, validate_agent_slug
+from .da_checks import resolve_setup_checkpoint
 from .graph_client import authenticate_self_profile
 from .checks._connection_dependencies import _Access, _sap_only_topic, audit_connections
 from .checks.environment import _env004_workday_configured
@@ -79,7 +80,9 @@ def _configure(runner, args):
     runner.authenticated_account = account
     runner.self_profile_graph = partial(authenticate_self_profile, tenant_id, account)
     runner.agentbuilder = AgentBuilderClient(host, token, ring=ring, tenant_id=tenant_id, api_version=version)
-    runner.connectivity = ConnectivityClient(token, ring=ring, api_version=version)
+    runner.connectivity = ConnectivityClient(
+        token, ring=ring, api_version=version, environment_host=host,
+    )
     runner.connection_agent_ids = (agent_id,)
     runner.connection_dependency_token = partial(
         authenticate_flightcheck_dependency, tenant_id=tenant_id, ring=ring,
@@ -94,7 +97,7 @@ def _check_native(runner, args):
         _configure(runner, args)
     except (ValueError, AgentBuilderError, requests.RequestException, SystemExit) as exc:
         return [_result(
-            "DA-AGENT-001", Status.BLOCKED.value, "Access to the selected agent",
+            resolve_setup_checkpoint("agent-access"), Status.BLOCKED.value, "Access to the selected agent",
             f"Agent access could not be verified: {type(exc).__name__}: {exc}",
             "Check the selected agent, environment and signed-in account, then rerun. "
             "Administrator roles are not required merely to start this diagnostic.",
@@ -155,7 +158,7 @@ def _check_environment(runner):
     try:
         environment = getattr(runner, "_maker_environment_snapshot", None)
         if environment is None:
-            environment = _Access(runner).admin().get_environment(runner.env_id)
+            environment = _Access(runner).admin(bap=True).get_environment(runner.env_id)
         if not isinstance(environment, dict) or str(environment.get("name", "")).casefold() != runner.env_id.casefold():
             raise ValueError("Environment metadata did not identify the exact selected environment.")
         properties = environment.get("properties")
@@ -490,7 +493,7 @@ def run_maker_diagnostics(args, config) -> RunResult:
         "targetVerified": snapshot is not None,
         "tenantId": getattr(runner, "tenant_id", config.get("tenantId", "")),
         "realm": args.validation_realm or config.get("realm") or (
-            next((row.evidence.get("realm") for row in result.results if row.checkpoint_id == "DA-AGENT-001"), None)
+            next((row.evidence.get("realm") for row in result.results if row.checkpoint_id == resolve_setup_checkpoint("agent-access")), None)
         ),
     }
     if checkpoint or profile:

@@ -17,6 +17,7 @@ from setup_existing_da import (
 
 from ..runner import BLOCK_REASON_CHECKPOINT_CONTRACT, CheckResult, Priority, Role, Status
 from ..agent_scope import active_agent
+from ..da_checks import resolve_setup_checkpoint
 from .connections import get_connection_status
 
 
@@ -243,7 +244,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
     if not environment_id or not agent_id:
         return [
             _result(
-                "DA-AGENT-001",
+                resolve_setup_checkpoint("agent-access"),
                 Status.FAILED.value,
                 "Native agent access",
                 "The native environment or active agent identity is missing "
@@ -254,7 +255,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
     if client is None:
         return [
             _result(
-                "DA-AGENT-001",
+                resolve_setup_checkpoint("agent-access"),
                 Status.ERROR.value,
                 "Native agent access",
                 "AgentBuilder authentication is unavailable.",
@@ -262,7 +263,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
                 "FlightCheck.",
             ),
             _result(
-                "DA-CONTENT-001",
+                resolve_setup_checkpoint("agent-content"),
                 Status.ERROR.value,
                 "Native agent component footprint",
                 "AgentBuilder authentication is unavailable.",
@@ -333,7 +334,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
         )
         return [
             _result(
-                "DA-AGENT-001",
+                resolve_setup_checkpoint("agent-access"),
                 status,
                 "Native agent access",
                 str(exc),
@@ -343,7 +344,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
     except (ValueError, RuntimeError) as exc:
         return [
             _result(
-                "DA-AGENT-001",
+                resolve_setup_checkpoint("agent-access"),
                 Status.FAILED.value,
                 "Native agent access",
                 str(exc),
@@ -354,7 +355,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
 
     results = [
         _result(
-            "DA-AGENT-001",
+            resolve_setup_checkpoint("agent-access"),
             Status.PASSED.value,
             "Native agent access",
             f"Exact native agent '{connection['agent']['name']}' is "
@@ -370,7 +371,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
         })
 
     should_execute = getattr(runner, "should_execute", lambda _checkpoint_id: True)
-    if not should_execute("DA-CONTENT-001") and not should_execute("DA-CONN-001"):
+    if not should_execute(resolve_setup_checkpoint("agent-content")) and not should_execute("DA-CONN-001"):
         return results
 
     try:
@@ -414,7 +415,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
     except AgentBuilderHTTPError as exc:
         results.append(
             _result(
-                "DA-CONTENT-001",
+                resolve_setup_checkpoint("agent-content"),
                 Status.MANUAL.value if getattr(runner, "da_strict_errors", False) and exc.status_code == 403 else Status.ERROR.value,
                 "Native agent component footprint",
                 str(exc),
@@ -426,7 +427,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
     except (TypeError, ValueError) as exc:
         results.append(
             _result(
-                "DA-CONTENT-001",
+                resolve_setup_checkpoint("agent-content"),
                 Status.ERROR.value if getattr(runner, "da_strict_errors", False) else Status.FAILED.value,
                 "Native agent component footprint",
                 str(exc),
@@ -437,7 +438,7 @@ def run_native_agent_checks(runner) -> list[CheckResult]:
 
     results.append(
         _result(
-            "DA-CONTENT-001",
+            resolve_setup_checkpoint("agent-content"),
             (
                 Status.PASSED.value
                 if components

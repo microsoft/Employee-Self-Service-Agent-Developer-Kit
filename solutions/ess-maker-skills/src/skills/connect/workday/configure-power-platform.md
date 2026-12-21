@@ -159,7 +159,7 @@ same order as the Workday connection form:
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Display name (optional)**                              | Leave blank, or enter a maker-chosen recognizable connection name.                                                                                     |
 | **Authentication type**                                  | `Microsoft Entra ID Integrated`                                                                                                                        |
-| **Microsoft Entra resource URL (Application ID URI) \*** | The saved Workday SAML Service Provider ID, `http://www.workday.com/{workdayTenant}`. Do not use the Entra application ID URI beginning with `api://`. |
+| **Microsoft Entra resource URL (Application ID URI) \*** | For the documented HTTP setup, use the saved Workday SAML Service Provider ID, `http://www.workday.com/{workdayTenant}`. Preserve an existing working connection; do not substitute another URI based only on its prefix. |
 | **Workday OAuth token URL \***                           | The exact saved Token Endpoint copied from **View API Client** in Workday.                                                                             |
 | **Workday OAuth client ID \***                           | The saved Workday OAuth client ID copied from **View API Client**, not the Microsoft Entra application ID.                                             |
 | **SOAP base URL \***                                     | The saved SOAP service base ending at `/ccx/service`, without the tenant name.                                                                         |
@@ -169,6 +169,13 @@ same order as the Workday connection form:
 These values were collected during the Workday administrator phase. Do not ask
 the maker or administrator to provide them again. If any value is missing,
 return to the affected Workday administrator step rather than guessing.
+
+The resource URL selects the Entra resource used for the SAML token exchange.
+Do not assume HTTP and `api://` values are interchangeable or that every alias
+is unsupported. Alternative arrangements require API Hub owner confirmation
+of resource resolution and SAML audience behavior. After configuration, verify
+fresh connection authentication and an authorized employee Workday operation
+in approved non-production; **Connected** alone does not establish success.
 
 Then give the maker this creation process:
 
@@ -249,6 +256,56 @@ same comparison and confirmation rather than bypassing the finding.
   show the exact missing connector.
 
 Do not construct or pass manual connection evidence.
+
+### Replace a deleted or unusable verified connection
+
+A previously verified connection is not permanent. If the maker deleted it or
+must replace it, keep their completed administrator setup and package evidence.
+Do not delete local state, restart Setup, retry a deleted ID indefinitely, or
+create another connection when a usable replacement already exists.
+
+Discovery errors include connected candidates for the affected connector.
+Show their safe display names and ask the maker which connection to use, even
+when there is only one replacement. Resolve its ID internally and rerun
+`record-connections` with that explicit selection. Without an explicit selection,
+the controller deliberately keeps using the saved ID rather than switching
+connections silently. A replacement must pass the same environment, tenant,
+maker, connector and Connected-state checks as the original.
+
+If the preview returns `requiresConnectionReplacementConfirmation: true`,
+show the selected connection display names and explain that replacing the
+connectors listed in `replacedConnectors` clears the previous Runtime approval
+and employee-validation results. It does not update deployed bindings yet.
+Use `vscode_askQuestions`:
+
+```json
+[
+  {
+    "header": "Replace verified connection",
+    "question": "Use the displayed replacement connections and review the affected Runtime changes again?",
+    "options": [
+      { "label": "Yes, use these replacements" },
+      { "label": "Not now" }
+    ],
+    "allowFreeformInput": false
+  }
+]
+```
+
+Leave the selection unset. On denial or dismissal, do not record a replacement.
+Retain the existing Workday target-value confirmation above. Only after both
+confirmations, rerun the verification with the exact selected IDs:
+
+```powershell
+python scripts/workday_connect.py record-connections --workday-connection-id "{WORKDAY_CONNECTION_ID}" --dataverse-connection-id "{DATAVERSE_CONNECTION_ID}" --confirm-workday-target --confirm-connection-replacement
+```
+
+The controller rechecks both live connections before recording the replacement.
+Continue through a fresh Runtime preview and approval, then employee validation;
+do not reuse an old plan or mark the integration ready based only on Connected.
+If another target in the same environment already uses the shared runtime
+bindings, retain the shared-binding conflict guidance. This replacement path
+does not authorize independently rebinding those shared references.
 
 ## Runtime approval and apply
 

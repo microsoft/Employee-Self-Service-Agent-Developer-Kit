@@ -9,6 +9,7 @@ import json
 import re
 
 from .runner import RunResult, _REPORT_CSS, _mask_sensitive, _render_custom_tags, _render_header, _slug
+from .da_checks import resolve_setup_checkpoint
 
 
 _LABELS = {
@@ -21,15 +22,15 @@ _FILTERS = (
     ("warnings", "Warnings"), ("manual", "Manual"),
 )
 _TITLES = {
-    "DA-AGENT-001": "Access to this agent", "DA-CONTENT-001": "Agent content",
+    resolve_setup_checkpoint("agent-access"): "Access to this agent", resolve_setup_checkpoint("agent-content"): "Agent content",
     "ESS-SOLN-001": "Employee Self-Service identity", "ENV-004": "Connections used by this agent",
     "WD-DA-PKG-001": "Workday components", "WD-DA-FLOW-001": "Workday automated tasks",
     "WD-DA-AUTH-001": "Permission to run Workday tasks", "WD-DA-TOPIC-001": "Workday conversations",
     "WD-DA-WIRING-001": "Workday conversation setup",
 }
 _PURPOSES = {
-    "DA-AGENT-001": "Checks that your signed-in account can read the exact selected agent in the selected environment.",
-    "DA-CONTENT-001": "Checks that the selected agent's cloud-authored components can be read and belong to that agent.",
+    resolve_setup_checkpoint("agent-access"): "Checks that your signed-in account can read the exact selected agent in the selected environment.",
+    resolve_setup_checkpoint("agent-content"): "Checks that the selected agent's cloud-authored components can be read and belong to that agent.",
     "ESS-SOLN-001": "Checks that the selected agent has the Employee Self-Service identity.",
     "ENV-001": "Checks that the environment returned by the service matches the selected environment ID.",
     "ENV-002": "Inspects the linked Dataverse provisioning state without treating database type as proof of successful provisioning.",

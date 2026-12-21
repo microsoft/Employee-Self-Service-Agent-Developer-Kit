@@ -241,6 +241,63 @@ def delivery(monkeypatch):
     return emitters, popen
 
 
+@pytest.mark.parametrize("source", ["direct", "delegated"])
+def test_planner_operation_counts_once_across_worker_and_cli_helpers(delivery, monkeypatch, tmp_path, source):
+    from planner import cli
+
+    emitters, popen = delivery
+    monkeypatch.chdir(tmp_path)
+    assert emit_capability.main(["emit_capability.py", "planner", "--invocation-source", source]) == 0
+    popen.assert_called_once()
+    worker_args = popen.call_args.args[0][2:]
+    assert emit_capability.main(["emit_capability.py", *worker_args]) == 0
+    assert cli.main(["init"]) == 0
+    assert cli.main(["init"]) == 1
+    assert cli.main(["summary"]) == 0
+    assert cli.main(["setup-status"]) == 0
+    assert cli.main(["snapshot-config"]) == 0
+    emitters["emit_capability_use"].assert_called_once_with(
+        adk_capability="planner", connector="", invocation_source=source, block=True,
+    )
+    for name in ("emit_build_start", "emit_build_complete", "emit_agent_deploy"):
+        emitters[name].assert_not_called()
+
+
+@pytest.mark.parametrize("args", [
+    ["planner"],
+    ["planner", "--invocation-source", "setup"],
+    ["planner", "--invocation-source", "direct", "--event", "build-start", "--agent-id", AGENT_ID],
+    ["setup", "--invocation-source", "direct"],
+])
+def test_invalid_planner_admission_never_launches_or_emits(delivery, args):
+    emitters, popen = delivery
+    assert emit_capability.main(["emit_capability.py", *args]) == 0
+    assert emit_capability.main(["emit_capability.py", "--worker", *args]) == 0
+    popen.assert_not_called()
+    for emitter in emitters.values():
+        emitter.assert_not_called()
+
+
+def test_planner_admission_honors_opt_out(delivery, monkeypatch):
+    emitters, popen = delivery
+    monkeypatch.setattr(adk_telemetry, "telemetry_enabled", lambda: False)
+    assert emit_capability.main(["emit_capability.py", "planner", "--invocation-source", "direct"]) == 0
+    popen.assert_not_called()
+    emitters["emit_capability_use"].assert_not_called()
+
+
+def test_planner_admission_transport_failure_does_not_block_planning(delivery, monkeypatch, tmp_path):
+    from planner import cli
+
+    emitters, _ = delivery
+    monkeypatch.setattr(adk_telemetry, "_SYNC", True)
+    monkeypatch.chdir(tmp_path)
+    emitters["emit_capability_use"].side_effect = RuntimeError("unavailable")
+    assert emit_capability.main(["emit_capability.py", "planner", "--invocation-source", "delegated"]) == 0
+    assert cli.main(["init"]) == 0
+    emitters["emit_capability_use"].assert_called_once()
+
+
 @pytest.fixture(params=[
     ("build-start", [], {}),
     ("build-complete", [

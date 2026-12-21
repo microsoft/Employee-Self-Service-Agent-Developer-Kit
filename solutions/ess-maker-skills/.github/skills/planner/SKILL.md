@@ -23,6 +23,9 @@ directory before running anything.
    file alone is not a request to resume; return the normal response and stop
    without Planner tools. Being selected by the host is not evidence of the
    user's intent.
+   For an admitted new operation, follow the canonical **Capability telemetry**
+   section once, with direct/delegated attribution. Do not add a second emit
+   here or count continuations and helper calls as new operations.
 2. **Honor the kit rules.** Read `.github/copilot-instructions.md` at the kit
    root and follow it (persona, communication rules — never narrate files/commands).
 3. **Complete the workspace bootstrap before any shared tool call.** Read

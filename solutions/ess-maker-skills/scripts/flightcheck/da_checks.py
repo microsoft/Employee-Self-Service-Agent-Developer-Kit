@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -15,6 +16,46 @@ if TYPE_CHECKING:
 
 
 _DISPOSITIONS = frozenset({"execute", "replaced", "legacy", "excluded", "guard", "detail", "deferred"})
+INVENTORY_PATH = Path(__file__).with_name("da_inventory.csv")
+
+
+@lru_cache(maxsize=1)
+def _inventory_rows(path: Path) -> tuple[dict[str, str], ...]:
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = tuple(csv.DictReader(stream))
+    identities: set[str] = set()
+    setup_keys: set[str] = set()
+    for row in rows:
+        checkpoint = row["checkpoint"]
+        if checkpoint in identities:
+            raise ValueError(f"Duplicate DA inventory identity: {checkpoint}.")
+        identities.add(checkpoint)
+        setup_key = row.get("setup_key", "")
+        if not setup_key:
+            continue
+        if setup_key in setup_keys:
+            raise ValueError(f"Duplicate DA setup key: {setup_key}.")
+        setup_keys.add(setup_key)
+        if (
+            row["kind"] != "fixed" or row["disposition"] != "execute"
+            or not checkpoint.strip() or "*" in checkpoint
+        ):
+            raise ValueError(f"DA setup key {setup_key} must identify one executable fixed checkpoint.")
+    return rows
+
+
+def resolve_setup_checkpoint(setup_key: str) -> str:
+    """Resolve a stable setup key from the authoritative FlightCheck inventory."""
+    for row in _inventory_rows(INVENTORY_PATH):
+        if setup_key and row.get("setup_key") == setup_key:
+            return row["checkpoint"]
+    raise ValueError(f"No FlightCheck definition for setup key {setup_key!r}.")
+
+
+def _resolve_inventory_reference(reference: str) -> str:
+    if reference.startswith("setup:"):
+        return resolve_setup_checkpoint(reference.removeprefix("setup:"))
+    return reference
 
 
 @dataclass(frozen=True)
@@ -25,7 +66,9 @@ class DAValidation:
     disposition: str = "execute"
     reason: str = ""
     replacements: tuple[str, ...] = ()
-    prerequisites: tuple[str, ...] = ("DA-AGENT-001",)
+    prerequisites: tuple[str, ...] = field(
+        default_factory=lambda: (resolve_setup_checkpoint("agent-access"),),
+    )
     source: str = ""
     source_revision: str = ""
     historical_purpose: str = ""
@@ -35,6 +78,7 @@ class DAValidation:
     if_incorrect: str = ""
     local: bool = False
     documentation: str = ""
+    setup_key: str = ""
 
     @property
     def executable(self) -> bool:
@@ -47,53 +91,50 @@ def attach_inventory(
     from .checks.da_validation import run_registered_da_check
 
     by_id = {spec.key: spec for spec in existing}
-    seen: set[str] = set()
-    with Path(__file__).with_name("da_inventory.csv").open(encoding="utf-8", newline="") as stream:
-        for row in csv.DictReader(stream):
-            key = row["checkpoint"]
-            if key in seen:
-                raise ValueError(f"Duplicate DA inventory identity: {key}.")
-            seen.add(key)
-            definition = DAValidation(
-                purpose=row["purpose"], strategy=row["strategy"],
-                feature=row["feature"], disposition=row["disposition"],
-                reason=row["reason"], replacements=tuple(row["replacements"].split()),
-                prerequisites=tuple(row["prerequisites"].split()),
-                source=row["source"], source_revision=row["source_revision"],
-                historical_purpose=row["historical_purpose"], target_scope=row["target_scope"],
-                api_contract=row["api_contract"],
-                manual_steps=tuple(row["manual_steps"].split(" | ")) if row["manual_steps"] else (),
-                if_incorrect=row["if_incorrect"], local=row["local"] == "true",
-                documentation=row.get("documentation", ""),
-            )
-            if definition.disposition not in _DISPOSITIONS:
-                raise ValueError(f"Invalid DA disposition for {key}.")
-            if definition.target_scope not in {"tenant", "environment", "selected-agent", "selected-local"}:
-                raise ValueError(f"Invalid DA target scope for {key}.")
-            if not definition.purpose or not definition.reason:
-                raise ValueError(f"Missing DA purpose/disposition reason for {key}.")
-            if definition.executable and not definition.manual_steps:
-                raise ValueError(f"Missing manual fallback for {key}.")
-            if key in by_id:
-                by_id[key] = replace(by_id[key], da=definition)
+    for row in _inventory_rows(INVENTORY_PATH):
+        key = row["checkpoint"]
+        definition = DAValidation(
+            purpose=row["purpose"], strategy=row["strategy"],
+            feature=row["feature"], disposition=row["disposition"],
+            reason=row["reason"],
+            replacements=tuple(_resolve_inventory_reference(value) for value in row["replacements"].split()),
+            prerequisites=tuple(_resolve_inventory_reference(value) for value in row["prerequisites"].split()),
+            source=row["source"], source_revision=row["source_revision"],
+            historical_purpose=row["historical_purpose"], target_scope=row["target_scope"],
+            api_contract=row["api_contract"],
+            manual_steps=tuple(row["manual_steps"].split(" | ")) if row["manual_steps"] else (),
+            if_incorrect=row["if_incorrect"], local=row["local"] == "true",
+            documentation=row.get("documentation", ""),
+            setup_key=row.get("setup_key", ""),
+        )
+        if definition.disposition not in _DISPOSITIONS:
+            raise ValueError(f"Invalid DA disposition for {key}.")
+        if definition.target_scope not in {"tenant", "environment", "selected-agent", "selected-local"}:
+            raise ValueError(f"Invalid DA target scope for {key}.")
+        if not definition.purpose or not definition.reason:
+            raise ValueError(f"Missing DA purpose/disposition reason for {key}.")
+        if definition.executable and not definition.manual_steps:
+            raise ValueError(f"Missing manual fallback for {key}.")
+        if key in by_id:
+            by_id[key] = replace(by_id[key], da=definition)
+        else:
+            families = [
+                spec for spec in existing
+                if spec.is_family and key.startswith(spec.key + "-")
+            ]
+            if families:
+                family = max(families, key=lambda spec: len(spec.key))
+                by_id[key] = replace(
+                    family, key=key, is_family=False, da=definition,
+                    legacy_family=family.key,
+                    listable=definition.executable,
+                )
             else:
-                families = [
-                    spec for spec in existing
-                    if spec.is_family and key.startswith(spec.key + "-")
-                ]
-                if families:
-                    family = max(families, key=lambda spec: len(spec.key))
-                    by_id[key] = replace(
-                        family, key=key, is_family=False, da=definition,
-                        legacy_family=family.key,
-                        listable=definition.executable,
-                    )
-                else:
-                    by_id[key] = spec_type(
-                        key=key, category_fn=run_registered_da_check,
-                        category_label=row["area"], roles=tuple(row["roles"].split(" | ")),
-                        da=definition, listable=definition.executable,
-                    )
+                by_id[key] = spec_type(
+                    key=key, category_fn=run_registered_da_check,
+                    category_label=row["area"], roles=tuple(row["roles"].split(" | ")),
+                    da=definition, listable=definition.executable,
+                )
     return list(by_id.values())
 
 
