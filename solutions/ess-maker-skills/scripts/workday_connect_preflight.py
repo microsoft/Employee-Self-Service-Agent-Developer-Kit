@@ -733,17 +733,16 @@ def run_preflight(
             foundation=foundation,
         )
         if observation.get("mode") not in {"hybrid", "non-hybrid"}:
-            raise WorkdayConnectModeError("Dev configuration did not establish a known template mode.")
+            raise WorkdayConnectModeError("Dev system topics did not establish a known template mode.")
     except (AgentBuilderError, OSError, RuntimeError, ValueError, SystemExit) as exc:
         state_store.record_template_mode({
-            **mode_source, "mode": "unknown", "flowCount": None,
+            **mode_source, "mode": "unknown", "topicSchemas": None,
             "makerUsername": intended_maker,
-            "reason": "The selected agent's exact Dev configuration could not be verified.",
+            "reason": "The selected Dev agent's Workday system topics could not be verified.",
         })
         error = WorkdayConnectPreflightError(
-            "Workday template mode is unknown. The selected agent's exact Dev "
-            "configuration must contain a valid flows object. Retry native sign-in "
-            "or restore access to that configuration; no Dataverse or package "
+            "Workday template mode is unknown. Verify the selected Dev agent and "
+            "its Workday system topics, then retry Preflight; no Dataverse or package "
             f"discovery was attempted. {exc}",
             details={"templateMode": "unknown"},
         )
@@ -755,7 +754,7 @@ def run_preflight(
     intended_maker = intended_maker or observation["identity"]["username"]
     mode_evidence = {
         **mode_source, "mode": observation["mode"],
-        "flowCount": observation["flowCount"],
+        "topicSchemas": observation["topicSchemas"],
         "makerUsername": observation["identity"]["username"],
     }
     if not hybrid:

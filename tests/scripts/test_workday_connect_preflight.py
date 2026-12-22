@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 
 BOT_ID = "00000000-0000-4000-8000-000000000001"
@@ -24,7 +25,8 @@ def isolate_local_prerequisites(monkeypatch):
     monkeypatch.setattr(
         preflight, "read_dev_template_mode",
         lambda _root, **kwargs: {
-            "mode": "hybrid", "flowCount": 1,
+            "mode": "hybrid",
+            "topicSchemas": workday_mode_topics(kwargs["agent"]["schemaName"], "hybrid"),
             "identity": {
                 "username": kwargs["maker_username"] or "maker@example.com",
                 "tenantId": kwargs["tenant_id"],

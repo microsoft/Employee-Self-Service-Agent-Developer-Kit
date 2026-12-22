@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 import yaml
 
 import da_product_registry
@@ -2008,7 +2009,8 @@ def test_completed_setup_wrong_org_repair_resumes_workday_without_reset(
     assert _agent_setup_state(tmp_path)["connect_ready"] is True
     monkeypatch.setattr(preflight, "check_prerequisites", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(preflight, "read_dev_template_mode", lambda *_args, **_kwargs: {
-        "mode": "hybrid", "flowCount": 1,
+        "mode": "hybrid",
+        "topicSchemas": workday_mode_topics(_kwargs["agent"]["schemaName"], "hybrid"),
         "identity": {"username": "maker@example.com", "tenantId": TENANT_ID},
     })
     url = "https://correct-org.crm.dynamics.com"

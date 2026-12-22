@@ -534,14 +534,14 @@ remains unchanged. After a phase completes and `status` returns a different
 Dispatch from `nextPhaseId`:
 
 Preflight automatically classifies the exact selected Dev template from its
-explicit `flows` object, before Dataverse/package requirements. Do not ask
+live Workday system topics, before Dataverse/package requirements. Do not ask
 the maker to select hybrid or non-hybrid. Follow the mode-specific boundaries
 in `install-extension.md`: this layer supports non-hybrid **Preflight only**.
 After non-hybrid Preflight, stop rather than dispatching another phase or
 presenting its role/approval questions, even if `nextPhaseId` names that phase.
 Unknown mode blocks continuation. Do not reset saved hybrid progress or change
 any existing hybrid messages, elicitation wording, option order, or handoffs.
-Test and Production reuse the Dev-derived mode, never an independent flow
+Test and Production reuse the Dev-derived mode, never an independent topic
 classification; their identity/access/readiness checks are not waived.
 
 Preflight dispatch is foundation-only: use the Preflight guide only for Setup's

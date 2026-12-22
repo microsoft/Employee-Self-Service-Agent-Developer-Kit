@@ -1420,7 +1420,12 @@ class WorkdayConnectStore:
         mode = record.get("mode")
         if mode is None:
             return
-        if mode == "hybrid":
+        if mode in {"hybrid", "non-hybrid"} and "topicSchemas" not in record:
+            message = (
+                "Saved template mode requires a fresh Dev system-topic inspection. "
+                "Retry Workday Preflight for the same selected Development agent."
+            )
+        elif mode == "hybrid":
             dev_scope = (
                 state["scope"] if state["activeTargetRealm"] == "dev"
                 else (state["targets"].get("dev") or {}).get("scope", {})
@@ -2336,6 +2341,11 @@ class WorkdayConnectStore:
             }
             if mode in {"unknown", "non-hybrid"} else None
         )
+        if mode in {"hybrid", "non-hybrid"} and "topicSchemas" not in state["templateMode"]:
+            mode_blocker = {
+                "summary": "Saved template mode requires a fresh Dev system-topic inspection.",
+                "nextAction": "Retry Workday Preflight for the same selected Development agent.",
+            }
         effective_state = effective_validation_state(
             self.workspace_root,
             state,

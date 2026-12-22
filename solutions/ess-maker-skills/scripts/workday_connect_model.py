@@ -1520,7 +1520,7 @@ def validate_state(state: Any) -> dict[str, Any]:
     reject_sensitive_data(state)
     if "templateMode" in state:
         try:
-            validate_mode_record(state["templateMode"])
+            validate_mode_record(state["templateMode"], allow_legacy=True)
         except WorkdayConnectModeError as exc:
             raise WorkdayConnectModelError(str(exc)) from exc
     if state.get("schemaVersion") != STATE_SCHEMA_VERSION:
