@@ -10,7 +10,7 @@ Try "What are the upcoming service anniversaries of my direct reports?" or
 employee name, hire date, anniversary date and upcoming milestone.
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic)
-and [manager prerequisites](../), then [add this scenario](../../#add-a-scenario)
+and [manager prerequisites](../), then [add this Workday topic](../../#add-a-workday-topic)
 using [topic.yaml](./topic.yaml). Keep manager context and the existing manager-check
 and common-execution topics configured.
 

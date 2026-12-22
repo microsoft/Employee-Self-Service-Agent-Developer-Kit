@@ -6,7 +6,7 @@ search_exclude: false
 
 Copilot Studio topics for employee self-service actions in Workday.
 
-Configure the [shared template-config setup topic](../#set-up-the-shared-configuration-topic) once, then [create only the scenario topics you need](../#add-a-scenario) by pasting each selected `topic.yaml` into a blank Copilot Studio topic.
+Configure the [shared template-config setup topic](../#set-up-the-shared-configuration-topic) once, then [create only the scenario topics you need](../#add-a-workday-topic) by pasting each selected `topic.yaml` into a blank Copilot Studio topic.
 
 Keep the existing HR Workday integration and employee-context initialization configured. Review tenant-specific values and test in a fresh conversation before publishing.
 

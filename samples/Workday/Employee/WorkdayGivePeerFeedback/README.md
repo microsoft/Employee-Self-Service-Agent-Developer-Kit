@@ -9,7 +9,7 @@ submits the feedback through the existing Workday common-execution topic.
 Try "Give feedback about a colleague."
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic),
-then [add this scenario](../../#add-a-scenario) using [topic.yaml](./topic.yaml).
+then [add this Workday topic](../../#add-a-workday-topic) using [topic.yaml](./topic.yaml).
 Keep authenticated employee context and the existing Workday integration
 configured.
 

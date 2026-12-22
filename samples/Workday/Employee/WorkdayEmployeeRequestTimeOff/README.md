@@ -46,7 +46,7 @@ Before you start, make sure you have:
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic) once for your agent.
 
-Configure the values below, then follow [Add a scenario](../../#add-a-scenario) to paste this folder's complete `topic.yaml` into a blank topic's code editor.
+Configure the values below, then follow [Add a Workday topic](../../#add-a-workday-topic) to paste this folder's complete `topic.yaml` into a blank topic's code editor.
 
 ## Configure the topic
 

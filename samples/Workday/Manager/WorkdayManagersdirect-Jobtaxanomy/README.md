@@ -10,7 +10,7 @@ It presents `workdayResponseTable` as a nested list and does not authorize a
 lookup for an unrelated employee.
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic)
-and [manager prerequisites](../), then [add this scenario](../../#add-a-scenario)
+and [manager prerequisites](../), then [add this Workday topic](../../#add-a-workday-topic)
 using [topic.yaml](./topic.yaml). Keep manager context, manager checks, reference
 data and common execution configured.
 

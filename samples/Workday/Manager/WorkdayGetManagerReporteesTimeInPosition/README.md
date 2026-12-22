@@ -78,7 +78,7 @@ The request template is optimized for performance by:
 
 ## Setup
 
-Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic) once for your agent, then follow [Add a scenario](../../#add-a-scenario) for this folder's `topic.yaml`.
+Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic) once for your agent, then follow [Add a Workday topic](../../#add-a-workday-topic) for this folder's `topic.yaml`.
 
 Then finish wiring the topic:
 
