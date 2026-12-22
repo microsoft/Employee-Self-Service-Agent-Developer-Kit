@@ -310,6 +310,34 @@ def test_shipped_contextual_descriptors_render_complete_servers(
     assert config["servers"]["ServiceNow"]["command"] == os.path.abspath(sys.executable)
 
 
+def test_install_keeps_one_production_flightcheck_registration(tmp_path: Path) -> None:
+    workspace = tmp_path / ".mcp.json"
+    shutil.copyfile(SOLUTION_ROOT / workspace.name, workspace)
+    original = workspace.read_bytes()
+    native = json.loads(original)["mcpServers"]
+    service = native["FlightCheckService"]
+    assert service == {
+        "type": "http",
+        "url": "https://substrate.office.com/weveb2/mcp/flightCheck",
+        "oauthClientId": "aebc6443-996d-45c2-90f0-388ff96faa56",
+        "tools": ["flightcheck_catalog", "flightcheck_plan", "flightcheck_run"],
+    }
+
+    defaults = tmp_path / mcp_config.DEFAULTS_PATH
+    defaults.parent.mkdir()
+    shutil.copyfile(SOLUTION_ROOT / mcp_config.DEFAULTS_PATH, defaults)
+    mcp_config.materialize_defaults(tmp_path)
+    editor = json.loads((tmp_path / mcp_config.CONFIG_PATH).read_bytes())["servers"]
+    assert workspace.read_bytes() == original
+    assert "FlightCheckService" not in editor
+    assert [
+        name
+        for servers in (native, editor)
+        for name, server in servers.items()
+        if "/mcp/flightcheck" in server.get("url", "").lower()
+    ] == ["FlightCheckService"]
+
+
 def test_configure_merges_env_overrides_into_descriptor_env(tmp_path: Path) -> None:
     _write_json(
         tmp_path / "src/mcp/example/mcp.server.json",
