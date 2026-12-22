@@ -9,7 +9,7 @@ addresses from Workday. Try "What is my work phone number?" or "Show my home ema
 It returns `finalizedContactInformation` after the contact and address reads.
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic),
-then [add this Workday topic](../../#add-a-workday-topic) using [topic.yaml](./topic.yaml).
+then [add this scenario](../../#add-a-scenario) using [topic.yaml](./topic.yaml).
 Keep employee context, access checks and the existing common-execution topic
 configured. Work-contact and work-address templates are supplied by the OOB
 configuration; the shared template-config setup topic supplies the home-contact

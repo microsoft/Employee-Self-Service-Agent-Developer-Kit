@@ -37,7 +37,7 @@ This topic enables employees to manage their home/residential address in Workday
 
 ## Setup
 
-Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic) once for your agent, then follow [Add a Workday topic](../../#add-a-workday-topic) for this folder's `topic.yaml`.
+Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic) once for your agent, then follow [Add a scenario](../../#add-a-scenario) for this folder's `topic.yaml`.
 
 Review your tenant's address choices and other values below, save and enable the topic, and test with approved data in a new conversation before publishing.
 

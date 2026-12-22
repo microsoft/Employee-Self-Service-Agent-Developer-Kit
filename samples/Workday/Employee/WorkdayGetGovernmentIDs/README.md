@@ -9,7 +9,7 @@ Try "Show my government IDs." It is a personal-record lookup, not guidance about
 applications, renewals or immigration policy.
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic),
-then [add this Workday topic](../../#add-a-workday-topic) using [topic.yaml](./topic.yaml).
+then [add this scenario](../../#add-a-scenario) using [topic.yaml](./topic.yaml).
 Keep employee context, common execution and reference-data refresh configured.
 The topic returns `finalizedResponseTableData`.
 

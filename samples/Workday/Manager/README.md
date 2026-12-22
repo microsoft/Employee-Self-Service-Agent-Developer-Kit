@@ -6,7 +6,7 @@ search_exclude: false
 
 Copilot Studio topics for manager self-service actions in Workday.
 
-Configure the [shared template-config setup topic](../#set-up-the-shared-configuration-topic) once, then [create only the scenario topics you need](../#add-a-workday-topic) by pasting each selected `topic.yaml` into a blank Copilot Studio topic. Use the same configuration for employee and manager scenarios.
+Configure the [shared template-config setup topic](../#set-up-the-shared-configuration-topic) once, then [create only the scenario topics you need](../#add-a-scenario) by pasting each selected `topic.yaml` into a blank Copilot Studio topic. Use the same configuration for employee and manager scenarios.
 
 {: .warning }
 > Your HR user-context initializer must populate `Global.ESS_UserContext_Is_Manager` and `Global.ESS_UserContext_ManagerOrganizationId` from the authenticated user's Workday context. Resolve missing context or unrecognized-variable errors before using these scenarios. Never hard-code manager context or infer manager privileges solely from a nonblank organization ID.

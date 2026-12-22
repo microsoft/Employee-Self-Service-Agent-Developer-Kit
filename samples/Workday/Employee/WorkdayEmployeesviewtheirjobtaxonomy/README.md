@@ -9,7 +9,7 @@ from Workday. Try "What is my job profile?" or "What is my external title?"
 It is not a general policy or organization-structure lookup.
 
 Configure the [shared template-config setup topic](../../#set-up-the-shared-configuration-topic),
-then [add this Workday topic](../../#add-a-workday-topic) using [topic.yaml](./topic.yaml).
+then [add this scenario](../../#add-a-scenario) using [topic.yaml](./topic.yaml).
 Keep employee context and the existing Workday execution and access-check topics
 configured. The topic returns `jobFunctionData` for the response.
 
