@@ -1,9 +1,9 @@
 ---
-title: Workday
+title: Additional Workday topics
 parent: Samples
 nav_order: 6
 ---
-# Workday
+# Additional Workday topics
 
 **Create one shared template-config setup topic, then add only the Workday scenario topics you need.** Copy the supplied YAML into Copilot Studio and configure the selected scenarios for your environment.
 
@@ -21,7 +21,7 @@ nav_order: 6
 
 ### Before you start
 
-Use an editable ESS HR DA GA agent with its Workday integration, authenticated connections, OOB configuration initializer, and required execution/reference-data/access-check topics already configured. Employee scenarios require initialized employee context, including `Global.ESS_UserContext_Employee_Id`. Work in a non-production agent while you configure and test the samples.
+Use an editable ESS HR DA GA agent with its Workday integration, authenticated connections, OOB configuration initializer, and required execution/reference-data/access-check topics already configured. Employee scenarios require initialized employee context, including `Global.ESS_UserContext_Employee_Id`. Work in a non-production agent while you configure and test the additional topics.
 
 {: .warning }
 > Manager scenarios also require a compatible HR user-context initializer that populates `Global.ESS_UserContext_Is_Manager` and `Global.ESS_UserContext_ManagerOrganizationId`. If these are absent or the topic checker reports an unrecognized identifier, resolve the HR-template prerequisite before using manager scenarios. Do not work around it by hard-coding a manager flag or organization ID.
@@ -64,7 +64,9 @@ The configuration covers all scenarios, even if you create only one. Running it 
 {: .note }
 > Contact Information requires `msdyn_WorkdayHCMRuntimeEmployeeGetWorkAddress` and `msdyn_WorkdayHCMRuntimeEmployeeGetWorkContactInformation` from your existing OOB configuration.
 
-## Add a scenario
+<a id="add-a-scenario"></a>
+
+## Add a Workday topic
 
 Choose the [employee scenarios](./Employee/) and [manager scenarios](./Manager/) you need.
 
@@ -99,7 +101,7 @@ Make template changes in **WorkdayOSSTemplateConfigurationSetup**. Keep each loo
 
 Back up the shared template-config setup topic before updating it, and merge incoming changes without overwriting your customizations. Compare decoded XML locally; do not upload credentials, tenant details, employee data, or proprietary configuration to a public comparison service.
 
-After updating, save, test in a new conversation, and publish after validation. Updates are maker-managed; this sample does not automatically update your agent.
+After updating, save, test in a new conversation, and publish after validation. Updates are maker-managed; these topics aren't automatically updated in your agent.
 
 ## Scenarios
 
