@@ -1,8 +1,0 @@
-{
-  "id": "flightcheck",
-  "serverName": "FlightCheck",
-  "server": {
-    "type": "http",
-    "url": "https://substrate.office.com/weveb2/mcp/flightCheck"
-  }
-}

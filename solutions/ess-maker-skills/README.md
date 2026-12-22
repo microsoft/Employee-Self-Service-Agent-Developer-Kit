@@ -352,14 +352,36 @@ You can run them before connection setup is complete. Use `local` scope when
 you want to check only the agent files in your ADK workspace, without signing
 in to remote services.
 
-Run `/flightcheck` from Copilot Chat, or run the equivalent full command directly from this solution's directory:
+**Hosted maker diagnostics in VS Code:** Open `solutions/ess-maker-skills`
+and ask for a check such as `/flightcheck DA-AUTH-001`, or use
+`/flightcheck hosted maker-only` for the hosted suite. The workspace
+[.mcp.json](.mcp.json) registers **FlightCheckService** against the commercial
+production endpoint. No server URL, Python bridge or separate registration
+is needed. Use **MCP: List Servers** to check the connection. When prompted,
+approve the server and sign in with the selected maker account. Access depends
+on the service rollout and your organization's permissions.
+
+The service checks the selected agent and returns findings in chat. A Dev
+agent does not change the service endpoint. If the service is unavailable,
+the assessment stops rather than retrying on another server or in Python.
+The hosted suite does not cover every check in the full report.
+
+**Setup or a setup diagnostic?** After attaching an agent, `/setup` uses
+Python to check agent access (`DA-AGENT-001`) and authored content
+(`DA-CONTENT-001`). It needs fresh reports for that agent to record readiness.
+To inspect just those checks through the service, run
+`/flightcheck hosted DA-AGENT-001 DA-CONTENT-001`. The hosted `setup`
+scenario covers a broader set of checks. Neither diagnostic updates Setup.
+
+**Full or local reports:** Run `/flightcheck` and choose a scope in Copilot
+Chat, or run the full command directly from this solution's directory:
 
 ```bash
 cd solutions/ess-maker-skills
 python scripts/flightcheck/cli.py --scope full
 ```
 
-Chat and standalone runs use the same checks for the same selected agent and
+Local chat and standalone runs use the same checks for the same selected agent and
 scope. Both save a browser report (`report.html`) and detailed results
 (`results.json`). The terminal prints the full path to each saved file.
 
@@ -402,8 +424,9 @@ information for administrators and support. FlightCheck does not publish the
 agent, execute employee tasks, or certify production readiness. Local-file
 checks do not prove that the deployed agent has the same content.
 
-For a focused Workday litmus, use `/flightcheck WD-RUN-001` or
-`/flightcheck wd litmus test`, or run the CLI from the maker-kit directory:
+For a focused Workday history check in chat, use `/flightcheck WD-RUN-001`.
+For the local litmus report, explicitly request the local runner or run the
+CLI from the maker-kit directory:
 
 ```powershell
 python scripts/flightcheck/cli.py --checkpoint WD-RUN-001
@@ -568,6 +591,14 @@ procedure, the [HR](src/skills/connect/servicenow-da-hrsd/SKILL.md) and
 The repository also includes [Workday](src/mcp/workday/) and
 [ServiceNow](src/mcp/servicenow/) MCP tools for separate development tasks.
 These are not required by the guided DA Workday connection.
+
+**Local FlightCheck service development only:** In a private development
+checkout, change only `mcpServers.FlightCheckService.url` in
+[.mcp.json](.mcp.json) to your local WeveNova HTTPS endpoint ending in
+`/weveb2/mcp/flightCheck`. Restart **FlightCheckService** from
+**MCP: List Servers** and verify the address before signing in. Restore the
+production URL and restart the server when finished. Never commit the override
+or add a second server. Selecting `local` in FlightCheck runs Python instead.
 
 ### Planner and WorkIQ MCP Servers
 

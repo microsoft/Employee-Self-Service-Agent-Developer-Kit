@@ -446,9 +446,10 @@ After canonical DA setup is complete:
   stop at their explicit routing boundary;
 - `/backup-template-configs` and `/restore-template-configs` are no longer
   supported because they belonged to the retired Dataverse-based agent model;
-- `/flightcheck` and standalone FlightCheck use the same selected-agent
-  read-only DA diagnostics. Offer full checks and explicit local-only checks;
-  do not require all connection/setup checks to pass before diagnosing them.
+- `/flightcheck` supports hosted maker diagnostics and the same read-only
+  full and local-only scopes as standalone FlightCheck. Follow the shared
+  skill's routing before execution. Do not require all connection/setup
+  checks to pass before diagnosing them.
 
 Do not infer availability from a missing Dataverse endpoint and do not add
 capability fields to setup state.

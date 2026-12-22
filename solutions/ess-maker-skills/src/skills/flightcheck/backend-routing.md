@@ -56,9 +56,11 @@ hosted catalog. Do not infer an empty selection from missing information.
 Distinguish a **maker diagnostic** from a **legacy assessment** before routing.
 A direct request for all maker checks, a service scenario such as "run FlightCheck
 for setup", a suite, or specific maker check IDs asks for an inline diagnostic.
-It does not ask Setup to run or certify its maintenance batch. A local CLI
-scope/profile, a request for the legacy aggregate verdict or a caller requiring
+It does not ask Setup to run or certify its maintenance batch. A directed
+request for a local scope/profile, a legacy report or a caller requiring
 maintenance files or compact evidence retains its entire legacy contract.
+An unqualified `/flightcheck` keeps the existing scope picker. Do not narrow
+the full assessment to the hosted maker suite.
 If the distinction changes the requested assertion and is unclear, clarify it
 before executing. Never infer a legacy workflow just from a shared check ID.
 
@@ -73,12 +75,14 @@ context already needed for this invocation. The optional setting is:
 
 | Mode | Direct maker diagnostic | Legacy assessment with a contract gap |
 | --- | --- | --- |
-| Absent | `local` | `local` |
+| Absent | `hosted` | `local` |
 | `local` | `local` | `local` |
 | `auto` | `hosted` | `local` |
 | `hosted` | `hosted` | `blocked` |
 
-`local` uses the Python runner without contacting the hosted service.
+An absent setting means `auto`. A direct maker diagnostic such as
+`/flightcheck DA-AUTH-001` uses the workspace's `FlightCheckService`.
+`local` uses the Python runner, not a local WeveNova server.
 `hosted` uses the service catalog and authenticated host tools. `blocked`
 leaves the request unverified without executing either backend. A legacy
 assessment in `auto` can use hosted only when the complete coverage and
@@ -113,8 +117,10 @@ context. The shared hosted workflow requires neither a workspace nor Python.
    A hosted-only caller requiring an unimplemented result contract is blocked,
    not rerouted; return without executing checks.
 3. For a hosted candidate, validate one exact DA target as described below.
-   Discover the configured FlightCheck tools and call
-   `flightcheck_catalog`. Use the actual tool schema; do not invent a service
+   In ADK use only the [workspace FlightCheckService](../../../.mcp.json).
+   Discover its tools and call `flightcheck_catalog`. Keep that server for
+   planning, execution and rechecks. Never select a different server by a
+   matching tool name. Use the actual tool schema; do not invent a service
    address, attach credentials, or start a Python bridge. Native MCP is
    implemented in the backend; an approved host REST adapter may expose the
    same operations. Missing tools, sign-in errors, catalog failures, and invalid
@@ -136,10 +142,9 @@ context. The shared hosted workflow requires neither a workspace nor Python.
    hosted, catalog version in the current assessment. Only then execute.
    A plan must agree with the admitted selection and dependency closure.
 
-Backend data acquisition, including
-local development fixtures, is a WeveNova concern, not an ADK admission check.
-Use the configured host tools without inspecting backend mock settings or
-requiring a new checked-in MCP registration. Preserve any simulation declared
+Backend data acquisition, including development fixtures, is a WeveNova
+concern. Use the configured host tools without inspecting backend mock
+settings. Preserve any simulation declared
 by the response, but do not reject hosted diagnostics merely because they are
 simulated. Missing configured tools remain an explicit host error.
 

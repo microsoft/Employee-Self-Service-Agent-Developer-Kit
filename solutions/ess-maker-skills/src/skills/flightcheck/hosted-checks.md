@@ -122,12 +122,17 @@ and manual runtime checks, are not implied by a successful hosted suite.
 
 ### B4 - Use the host's configured MCP
 
-Use the existing trusted host configuration if present. For a commercial
-WeveNova deployment, the opt-in [FlightCheck descriptor](../../mcp/flightcheck/mcp.server.json)
-defines a native HTTP server. In VS Code, add its `server` object under
-`servers.FlightCheck` in the workspace MCP configuration and start that server.
-This requires no Python bridge. Do not overwrite an existing local endpoint or
-configure a server as part of running a check.
+Open `solutions/ess-maker-skills` in VS Code. The workspace
+[.mcp.json](../../../.mcp.json) registers `FlightCheckService` at the commercial
+production endpoint. Use **MCP: List Servers** to check the registration and
+start or authenticate the server if prompted. No Python bridge or second
+registration in `.vscode/mcp.json` is needed.
+
+The agent's Dev realm, its Power Platform ring, a missing tool or a failed
+call never selects a development server. Only an explicit
+[developer setup](../../../README.md#developer-integration-tools) may use a
+developer-supplied endpoint in a private checkout. Never
+rewrite the registration during an assessment or fall back to another host.
 
 Sign in through VS Code with the selected maker account and delegated
 `EmployeeSelfService.Configuration.Read`. The separate ESS ADK app identity

@@ -88,7 +88,7 @@ def test_skill_routes_one_assessment_before_running_python_or_mcp():
         routing,
         "Mode | Direct maker diagnostic | Legacy assessment with a contract gap",
     ) == {
-        "Absent": ["local", "local"],
+        "Absent": ["hosted", "local"],
         "local": ["local", "local"],
         "auto": ["hosted", "local"],
         "hosted": ["hosted", "blocked"],
@@ -246,7 +246,13 @@ def test_connect_keeps_the_full_phase_and_invocation_bound_output():
 
 def test_mcp_examples_bind_the_target_selector_and_declared_inputs(hosted_examples):
     hosted = _read("hosted.md")
-    assert _table(hosted, "Tool") == {
+    workspace = SKILLS.parents[1]
+    registration = json.loads((workspace / ".mcp.json").read_text(encoding="utf-8"))
+    tools = _table(hosted, "Tool")
+    assert (
+        set(registration["mcpServers"]["FlightCheckService"]["tools"]) == tools.keys()
+    )
+    assert tools == {
         "flightcheck_catalog": ["{}", "GET /api/beta/flightcheck/catalog"],
         "flightcheck_plan": ['{"request": { ... }}', "POST /api/beta/flightcheck/plan"],
         "flightcheck_run": ['{"request": { ... }}', "POST /api/beta/flightcheck/run"],
