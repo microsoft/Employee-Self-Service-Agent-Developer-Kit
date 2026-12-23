@@ -272,6 +272,48 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
         preflight.prepare_connections_package(tmp_path, token_provider=_forbidden, installer=_forbidden)
 
 
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+def test_first_start_mode_inspection_precedes_briefing_without_advancing_preflight(
+    tmp_path, monkeypatch, capsys, mode,
+):
+    import workday_connect as controller
+
+    _write_foundation(tmp_path)
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    before = copy.deepcopy(store.load()["phases"])
+    monkeypatch.setattr(preflight, "read_dev_template_mode", lambda *_a, **_kw: _observe(mode))
+    monkeypatch.setattr(preflight, "resolve_target", _forbidden)
+    monkeypatch.setattr(preflight, "check_prerequisites", _forbidden)
+    monkeypatch.setattr(controller, "_ensure_migration_baseline", _forbidden)
+    monkeypatch.setattr(controller, "_run_profile_gate", _forbidden)
+    monkeypatch.setattr(controller.sys, "argv", [
+        "workday_connect.py", "--root", str(tmp_path), "preflight", "--template-mode-only",
+    ])
+    controller.main()
+    result = json.loads(capsys.readouterr().out.split(controller.RESULT_MARKER)[1])
+    assert result["templateMode"] == mode and result["detectionOnly"]
+    assert result["status"]["nextPhaseId"] == "preflight"
+    assert not result.get("lifecycleComplete")
+    assert store.load()["phases"] == before
+    assert store.load()["scope"] == {}
+    assert store.load()["templateMode"]["mode"] == mode
+
+
+def test_first_start_guide_classifies_before_the_roadmap():
+    guide = (
+        Path(preflight.__file__).parents[1]
+        / "src" / "skills" / "connect" / "workday" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    presentation = guide.split("### Choose the presentation for the verified realm", 1)[1]
+    inspection = presentation.split("- **First Development start:**", 1)[0]
+    normalized = " ".join(inspection.split())
+    assert "no `templateMode` in status" in normalized
+    assert "before showing the opening briefing, role table, or phase question" in normalized
+    assert "preflight --template-mode-only" in inspection
+    assert "Reread `status`" in normalized
+
+
 def test_unknown_mode_stops_before_dataverse_and_preserves_saved_progress(tmp_path, monkeypatch):
     _write_foundation(tmp_path, dataverse_url=ENV_URL)
     store = WorkdayConnectStore(tmp_path)

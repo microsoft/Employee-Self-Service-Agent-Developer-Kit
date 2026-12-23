@@ -302,6 +302,24 @@ cannot be verified. Show the actual target blocker and supported recovery.
 
 ### Choose the presentation for the verified realm
 
+For a first Development start with every phase still pending and no
+`templateMode` in status, resolve the mode before showing the opening briefing,
+role table, or phase question:
+
+```powershell
+python scripts/workday_connect.py preflight --template-mode-only
+```
+
+Explain any native Microsoft sign-in before running it. This inspects only the
+selected Dev agent's live system topics and records the verified mode; it does
+not complete Preflight or perform Dataverse/package/tooling checks. Reread
+`status` and apply the mode-specific boundaries below before showing any plan.
+Do not show a roadmap, prerequisites, or completion promises for stages this
+layer does not support for the detected mode. Existing lifecycle resumes and
+promoted targets reuse their recorded topic-backed Dev mode. If an older
+flow-derived record requires refresh, use the same Dev target's Preflight
+recovery; never reclassify Test or Production or discard saved progress.
+
 Before presenting a plan or participant question, check `continuationBlocked`.
 For `templateMode: non-hybrid`, use only the shared native Preflight checks
 while that phase is unfinished; after it completes, show the returned blocker
