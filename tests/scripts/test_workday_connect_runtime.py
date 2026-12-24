@@ -400,6 +400,10 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         assert {key: store.load()["phases"][key] for key in administrators} == administrators
         planned = run("runtime-plan")
         assert planned["plan"]["templateMode"] == "non-hybrid"
+        assert planned["approvalSummary"]["agentUrl"] == (
+            "https://copilotstudio.test.microsoft.com"
+            f"/environments/{scope['environmentId']}/bots/{active_bot_id}/overview"
+        )
         assert set(planned["plan"]["connectionBindings"]) == {"workday"}
         assert planned["approvalSummary"]["actions"] == planned["plan"]["actions"]
         assert len(planned["approvalSummary"]["actions"]) == 3
@@ -529,11 +533,12 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
 
 
 @pytest.mark.parametrize("dataverse_present", [False, True])
+@pytest.mark.parametrize("ring", ["prod", "preprod", "test"])
 @responses.activate
-def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monkeypatch, dataverse_present):
+def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monkeypatch, dataverse_present, ring):
     from workday_connect_model import plan_hash
 
-    state = _native_connection_state()
+    state = _native_connection_state(ring)
     state["phases"]["connections"]["evidence"] = [{
         "action": "physical-connections-verified",
         "connectionIds": {"workday": WORKDAY_CONNECTION},
@@ -541,7 +546,12 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
     if dataverse_present:
         state["scope"].update(dataverseUrl="https://unused.crm.dynamics.com", packageFlavor="runtime")
     monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_kw: _api_token())
-    responses.add(**native.list_connections(items=_connections()["value"]))
+    response = native.list_connections(items=_connections()["value"])
+    response["url"] = response["url"].replace(
+        native.MOCK_CONNECTIVITY_BASE,
+        f"https://api.{'' if ring == 'prod' else ring + '.'}powerplatform.com",
+    )
+    responses.add(**response)
     def forbidden(*_a, **_kw):
         pytest.fail("Native Runtime must not use Dataverse or flow tooling")
     dependencies = {
@@ -554,6 +564,10 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
         "targetRealm": "Development",
         "environmentId": state["scope"]["environmentId"],
         "agentName": "ESS HR agent",
+        "agentUrl": (
+            f"https://copilotstudio{'' if ring == 'prod' else '.' + ring}.microsoft.com"
+            f"/environments/{state['scope']['environmentId']}/bots/{BOT_ID}/overview"
+        ),
         "connections": ["Workday"],
         "actions": [
             "Confirm the selected Workday connection in the agent's Connection Settings",
@@ -561,7 +575,10 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
             "Reread and verify the selected agent's topic wiring",
         ],
     }
-    summary = json.dumps(preview["approvalSummary"])
+    summary = json.dumps({
+        key: value for key, value in preview["approvalSummary"].items()
+        if key != "agentUrl"
+    })
     assert not any(value in summary for value in (WORKDAY_CONNECTION, DATAVERSE_CONNECTION, BOT_ID))
     actions = " ".join(preview["approvalSummary"]["actions"]).casefold()
     assert not any(value in actions for value in ("dataverse", "flow", "package", "parameter sharing"))
@@ -584,7 +601,7 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
     responses.reset()
     changed = _connections()["value"]
     changed[0]["name"] = "another-workday"
-    responses.add(**native.list_connections(items=changed))
+    responses.add(**{**native.list_connections(items=changed), "url": response["url"]})
     with pytest.raises(runtime.WorkdayConnectRuntimeError, match="recorded|selected|connection"):
         runtime.run_runtime_operation(
             state, apply=True, approved_hash=approved, verifier=verify, **dependencies,
