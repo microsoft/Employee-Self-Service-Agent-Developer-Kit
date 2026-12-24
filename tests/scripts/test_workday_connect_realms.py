@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 
 DEV_ENVIRONMENT_ID = "00000000-0000-4000-8000-000000001111"
@@ -136,6 +137,64 @@ def test_discovers_exact_promoted_target() -> None:
         agent_id=TEST_AGENT_ID,
         commit_sha="abc123",
     )
+
+
+@pytest.mark.parametrize("realm,realm_value", [("test", 1), ("prod", 2)])
+@pytest.mark.parametrize("unused_url", [None, "unused-invalid-dataverse-address"])
+def test_native_promotion_reuses_dev_mode_without_dataverse_or_target_topic_classification(
+    tmp_path, monkeypatch, realm, realm_value, unused_url,
+):
+    import workday_connect_mode as modes
+    import workday_connect_realms as realms
+    from workday_connect_store import WorkdayConnectStore
+
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    _record_dev(store)
+    store.merge_section("operators", {"powerPlatformMaker": {"username": "maker@example.com"}})
+    mode = {
+        "mode": "non-hybrid", "topicSchemas": workday_mode_topics(SCHEMA_NAME), "realm": "dev",
+        "agentId": DEV_AGENT_ID, "schemaName": SCHEMA_NAME,
+        "environmentId": DEV_ENVIRONMENT_ID, "tenantId": TENANT_ID,
+        "ring": "test", "makerUsername": "maker@example.com",
+    }
+    store.record_template_mode(mode)
+    (tmp_path / ".local" / "config.json").write_text(json.dumps({
+        "ring": "test", "environmentId": DEV_ENVIRONMENT_ID,
+    }), encoding="utf-8")
+    source = FakeClient(realms={
+        "routeRealm": 0, "siblingRealms": [{"realm": realm_value, "botId": TEST_AGENT_ID}],
+    })
+    target = FakeClient()
+    target._configuration.update(
+        realm=realm_value, schemaName=f"{SCHEMA_NAME}_{realm}",
+        flows={"unused-target-flow": {}},
+    )
+    clients = iter((source, target, source, target, source, target))
+    dependencies = {
+        "authenticator": lambda *_a, **_kw: ("token", TENANT_ID),
+        "client_factory": lambda *_a, **_kw: next(clients),
+        "environment_loader": lambda *_a, **_kw: [{
+            "id": TEST_ENVIRONMENT_ID, "displayName": "Promoted ESS", "instanceUrl": unused_url,
+        }],
+    }
+    monkeypatch.setattr(modes, "classify_dev_topics", lambda *_a, **_kw: pytest.fail(
+        "Promotion must reuse the recorded Dev mode, not classify flows.",
+    ))
+    result = realms.discover_and_record_realm_target(
+        tmp_path, store, realm=realm, environment_id=TEST_ENVIRONMENT_ID, **dependencies,
+    )
+    assert result["realm"] == realm
+    assert store.load()["scope"]["dataverseUrl"] == ""
+    assert store.load()["templateMode"] == mode
+    store.require_supported_template_mode(phase_id="maker-validation")
+    before = store.load()
+    assert realms.revalidate_active_realm_target(tmp_path, store, **dependencies)["revalidated"]
+    assert store.load() == before
+    target._configuration["commitSha"] = "new-deployment"
+    with pytest.raises(realms.WorkdayConnectRealmError, match="commitSha"):
+        realms.revalidate_active_realm_target(tmp_path, store, **dependencies)
+    assert store.load() == before
 
 
 @pytest.mark.parametrize("realm,realm_value", [("test", 1), ("prod", 2)])

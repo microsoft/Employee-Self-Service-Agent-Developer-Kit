@@ -1273,6 +1273,23 @@ def _record_validation(
             "outcome": evidence["outcome"],
         }
         blocker = phase.get("blocker")
+        previous = _action_evidence(
+            {"phases": {"maker-validation": phase}}, "maker-validation", "maker-smoke-test",
+        )
+        if (
+            previous
+            and previous.get("authorizationRetestOutcome") == "verified-after-remediation"
+            and not (isinstance(blocker, Mapping) and blocker.get("remediationId") == "WD-E2E-006")
+        ):
+            if not previous.get("scenarioName") or not previous.get("authorizationRemediationDomain"):
+                raise WorkdayConnectContractError(
+                    "Recorded maker authorization remediation evidence is incomplete."
+                )
+            blocker = {
+                "remediationId": "WD-E2E-006",
+                "scenarioName": previous["scenarioName"],
+                "affectedDomain": previous["authorizationRemediationDomain"],
+            }
         if (
             isinstance(blocker, Mapping)
             and blocker.get("remediationId") == "WD-E2E-006"

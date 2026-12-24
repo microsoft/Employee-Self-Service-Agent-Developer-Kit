@@ -372,6 +372,24 @@ def test_role_availability_is_state_aware_at_phase_boundary() -> None:
     assert "different\npeople" in skill
 
 
+def test_non_hybrid_question_override_is_limited_to_connections() -> None:
+    skill = (_WORKDAY_DA / "SKILL.md").read_text(encoding="utf-8")
+    connections = skill.split(
+        'Only when `nextPhaseId` is `connections` and `templateMode` is `non-hybrid`,',
+        1,
+    )[1].split("When `nextPhaseId` is `maker-validation`", 1)[0]
+    normalized = " ".join(connections.split())
+
+    assert "replace only the **Connections access** question below" in normalized
+    assert (
+        "Do not apply this replacement to Preflight, Runtime, administrator, "
+        "or Maker validation questions."
+    ) in normalized
+    assert "package-installation question remains unchanged for hybrid." in normalized
+    assert '"header": "Connections access"' in connections
+    assert '"header": "Required access"' not in connections
+
+
 def test_native_connections_question_only_removes_package_clause() -> None:
     skill = (_WORKDAY_DA / "SKILL.md").read_text(encoding="utf-8")
     form = next(
@@ -449,6 +467,19 @@ def test_runtime_navigation_preserves_main_without_link_resolution_gate() -> Non
     assert "switch accounts or use a separate browser profile" in normalized
     assert "report the missing link" not in normalized
     assert "If the URL cannot be resolved" not in normalized
+
+
+def test_native_test_pane_keeps_the_shared_scenario_and_question() -> None:
+    validation = (_WORKDAY_DA / "verify-connection.md").read_text(encoding="utf-8")
+    walkthrough = validation.split("## Test Workday", 1)[1].split(
+        "Use `vscode_askQuestions`:", 1,
+    )[0]
+    normalized = " ".join(walkthrough.split())
+    assert (
+        "Ask a supported, read-only Workday question, such as checking your vacation balance."
+    ) in normalized
+    assert "non-hybrid" not in walkthrough
+    assert "rather than" not in walkthrough
 
 
 def test_entra_waiting_boundary_follows_guided_handoff() -> None:

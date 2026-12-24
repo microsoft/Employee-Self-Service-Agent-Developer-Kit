@@ -1657,11 +1657,11 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         ]
     if non_hybrid and phase_id == Phase.RUNTIME.value:
         what_happens[1] = (
-            "Bind connections, configure employee context, "
-            "and enable the Workday topics."
+            "Verify the Workday connection and inherited Workday topics and employee-context "
+            "wiring read-only, without editing promoted content."
+            if state.get("activeTargetRealm") in {"test", "prod"} else
+            "Bind connections, configure employee context, and enable the Workday topics."
         )
-    if non_hybrid and phase_id == Phase.MAKER_VALIDATION.value:
-        what_happens = ["Non-hybrid maker validation is not yet available in this build."]
     if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
         what_happens = [
             "Refresh the saved Dataverse address for the same Development target and maker.",

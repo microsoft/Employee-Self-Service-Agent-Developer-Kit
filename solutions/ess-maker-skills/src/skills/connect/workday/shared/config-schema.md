@@ -60,9 +60,12 @@ or create a Markdown state mirror.
   observed under the selected Dev agent schema. Unknown observations contain
   `topicSchemas: null` and an
   explicit `reason`; they never clear a prerequisite by default.
+  A known non-hybrid observation may also carry `reason` when saved hybrid
+  progress cannot be migrated. This blocks continuation and historical Ready
+  reporting while preserving the original phase evidence.
   Store no configuration response, flow bindings, connection values, or tokens.
-  This metadata is outside `scope`, target snapshots, and existing readiness
-  fingerprints so observing an unchanged hybrid template does not invalidate
+  This metadata is outside `scope` and target snapshots. Existing hybrid
+  readiness fingerprints exclude it so observing an unchanged hybrid template does not invalidate
   approved plans, completed phases, profile evidence, resume, or Ready state.
   Dev identity changes discard the observation; a saved hybrid observation
   cannot authorize a different Dev target. Test/Prod retain the Dev source
@@ -88,7 +91,12 @@ or create a Markdown state mirror.
   `parameterSharingOutcome` field or parameter-sharing confirmation. The
   shared action IDs and lifecycle pipeline remain unchanged. Runtime completes
   only after native topic/wiring readback and the native post-agent-wiring
-  profile. Maker validation remains blocked for non-hybrid.
+  profile. Maker validation reuses the same Test pane evidence, failure/retry
+  handling, and completion command. Native final readiness freshly verifies
+  the selected Workday connection and applicable native/administrator checks;
+  it does not synthesize package, Dataverse, or flow profile successes.
+  Non-hybrid readiness fingerprints include the Dev mode, saved Dev scope,
+  and active target deployment identity to reject stale evidence.
 - `activeTargetRealm` selects the DEV, TEST, or PROD lifecycle projected into
   the top-level `scope`, `operators`, `lifecycle`, `phases`, and `status`
   fields for backward-compatible controller operations.
@@ -96,7 +104,8 @@ or create a Markdown state mirror.
   status, environment, operator, lifecycle, phase, and evidence snapshots.
   TEST and PROD remain `null` until controller-owned AgentBuilder discovery
   proves the promoted sibling, ALM family, supported schema, deployed commit,
-  tenant, and exact environment ID-to-Dataverse URL mapping.
+  tenant, and exact environment. Hybrid also requires the exact environment
+  ID-to-Dataverse URL mapping; non-hybrid permits an empty `environmentUrl`.
   Product validation requires a supported Dev source. The promoted schema must
   be that canonical schema or the same schema with the exact requested `_test`
   or `_prod` suffix; arbitrary prefix matches and another realm's suffix are

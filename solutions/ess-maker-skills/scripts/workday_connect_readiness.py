@@ -11,7 +11,8 @@ from workday_connect_flightcheck import (
     WorkdayConnectFlightCheckError,
     run_profile,
 )
-from workday_connect_readiness_policy import PROFILE_POLICIES
+from workday_connect_readiness_policy import PROFILE_POLICIES, profile_policy, required_profiles
+from workday_connect_mode import is_non_hybrid
 from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
 
 
@@ -24,7 +25,7 @@ def run_profile_gate(
     *,
     profile_runner: ProfileRunner = run_profile,
 ) -> dict[str, Any]:
-    policy = PROFILE_POLICIES[profile_name]
+    policy = profile_policy(profile_name, store.load())
     try:
         summary = profile_runner(
             store.workspace_root,
@@ -70,8 +71,9 @@ def derived_profile_summary(
     profile_name: str,
     *,
     migration_baseline: bool,
+    state: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    policy = PROFILE_POLICIES[profile_name]
+    policy = profile_policy(profile_name, state or {})
 
     def belongs(checkpoint_id: str) -> bool:
         return checkpoint_id in policy.checkpoints or any(
@@ -104,6 +106,16 @@ def run_final_readiness(
     *,
     profile_runner: ProfileRunner = run_profile,
 ) -> dict[str, Any]:
+    state = store.load()
+    if is_non_hybrid(state):
+        from workday_connect_realms import revalidate_active_realm_target
+        from workday_connect_runtime import verify_physical_connections, configured_connection_api_version
+
+        store.require_supported_template_mode(phase_id="maker-validation")
+        revalidate_active_realm_target(store.workspace_root, store)
+        verify_physical_connections(
+            state, api_version=configured_connection_api_version(store.workspace_root),
+        )
     final_summary = run_profile_gate(
         store,
         "workday-da:final",
@@ -112,12 +124,15 @@ def run_final_readiness(
     for profile_name, policy in PROFILE_POLICIES.items():
         if profile_name == "workday-da:final":
             continue
+        if is_non_hybrid(state) and profile_name not in required_profiles(state, policy.phase_id):
+            continue
         store.record_validation_profile(
             policy.phase_id,
             derived_profile_summary(
                 final_summary,
                 profile_name,
                 migration_baseline=False,
+                state=state,
             ),
         )
     migration = store.load().get("migration") or {}
@@ -160,6 +175,7 @@ def ensure_migration_baseline(
                     ("workday-da:post-agent-wiring", "runtime"),
                 )
                 if state["phases"][phase_id]["status"] == "complete"
+                and (not is_non_hybrid(state) or profile_name in required_profiles(state, phase_id))
             )
             if not profile_names:
                 store.complete_flightcheck_migration()

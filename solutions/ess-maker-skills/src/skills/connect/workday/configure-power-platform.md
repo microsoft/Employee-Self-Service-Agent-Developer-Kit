@@ -529,8 +529,9 @@ preview/push, custom-content preservation, live readback, and maker
 confirmation remain required. Non-hybrid final Runtime verification runs
 only the native post-agent-wiring checks, including a live User Context
 redirect readback; it does not run Dataverse/package/flow readiness profiles.
-After Runtime completes, stop at the non-hybrid Maker validation boundary.
-Do not report Connect as Ready or run a flow invoker.
+After Runtime completes, continue to `verify-connection.md` for Maker
+validation and native final readiness. Do not report Connect as Ready before
+those pass, or run a flow invoker.
 
 The current non-hybrid template uses `WorkdaySystemReadSOAPExecution` and
 `WorkdaySystemWriteSOAPExecution` instead of the hybrid Common/REST execution

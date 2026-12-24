@@ -793,12 +793,16 @@ def run_preflight(
             )
         )
         if legacy_progress:
-            state_store.record_template_mode(mode_evidence)
-            error = WorkdayConnectPreflightError(
+            message = (
                 "The Dev template is non-hybrid, but this lifecycle already has "
                 "hybrid progress. That progress was preserved; this build cannot "
                 "migrate it to a non-hybrid lifecycle."
             )
+            state_store.record_template_mode({
+                **mode_evidence,
+                "reason": message,
+            })
+            error = WorkdayConnectPreflightError(message)
             error.suppress_blocker_persistence = True
             raise error
     if template_mode_only:
