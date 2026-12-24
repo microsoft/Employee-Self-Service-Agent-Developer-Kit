@@ -105,6 +105,15 @@ The controller marks the guided lifecycle complete immediately. Do not wait
 for Power Automate run-history evidence, run a separate runtime-correlation
 step, or ask the maker or employee to repeat a successful scenario.
 
+Final readiness uses the mode established from the selected Dev agent's live system topics.
+For non-hybrid, it freshly verifies the selected Workday connection and applicable
+agent access, content, topic activation, wiring, binding confirmation, and
+administrator evidence. Dataverse, package, flow, delegated-authorization, and
+parameter-sharing checks are not applicable; do not report them as verified.
+Hybrid retains its existing final readiness checks. For Test and Production,
+verify the promoted identity and deployment relationship, not target flow-based
+mode detection. Neither readiness nor this test publishes or promotes the agent.
+
 ## Finish the current Workday connection
 
 After the controller returns `lifecycleComplete: true`, render its

@@ -104,7 +104,9 @@ def _native_connection_state(ring="test"):
     state["scope"].update(dataverseUrl="", packageFlavor=None)
     state["scope"]["agent"]["schemaName"] = "gptagent_copilotforemployeeselfservicehr"
     state["templateMode"] = {
-        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "mode": "non-hybrid",
+        "topicSchemas": native.workday_mode_topics(state["scope"]["agent"]["schemaName"]),
+        "realm": "dev",
         "agentId": BOT_ID, "schemaName": state["scope"]["agent"]["schemaName"],
         "environmentId": native.MOCK_ENV_ID, "tenantId": TENANT_ID,
         "ring": ring, "makerUsername": "maker@contoso.com",
@@ -198,7 +200,17 @@ def test_non_hybrid_runtime_summary_never_promises_hybrid_flow_operations(realm)
     summary = next_phase_summary(state)
     assert summary["id"] == "runtime"
     assert summary["whatHappens"][0] == "Preview and approve the exact Workday runtime changes."
-    assert "enable the Workday topics" in summary["whatHappens"][1]
+    if realm == "dev":
+        assert summary["whatHappens"][1] == (
+            "Bind connections, configure employee context, and enable the Workday topics."
+        )
+    else:
+        assert "read-only" in summary["whatHappens"][1]
+        assert "without editing promoted content" in summary["whatHappens"][1]
+        assert "enable" not in summary["whatHappens"][1]
+    assert summary["whatHappens"][2] == (
+        "Reread the agent and preserve any remaining blocker for safe resume."
+    )
     assert "flow" not in " ".join(summary["whatHappens"]).casefold()
 
 
@@ -214,13 +226,15 @@ def test_non_hybrid_rejects_dataverse_selection_and_unapproved_runtime_without_d
         )
 
 
-@pytest.mark.parametrize("non_hybrid,installed,dataverse_present", [
-    (False, True, True), (False, False, True),
-    (True, False, False), (True, True, True),
+@pytest.mark.parametrize("non_hybrid,installed,dataverse_present,realm", [
+    (False, True, True, "dev"), (False, False, True, "dev"),
+    (True, False, False, "dev"), (True, True, True, "dev"),
+    (True, False, False, "test"), (True, True, True, "test"),
+    (True, False, False, "prod"), (True, True, True, "prod"),
 ])
 @responses.activate
 def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection(
-    tmp_path, monkeypatch, capsys, non_hybrid, installed, dataverse_present,
+    tmp_path, monkeypatch, capsys, non_hybrid, installed, dataverse_present, realm,
 ):
     """Exercise preparation, discovery failure/retry, preview, confirm and resume."""
     import workday_connect as controller
@@ -235,7 +249,10 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
     if dataverse_present:
         scope.update(dataverseUrl="https://org.crm.dynamics.com", packageFlavor="runtime")
     if not non_hybrid:
-        state["templateMode"].update(mode="hybrid", flowCount=1)
+        state["templateMode"].update(
+            mode="hybrid",
+            topicSchemas=native.workday_mode_topics(state["scope"]["agent"]["schemaName"], "hybrid"),
+        )
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
     store.merge_section("scope", scope)
@@ -255,6 +272,24 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         "restBaseUrl": "https://example.workday.com/ccx/api",
     })
     store.record_template_mode(state["templateMode"])
+    if realm != "dev":
+        from workday_connect_model import TARGET_IDENTITY_FIELDS
+        import workday_connect_realms as realms
+
+        identity = dict.fromkeys(TARGET_IDENTITY_FIELDS, "")
+        identity.update({
+            "environmentId": scope["environmentId"], "environmentUrl": scope["dataverseUrl"],
+            "tenantId": TENANT_ID, "agentId": "66666666-6666-6666-6666-666666666666",
+            "sourceAgentId": BOT_ID, "agentSchemaName": f'{scope["agent"]["schemaName"]}_{realm}',
+            "agentSlug": "ess-hr", "almFamilyId": "family", "commitSha": "deployed",
+        })
+        store.record_target_discovery(realm, identity, ring=scope["ring"])
+        store.activate_target(realm)
+        scope = store.load()["scope"]
+        monkeypatch.setattr(realms, "_discover_promoted_realm_identity", lambda *_a, **_kw: (
+            deepcopy(identity), scope["ring"],
+        ))
+    active_bot_id = scope["agent"]["botId"]
     for phase in ("preflight", "entra", "workday-admin"):
         _complete_phase(store, phase, set(PHASE_REQUIRED_ACTIONS[phase]))
     administrators = deepcopy({key: store.load()["phases"][key] for key in ("entra", "workday-admin")})
@@ -366,6 +401,15 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         planned = run("runtime-plan")
         assert planned["plan"]["templateMode"] == "non-hybrid"
         assert set(planned["plan"]["connectionBindings"]) == {"workday"}
+        assert planned["approvalSummary"]["actions"] == planned["plan"]["actions"]
+        assert len(planned["approvalSummary"]["actions"]) == 3
+        reviewed = " ".join(planned["approvalSummary"]["actions"])
+        if realm == "dev":
+            assert "Enable the Workday topics" in reviewed
+        else:
+            assert "without changing promoted content" in reviewed
+            assert "Enable" not in reviewed
+            assert "configure employee context" not in reviewed
         plan_file = tmp_path / "runtime-plan.json"
         plan_file.write_text(json.dumps(planned["plan"]), encoding="utf-8")
         approval = run("runtime-approve", "--plan-file", str(plan_file))
@@ -374,7 +418,7 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         assert not applied.get("applied")
         assert store.load()["phases"]["runtime"]["status"] != "complete"
         live_evidence = {
-            "environmentId": scope["environmentId"], "botId": BOT_ID,
+            "environmentId": scope["environmentId"], "botId": active_bot_id,
             "makerUsername": "maker@contoso.com",
             "workdayTopics": {
                 "expected": 2, "verified": 2, "active": 2, "blockingDiagnostics": [],
@@ -389,7 +433,7 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         run("record-runtime-template-wiring")
         attachment = tmp_path / "native-attachment.json"
         attachment.write_text(json.dumps({
-            "outcome": "maker-confirmed", "botId": BOT_ID,
+            "outcome": "maker-confirmed", "botId": active_bot_id,
             "connectionId": replacement_id,
         }), encoding="utf-8")
         bound = run("record-agent-binding", "--attachment-file", str(attachment))
@@ -404,10 +448,84 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
             record = next(row for row in final["phases"]["runtime"]["evidence"] if row["action"] == action)
             assert record["outcome"] == "not-applicable" and not record["required"]
         assert bound["status"]["nextPhaseId"] == "maker-validation"
-        assert bound["status"]["continuationBlocked"]
+        assert not bound["status"]["continuationBlocked"]
         assert bound["status"]["status"] != "ready"
         assert {key: final["phases"][key] for key in administrators} == administrators
         assert package_calls == []
+
+        from workday_connect_readiness import run_final_readiness
+        from workday_connect_flightcheck import evaluate_contract, effective_validation_state
+        from tests.scripts.test_workday_connect_flightcheck import _contract
+        final_profiles = []
+
+        def final_runner(_root, state, profile):
+            final_profiles.append(profile)
+            state = effective_validation_state(_root, state)
+            return evaluate_contract(_contract(profile=profile, state=state), state, profile)
+
+        monkeypatch.setattr(controller, "_run_final_readiness", lambda current: run_final_readiness(
+            current, profile_runner=final_runner,
+        ))
+        failure = tmp_path / "maker-remediation.json"
+        failure.write_text(json.dumps({
+            "remediationId": "WD-E2E-006", "scenarioName": "Employee ID",
+            "affectedDomain": "Worker Data", "timestamp": "2026-06-01T10:00:00Z",
+        }), encoding="utf-8")
+        run("record-validation-failure", "--evidence-file", str(failure))
+        maker = tmp_path / "maker-validation.json"
+        maker.write_text(json.dumps({
+            "testUserCategory": "maker", "scenarioName": "Another scenario",
+            "timestamp": "2026-06-01T10:01:00Z", "outcome": "passed",
+        }), encoding="utf-8")
+        with pytest.raises(SystemExit):
+            run("record-validation", "--evidence-file", str(maker))
+        assert "same named scenario" in capsys.readouterr().err
+        maker.write_text(json.dumps({
+            "testUserCategory": "maker", "scenarioName": "Employee ID",
+            "timestamp": "2026-06-01T10:01:00Z", "outcome": "passed",
+        }), encoding="utf-8")
+        responses.add(**native.list_connections(items=missing))
+        with pytest.raises(SystemExit):
+            run("record-validation", "--evidence-file", str(maker))
+        assert store.load()["status"] != "ready"
+        assert not final_profiles
+        responses.add(**native.list_connections(items=connections))
+        completed = run("record-validation", "--evidence-file", str(maker))
+        assert completed["lifecycleComplete"]
+        assert completed["activeTargetRealm"] == realm
+        assert completed["status"]["status"] == "ready"
+        assert final_profiles == ["workday-da:final"]
+        for phase, before in administrators.items():
+            for field in ("administrator", "evidence", "completedActions"):
+                assert store.load()["phases"][phase][field] == before[field]
+        assert set(store.load()["phases"]["runtime"]["validationProfiles"]) == {"workday-da:post-agent-wiring"}
+        assert not store.load()["phases"]["connections"]["validationProfiles"]
+        assert set(store.load()["phases"]["maker-validation"]["validationProfiles"]) == {"workday-da:final"}
+        maker_record = next(
+            row for row in store.load()["phases"]["maker-validation"]["evidence"]
+            if row["action"] == "maker-smoke-test"
+        )
+        assert maker_record["authorizationRemediationDomain"] == "Worker Data"
+        assert maker_record["authorizationRetestOutcome"] == "verified-after-remediation"
+        replay = run("record-validation", "--evidence-file", str(maker))
+        assert replay["replayed"] and replay["lifecycleComplete"]
+        assert store.load()["templateMode"] == state["templateMode"]
+        if realm != "dev":
+            dev_progress = deepcopy(store.load()["targets"]["dev"]["phases"])
+            store.activate_target("dev")
+            assert store.load()["phases"] == dev_progress
+            store.activate_target(realm)
+            assert store.status()["status"] == "ready"
+        assert all(call.request.method == "GET" for call in responses.calls)
+        assert package_calls == []
+        disconnected = deepcopy(connections)
+        disconnected[0]["properties"]["statuses"][0]["status"] = "Disconnected"
+        responses.add(**native.list_connections(items=disconnected))
+        with pytest.raises(SystemExit):
+            run("record-validation", "--evidence-file", str(maker))
+        assert store.status()["status"] != "ready"
+        assert store.load()["phases"]["runtime"]["status"] == "complete"
+        assert store.load()["phases"]["maker-validation"]["status"] == "blocked"
 
 
 @pytest.mark.parametrize("dataverse_present", [False, True])
@@ -432,6 +550,21 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
     }
     preview = runtime.run_runtime_operation(state, apply=False, **dependencies)
     assert not ({"flows", "delegatedAuthorization"} & preview["plan"].keys())
+    assert preview["approvalSummary"] == {
+        "targetRealm": "Development",
+        "environmentId": state["scope"]["environmentId"],
+        "agentName": "ESS HR agent",
+        "connections": ["Workday"],
+        "actions": [
+            "Confirm the selected Workday connection in the agent's Connection Settings",
+            "Enable the Workday topics and configure employee context",
+            "Reread and verify the selected agent's topic wiring",
+        ],
+    }
+    summary = json.dumps(preview["approvalSummary"])
+    assert not any(value in summary for value in (WORKDAY_CONNECTION, DATAVERSE_CONNECTION, BOT_ID))
+    actions = " ".join(preview["approvalSummary"]["actions"]).casefold()
+    assert not any(value in actions for value in ("dataverse", "flow", "package", "parameter sharing"))
     approved = plan_hash(preview["plan"])
     recorded = []
     def verify(plan, value):

@@ -17,8 +17,8 @@ it is not a customer-executed phase and must not be shown as an extra step.
 
 - Support only the active native ESS HR agent recorded by `/setup`. Classic DA
   and ESS IT agents are outside this lifecycle. The controller verifies the
-  exact agent, workspace materialization, architecture, and Dataverse
-  environment during preflight.
+  exact agent, workspace materialization, architecture, and environment during
+  preflight. Dataverse organization verification applies only to hybrid.
 - Never ask for a Workday password, client secret, access token, refresh token,
   cookie, certificate private key, or certificate body in chat.
 - Explain an authentication prompt before launching it. PAC, Dataverse,
@@ -89,6 +89,10 @@ render it automatically on invocation; choose the applicable presentation
 under **Start or resume** only after resolving the target realm and status.
 
 Describe each action according to who actually performs it:
+
+The package, Dataverse, flow, delegated-authorization, and parameter-sharing
+operations in this internal table apply only to hybrid. Non-hybrid reuses the
+same phases with the applicable native operations described below.
 
 | Phase                 | What the skill can do                                                                                                                                                                                                         | What remains a user or administrator action                                                                             |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -231,7 +235,8 @@ selection when automatic proof is insufficient.
 
 Promoted-target discovery must prove the exact sibling realm, direct agent
 identity, ALM family, supported schema, deployed commit, tenant, environment,
-and Dataverse URL. It then activates an independent realm snapshot and reuses
+and, for hybrid, Dataverse URL. Non-hybrid does not require a Dataverse URL.
+It then activates an independent realm snapshot and reuses
 the verified tenant foundation. Package readiness, physical connections,
 runtime wiring, topics, and Maker validation remain target-specific and must
 be completed separately in that active realm.
@@ -302,13 +307,32 @@ cannot be verified. Show the actual target blocker and supported recovery.
 
 ### Choose the presentation for the verified realm
 
+For a first Development start with every phase still pending and no
+`templateMode` in status, resolve the mode before showing the opening briefing,
+role table, or phase question:
+
+```powershell
+python scripts/workday_connect.py preflight --template-mode-only
+```
+
+Explain any native Microsoft sign-in before running it. This reuses only the
+selected Dev agent and live system-topic inspection from Preflight, records its mode, and
+does not complete Preflight or perform Dataverse/package/tooling checks.
+Reread `status` and use that mode for the unchanged briefing and question
+sequence. If inspection fails, show the actual blocker; do not assume hybrid
+or show hybrid-only roles. Existing lifecycle resumes and promoted targets
+reuse their recorded topic-backed Dev mode instead of introducing another mode
+inspection. If status requires a fresh system-topic inspection for an older
+flow-derived record, use the same Dev target's Preflight recovery; do not
+reclassify Test or Production or discard saved progress.
+
 Before presenting a plan or participant question, check `continuationBlocked`.
 For `templateMode: non-hybrid`, use the shared native Preflight checks,
 the unchanged administrator handoffs, native-only Connections, and applicable
 native Runtime wiring. Do not present hybrid package/Dataverse/flow or
 parameter-sharing requirements.
-After Runtime completes, show the returned blocker and stop before Maker
-validation questions.
+After Runtime completes, reuse Maker validation and completion in
+`verify-connection.md`, including the existing Test pane question.
 For `templateMode: unknown`, show the native configuration blocker
 and use only the same Dev target's Preflight recovery. Historical Ready
 evidence does not override either gate. These routing rules do not alter any
@@ -342,8 +366,9 @@ configured again. Development's completed connection remains unchanged.
 Topic enabling and the refreshed-page **Confirm Workday topics** question
 belong only to Development. In Test and Production, preserve the promoted
 enabled/disabled states and use read-only verification without either topic
-activation question. Connection binding, parameter sharing, and realm-specific
-authorization remain required.
+activation question. Connection binding remains required for both modes;
+parameter sharing and realm-specific flow authorization remain required for
+hybrid templates only.
 
 If the controller instead reports a foundation blocker or an unfinished
 administrator phase, show that exact phase and required remediation for the
@@ -356,15 +381,14 @@ generic six-phase Development plan.
 On the first start of a non-ready Development lifecycle, show this readiness
 briefing only after the realm and completion decisions above:
 
-The briefing below is unchanged for hybrid. For a known non-hybrid template,
-keep the administrator rows unchanged, describe Preflight as native
-agent/environment/maker verification, and describe Connections as creating or
-reusing and verifying only the Workday connection with Environment Maker
-access. Do not show package-installation or Dataverse authorization roles.
-Describe Runtime as verifying the Workday connection, enabling Workday topics,
-and configuring employee context with Environment Maker access. Describe maker
-validation as unavailable in this build; do not promise hybrid flow operations
-or Connect completion.
+Keep the briefing below unchanged for hybrid. For verified non-hybrid, keep
+its structure, phase order, administrator rows, and remaining wording. In the
+applicable rows, remove only supported package choice, package installation,
+Microsoft Dataverse, flow activation/authorization, runtime permissions and
+connection sharing, and associated privileges. Retain the Workday connection,
+topic activation, and Environment Maker access; do not replace the table or
+add a separate native roadmap. The mode-specific stage boundaries above still
+apply.
 
 > Here's who may be needed to connect Workday to your ESS HR agent:
 >
@@ -422,6 +446,8 @@ For a resolved, non-ready lifecycle, after the applicable presentation:
 
 Do not render internal action IDs, hashes, or the full JSON state. Do not
 replace the phase explanation with only `Current phase: {title}`.
+For non-hybrid, render only the returned `whatHappens` items in this same
+format; do not invent replacement bullets for omitted Dataverse/package steps.
 
 For a non-ready lifecycle, determine the current phase's required participants
 from `nextPhaseId`:
@@ -480,11 +506,13 @@ exact `vscode_askQuestions` form before dispatching that phase:
 ]
 ```
 
-For non-hybrid only, replace the question with **Do you have Power Platform
-Environment Maker access to create or use the Workday connection in this
-environment?** Keep the header, option wording, ordering and initially unset
-selection below unchanged. The package-installation question remains unchanged
-for hybrid.
+Only when `nextPhaseId` is `connections` and `templateMode` is `non-hybrid`,
+replace only the **Connections access** question below with **Do you have
+Power Platform Environment Maker access in this environment?** This removes
+only the package-installation clause. Keep its header, option wording, ordering
+and initially unset selection unchanged. Do not apply this replacement to
+Preflight, Runtime, administrator, or Maker validation questions. The
+package-installation question remains unchanged for hybrid.
 
 When `nextPhaseId` is `connections`, show only its row and use this exact
 `vscode_askQuestions` form before dispatching that phase:
@@ -558,15 +586,14 @@ remains unchanged. After a phase completes and `status` returns a different
 Dispatch from `nextPhaseId`:
 
 Preflight automatically classifies the exact selected Dev template from its
-explicit `flows` object, before Dataverse/package requirements. Do not ask
+live Workday system topics, before Dataverse/package requirements. Do not ask
 the maker to select hybrid or non-hybrid. Follow the mode-specific boundaries
-in `install-extension.md`: this layer supports non-hybrid through
-**Runtime**. Reuse administrator handoffs and the shared Runtime approval form
-unchanged. After non-hybrid Runtime, stop before dispatching maker validation
-or presenting its role/approval questions, even if `nextPhaseId` names that phase.
+in `install-extension.md`. Reuse administrator handoffs and the shared Runtime
+approval form unchanged. After non-hybrid Runtime, dispatch Maker validation
+using the same Test pane question and mode-appropriate final readiness.
 Unknown mode blocks continuation. Do not reset saved hybrid progress or change
 any existing hybrid messages, elicitation wording, option order, or handoffs.
-Test and Production reuse the Dev-derived mode, never an independent flow
+Test and Production reuse the Dev-derived mode, never an independent topic
 classification; their identity/access/readiness checks are not waived.
 
 Preflight dispatch is foundation-only: use the Preflight guide only for Setup's

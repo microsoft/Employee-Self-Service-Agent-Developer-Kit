@@ -371,10 +371,16 @@ def _wire_kinds(value: Any) -> Any:
 
 def _without_server_generated_fields(value: Any) -> Any:
     if isinstance(value, dict):
+        parsed_record = (
+            value.get("$kind") == "ValueExpression"
+            and isinstance(value.get("expressionText"), str)
+            and bool(value["expressionText"].strip())
+        )
         return {
             key: _without_server_generated_fields(child)
             for key, child in value.items()
             if key not in {"diagnostics", "structuredCondition"}
+            and not (parsed_record and key == "structuredRecordExpression")
         }
     if isinstance(value, list):
         return [_without_server_generated_fields(child) for child in value]

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from unittest.mock import Mock
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 import responses
 import respx
 import yaml
@@ -109,12 +110,14 @@ def setup_workspace(tmp_path, monkeypatch):
         )
 
 
-def _register_native(http, workspace, *, environment_body=None):
+def _register_native(http, workspace, *, environment_body=None, realm=None):
     host = derive_environment_host(ENV_ID, "prod")
     for item in workspace.native:
         parsed = urlsplit(item["request"]["uri"])
         uri = parsed._replace(netloc=urlsplit(host).netloc, query="").geturl()
         body = workspace.content if item["request"]["method"] == "POST" else _body(item)
+        if realm is not None and item["request"]["method"] == "GET":
+            body["realm"] = realm
         http.add(item["request"]["method"], uri, json=body)
     environment = next(
         item for item in _capture("flightcheck_pp_admin.yaml")
@@ -132,7 +135,7 @@ def _register_native(http, workspace, *, environment_body=None):
 def _workday_mode_record(workspace, mode="non-hybrid"):
     selected = workspace.config["agents"][0]
     return {
-        "mode": mode, "flowCount": 0 if mode == "non-hybrid" else 1,
+        "mode": mode, "topicSchemas": workday_mode_topics(selected["schemaName"], mode),
         "realm": "dev", "agentId": selected["botId"],
         "schemaName": selected["schemaName"], "environmentId": ENV_ID,
         "tenantId": TENANT_ID, "ring": "prod", "makerUsername": "maker@example.test",
@@ -267,8 +270,10 @@ def test_non_hybrid_preflight_still_requires_native_content(setup_workspace, mon
 
 @pytest.mark.parametrize("valid_redirect", [True, False])
 @pytest.mark.parametrize("dataverse_endpoint", ["", "https://unused.crm.dynamics.com"])
+@pytest.mark.parametrize("profile", ["workday-da:post-agent-wiring", "workday-da:final"])
+@pytest.mark.parametrize("realm", ["dev", "test", "prod"])
 def test_non_hybrid_runtime_profile_reuses_live_native_checks_without_dataverse(
-    setup_workspace, monkeypatch, valid_redirect, dataverse_endpoint,
+    setup_workspace, monkeypatch, valid_redirect, dataverse_endpoint, profile, realm,
 ):
     from tests.flightcheck.checks.test_workday_da_readiness import (
         SCHEMA, _component_payload, _component,
@@ -297,18 +302,39 @@ def test_non_hybrid_runtime_profile_reuses_live_native_checks_without_dataverse(
     setup["component"]["displayName"] = "[Admin] - User Context - Setup"
     ws.content["botComponentChanges"].extend(payload["botComponentChanges"] + [setup])
     config = {
-        **ws.config, "realm": "dev", "dataverseEndpoint": dataverse_endpoint,
+        **ws.config, "realm": realm, "dataverseEndpoint": dataverse_endpoint,
+        "restBaseUrl": "https://example.test/ccx/api",
         "templateMode": _workday_mode_record(ws),
     }
+    if realm != "dev":
+        from workday_connect_model import TARGET_IDENTITY_FIELDS
+
+        source_id = "00000000-0000-4000-8000-000000009999"
+        selected = ws.config["agents"][0]
+        config["templateMode"]["agentId"] = source_id
+        config["templateModeSource"] = {
+            "devScope": {
+                "agent": {**selected, "botId": source_id},
+                "environmentId": ENV_ID, "entraTenantId": TENANT_ID, "ring": "prod",
+            },
+            "targetIdentity": dict.fromkeys(TARGET_IDENTITY_FIELDS, ""),
+        }
+        config["templateModeSource"]["targetIdentity"].update({
+            "environmentId": ENV_ID, "tenantId": TENANT_ID,
+            "agentId": selected["botId"], "agentSchemaName": schema,
+            "sourceAgentId": source_id, "almFamilyId": "captured-family", "commitSha": "deployed",
+        })
     forbidden = Mock(side_effect=AssertionError("Native Runtime must not bootstrap Dataverse"))
     monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
     with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
-        _register_native(http, ws)
+        _register_native(http, ws, realm=realm)
         result = maker.run_maker_diagnostics(
-            _workday_preflight_args(profile="workday-da:post-agent-wiring"), config,
+            _workday_preflight_args(profile=profile, validation_realm=realm), config,
         )
     findings = {row.checkpoint_id: row for row in result.results}
-    assert findings["WD-DA-TOPIC-001"].status == "Passed"
+    assert findings["WD-DA-TOPIC-001"].status == "Passed", [
+        (row.checkpoint_id, row.result) for row in result.results
+    ]
     assert findings["WD-DA-WIRING-001"].status == "Passed"
     assert findings["WD-REST-002"].status == ("Passed" if valid_redirect else "Failed"), findings["WD-REST-002"]
     assert "native" in findings["WD-REST-002"].result or not valid_redirect
@@ -319,9 +345,44 @@ def test_non_hybrid_runtime_profile_reuses_live_native_checks_without_dataverse(
     assert "expectedFlowNames" not in binding.evidence
     assert "sharing" not in (binding.description + binding.result + binding.remediation).lower()
     assert "share parameters" not in binding.remediation.lower()
-    assert findings["WD-REST-002"].evidence["evidenceBoundary"] == "selected_dev_native_content"
+    assert findings["WD-REST-002"].evidence["evidenceBoundary"] == (
+        "selected_dev_native_content" if realm == "dev" else "selected_promoted_native_content"
+    )
     assert f"{schema}.topic.WorkdaySystemReadSOAPExecution" in findings["WD-DA-TOPIC-001"].evidence["requiredSystemTopics"]
     forbidden.assert_not_called()
+    if profile == "workday-da:final":
+        from workday_connect_readiness_policy import profile_policy
+        from workday_connect_flightcheck import evaluate_contract, WorkdayConnectFlightCheckError
+        from workday_connect_model import default_state
+        from tests.scripts.test_workday_connect_flightcheck import _record_rest_target
+
+        policy = profile_policy(profile, config)
+        contract = versioned_run_result_to_dict(result)
+        assert set(contract["profileCheckpoints"]) == set(policy.checkpoints)
+        assert set(contract["clientAvailability"]) == {"agentbuilder"}
+        assert not {"WD-DA-PKG-001", "WD-DA-FLOW-001", "WD-DA-AUTH-001", "DV-CONN-001"} & findings.keys()
+        state = default_state()
+        state["activeTargetRealm"] = realm
+        state["templateMode"] = config["templateMode"]
+        state["scope"] = {
+            "agent": ws.config["agents"][0], "environmentId": ENV_ID,
+            "entraTenantId": TENANT_ID, "ring": "prod", "validationRealm": realm,
+            "dataverseUrl": dataverse_endpoint,
+        }
+        state["operators"] = {"powerPlatformMaker": {"username": "maker@example.test"}}
+        _record_rest_target(state, config["restBaseUrl"])
+        for phase, action in (
+            ("entra", "administrator-configuration-verified"),
+            ("workday-admin", "administrator-response-validated"),
+            ("runtime", "connection-references-bound"),
+        ):
+            state["phases"][phase]["completedActions"].append(action)
+            state["phases"][phase]["evidence"].append({"action": action, "outcome": "verified"})
+        if valid_redirect:
+            assert evaluate_contract(contract, state, profile)["accepted"]
+        else:
+            with pytest.raises(WorkdayConnectFlightCheckError):
+                evaluate_contract(contract, state, profile)
 
 
 def test_non_hybrid_administrator_profile_keeps_existing_checks_without_dataverse(

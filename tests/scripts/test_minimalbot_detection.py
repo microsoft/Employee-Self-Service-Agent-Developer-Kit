@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 import minimalbot_evaluation as mbe
 import evaluation_runs
@@ -799,7 +800,7 @@ def test_native_activation_uses_only_source_bound_connect_mode(tmp_path, monkeyp
     config = _minimalbot_config(str(tmp_path))
     config["tenantId"] = "tenant-id"
     mode = {
-        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "mode": "non-hybrid", "topicSchemas": workday_mode_topics("contoso"), "realm": "dev",
         "agentId": BOT_ID, "environmentId": ENV_ID, "schemaName": "contoso",
         "tenantId": "tenant-id", "ring": "test", "makerUsername": "maker@contoso.com",
     }
@@ -810,7 +811,7 @@ def test_native_activation_uses_only_source_bound_connect_mode(tmp_path, monkeyp
     elif defect == "maker":
         mode["makerUsername"] = "another@contoso.com"
     elif defect == "unknown":
-        mode.update(mode="unknown", flowCount=None, reason="configuration unavailable")
+        mode.update(mode="unknown", topicSchemas=None, reason="topics unavailable")
     path = tmp_path / ".local" / "connect" / "workday-da" / "config.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"templateMode": mode}), encoding="utf-8")
@@ -1608,6 +1609,46 @@ def test_minimalbot_verification_rejects_kind_or_schema_drift(
                 }
             ]
         )
+
+
+@pytest.mark.parametrize("change", ["metadata-only", "expression", "structured-only"])
+def test_dialog_verification_ignores_only_derived_record_metadata(monkeypatch, change):
+    client = _mb_client()
+    client._token = "token"
+    properties = {
+        "$kind": "ValueExpression",
+        "expressionText": "{worker: Topic.Worker}",
+    }
+    if change == "structured-only":
+        properties.pop("expressionText")
+    expected = {"$kind": "AdaptiveDialog", "properties": properties}
+    live_properties = {
+        **properties,
+        "structuredRecordExpression": {"$kind": "RecordExpression", "properties": []},
+    }
+    if change == "expression":
+        live_properties["expressionText"] = "{worker: Topic.AnotherWorker}"
+    monkeypatch.setattr(client, "read_components", lambda: {
+        "changeToken": "token-1",
+        "botComponentChanges": [{
+            "$kind": "BotComponentInsert",
+            "component": {
+                "$kind": "DialogComponent", "id": "user-context",
+                "schemaName": "contoso.topic.WorkdaySystemGetUserContextV2",
+                "dialog": {**expected, "properties": live_properties},
+            },
+        }],
+    })
+    expectations = [{
+        "componentId": "user-context",
+        "schemaName": "contoso.topic.WorkdaySystemGetUserContextV2",
+        "dialog": expected,
+    }]
+    if change == "metadata-only":
+        assert client.verify_dialog_components(expectations)["verifiedComponents"] == 1
+    else:
+        with pytest.raises(mbe.MinimalBotEvaluationError, match="dialog verification failed"):
+            client.verify_dialog_components(expectations)
 
 
 def test_minimalbot_activation_reports_diagnostics_without_rejecting(

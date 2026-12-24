@@ -15,6 +15,10 @@ another question. Continue only from verified controller evidence.
 ## Connections
 
 Use the detected template mode; do not ask the maker to choose it.
+For non-hybrid, preserve the shared conversation text, walkthrough order,
+question headers, options, and unset selections. Omit only the hybrid-only
+details identified below; do not replace the remaining guidance with a new
+native conversation flow.
 For non-hybrid, run the same preparation and discovery commands below, but
 preparation records that the package is not applicable without authentication,
 installation approval, or a Dataverse query. Only the native Workday physical
@@ -347,6 +351,19 @@ the shared agent-binding, topic-activation, and wiring instructions; skipped
 flow stages are not applicable, not passed. No agent binding or topic change
 has been performed by that return value.
 
+Preserve the shared review presentation and summary-field order; omit only
+the inapplicable Dataverse connection, flows, and authorization-team details
+for non-hybrid. For non-hybrid, render every `approvalSummary.actions` entry
+as proposed changes before the existing **Apply Workday changes** question,
+alongside the selected target and connection details. Do not show only a
+target table and then ask to apply unspecified changes; do not claim these
+pending actions are already applied. Development reviews include topic and
+employee-context configuration; Test and Production reviews must describe
+inherited content as read-only, not promise activation or content edits.
+Keep the connection and topic walkthrough after approval, with its existing
+confirmations. Keep the existing approval question, options, and sequence
+below unchanged.
+
 Run runtime discovery. The controller reuses the exact connection IDs recorded
 in the Connections phase:
 
@@ -483,7 +500,7 @@ do not apply. Reuse the browser-account instructions, Workday connection
 walkthrough, value card, confirmation form, and guarded topic actions below.
 Use the one Workday entry exposed by the selected native agent, not the
 two hybrid flow names. In the shared **Confirm Workday connection** form,
-use this question: **Is the Workday entry connected using the connection
+use this question: **Is the Workday entry connected to the connection
 shown above?** Keep the header,
 options, ordering, and unset selection unchanged. Connect only this one
 Workday entry using the previously verified Workday connection; leave any
@@ -506,8 +523,9 @@ preview/push, custom-content preservation, live readback, and maker
 confirmation remain required. Non-hybrid final Runtime verification runs
 only the native post-agent-wiring checks, including a live User Context
 redirect readback; it does not run Dataverse/package/flow readiness profiles.
-After Runtime completes, stop at the non-hybrid Maker validation boundary.
-Do not report Connect as Ready or run a flow invoker.
+After Runtime completes, continue to `verify-connection.md` for Maker
+validation and native final readiness. Do not report Connect as Ready before
+those pass, or run a flow invoker.
 
 The current non-hybrid template uses `WorkdaySystemReadSOAPExecution` and
 `WorkdaySystemWriteSOAPExecution` instead of the hybrid Common/REST execution

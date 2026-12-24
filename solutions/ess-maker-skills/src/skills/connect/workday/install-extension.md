@@ -26,14 +26,17 @@ applies only while that Development foundation target and maker are unchanged.
 ## Dataverse address recovery
 
 The Dataverse recovery and discovery requirements below apply only to a
-Dev configuration with a non-empty `flows` object (hybrid). Before any
+Dev template with `WorkdaySystemGetCommonExecution` and neither native SOAP
+execution topic (hybrid). Before any
 Dataverse URL lookup, authentication, package query, or local flow-tooling
-probe, the controller reads the selected agent's exact native Dev
-configuration using the same maker, tenant, environment, and ring. It verifies
-the returned Dev realm, agent ID, and schema; neither package presence nor
-`workflowCount` determines the mode. Do not ask the maker to choose a mode.
+probe, the controller reads the selected Dev agent and its live topic inventory
+using the same maker, tenant, environment, and ring. It verifies the returned
+Dev realm and agent ID and matches exact topic schemas under the selected
+agent schema. Neither flow configuration, package presence, topic activation
+state, nor `workflowCount` determines the mode. Do not ask the maker to choose a mode.
 
-An explicit `flows: {}` selects non-hybrid Preflight. Do not run Dataverse
+Both `WorkdaySystemReadSOAPExecution` and `WorkdaySystemWriteSOAPExecution`,
+without `WorkdaySystemGetCommonExecution`, select non-hybrid Preflight. Do not run Dataverse
 address recovery, request a Dataverse URL, install or require PAC, or require
 the PowerShell flow-authorization script or its runtime Python invoker for
 that template. Native identity/access/content, local agent workspace,
@@ -48,21 +51,22 @@ Dataverse required. Unknown or mismatched mode evidence blocks the check;
 it never authorizes a bypass. Hybrid keeps the existing initialization and
 remediation. Standalone profile runs may use the existing `--connect-config`
 option with the recorded Workday state instead of asking the maker to choose
-a mode or rerunning Dev flow classification.
+a mode or rerunning Dev topic classification.
 
-Missing, malformed, unavailable, or mismatched Dev configuration is **unknown**,
+Missing, partial, duplicate, conflicting, malformed, unavailable, or mismatched
+Dev system-topic evidence is **unknown**,
 not non-hybrid. Show the controller's blocker and stop; do not infer mode from
 installed packages, missing components, or another agent's saved observation.
 Do not publish/export the agent or rerun Setup just to obtain a mode.
 
-This stack layer implements non-hybrid **Preflight through Runtime**.
+Non-hybrid reuses the full guided lifecycle.
 Reuse the existing Entra and Workday administrator procedures unchanged, then
 follow the native-only Connections branch in `configure-power-platform.md`.
 After Connections passes, reuse applicable native topic activation, connection
 binding confirmation, and employee-context wiring in Runtime. Skip
 Dataverse/package flow operations and invoker scripts. After Runtime passes,
-stop before maker validation, which is not yet available for non-hybrid;
-never report Workday Connect as Ready.
+follow `verify-connection.md` for the same maker Test pane validation and
+mode-appropriate final readiness before reporting Ready.
 Existing hybrid messages, elicitation text, options, ordering, and continuation
 remain unchanged. A detected template change never authorizes converting or
 resetting existing hybrid progress.

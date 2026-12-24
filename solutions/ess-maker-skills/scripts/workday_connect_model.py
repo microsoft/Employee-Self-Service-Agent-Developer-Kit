@@ -1520,7 +1520,7 @@ def validate_state(state: Any) -> dict[str, Any]:
     reject_sensitive_data(state)
     if "templateMode" in state:
         try:
-            validate_mode_record(state["templateMode"])
+            validate_mode_record(state["templateMode"], allow_legacy=True)
         except WorkdayConnectModeError as exc:
             raise WorkdayConnectModelError(str(exc)) from exc
     if state.get("schemaVersion") != STATE_SCHEMA_VERSION:
@@ -1647,18 +1647,21 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
     definition = PHASE_BY_ID[phase_id]
     what_happens = list(definition.what_happens)
     non_hybrid = is_non_hybrid(state)
+    if non_hybrid and phase_id == Phase.PREFLIGHT.value:
+        what_happens[1:] = ["Reuse setup-complete capacity evidence."]
     if non_hybrid and phase_id == Phase.CONNECTIONS.value:
         what_happens = [
-            "Create or reuse the native Workday connection in the selected environment.",
-            "Verify the live connection and confirm its saved Workday target values.",
+            "Find or guide creation of the Workday connection in the selected environment.",
+            "Use the verified Workday values and confirm the connection is live "
+            "before runtime configuration.",
         ]
     if non_hybrid and phase_id == Phase.RUNTIME.value:
         what_happens[1] = (
-            "Verify the Workday connection, configure employee context, "
-            "and enable the Workday topics."
+            "Verify the Workday connection and inherited Workday topics and employee-context "
+            "wiring read-only, without editing promoted content."
+            if state.get("activeTargetRealm") in {"test", "prod"} else
+            "Bind connections, configure employee context, and enable the Workday topics."
         )
-    if non_hybrid and phase_id == Phase.MAKER_VALIDATION.value:
-        what_happens = ["Non-hybrid maker validation is not yet available in this build."]
     if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
         what_happens = [
             "Refresh the saved Dataverse address for the same Development target and maker.",

@@ -21,7 +21,7 @@ class DAConfigurationError(ValueError):
     """A supported read demonstrated missing required configuration."""
 
 
-def plan_da_checks(*, checkpoint=None, profile=None, local=False, scope=None):
+def plan_da_checks(*, checkpoint=None, profile=None, local=False, scope=None, profile_checkpoints=None):
     from .da_checks import validate_da_definitions
     from .registry import REGISTRY, resolve_profile
 
@@ -32,7 +32,7 @@ def plan_da_checks(*, checkpoint=None, profile=None, local=False, scope=None):
         definition = resolve_profile(profile)
         if definition is None:
             raise ValueError(f"Unknown FlightCheck profile: {profile}.")
-        requested = definition.checkpoint_ids
+        requested = definition.checkpoint_ids if profile_checkpoints is None else profile_checkpoints
     else:
         features = {
             "workday": {"workday", "workday_oob", "workday_custom"},

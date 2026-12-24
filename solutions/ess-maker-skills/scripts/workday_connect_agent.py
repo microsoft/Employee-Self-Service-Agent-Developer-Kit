@@ -524,17 +524,19 @@ def _promoted_verification_runner(
         raise WorkdayConnectAgentError(
             "The promoted target names a different ALM family."
         )
-    for observed, expected in (
+    scope_identity = [
         (scope.get("environmentId"), identity.get("environmentId")),
-        (
-            str(scope.get("dataverseUrl") or "").rstrip("/"),
-            str(identity.get("environmentUrl") or "").rstrip("/"),
-        ),
         (scope.get("entraTenantId"), identity.get("tenantId")),
         (agent.get("botId"), identity.get("agentId")),
         (agent.get("schemaName"), identity.get("agentSchemaName")),
         (agent.get("slug"), identity.get("agentSlug")),
-    ):
+    ]
+    if not is_non_hybrid(state):
+        scope_identity.append((
+            str(scope.get("dataverseUrl") or "").rstrip("/"),
+            str(identity.get("environmentUrl") or "").rstrip("/"),
+        ))
+    for observed, expected in scope_identity:
         if (
             not observed or not expected
             or str(observed).casefold() != str(expected).casefold()
@@ -546,7 +548,7 @@ def _promoted_verification_runner(
     if (
         not identity.get("almFamilyId")
         or not identity.get("commitSha")
-        or not reviewed_workday_topic_schemas(source_schema)
+        or not reviewed_workday_topic_schemas(source_schema, non_hybrid=is_non_hybrid(state))
         or str(agent["schemaName"]).casefold() not in {
             source_schema.casefold(), f"{source_schema}_{realm}".casefold(),
         }
@@ -559,6 +561,16 @@ def _promoted_verification_runner(
         (state.get("operators") or {}).get("powerPlatformMaker") or {},
         "username", "Power Platform maker account",
     )
+    if is_non_hybrid(state):
+        from workday_connect_mode import WorkdayConnectModeError, validate_native_mode_target
+
+        try:
+            validate_native_mode_target(
+                state["templateMode"], scope, realm=realm, maker_username=maker,
+                dev_scope=(targets.get("dev") or {}).get("scope"), target_identity=identity,
+            )
+        except WorkdayConnectModeError as exc:
+            raise WorkdayConnectAgentError(str(exc)) from exc
     try:
         host = derive_environment_host(identity["environmentId"], ring)
         token, tenant, account = authenticate_flightcheck(
@@ -585,6 +597,8 @@ def _promoted_verification_runner(
         "environmentId": identity["environmentId"], "tenantId": identity["tenantId"],
         "agent": dict(agent), "agents": [dict(agent)], "activeAgent": agent["slug"],
     }
+    if is_non_hybrid(state):
+        config["templateMode"] = dict(state["templateMode"])
     return SimpleNamespace(
         config=config, env_id=identity["environmentId"], agent_slug=agent["slug"],
         agentbuilder=client, validation_context={"realm": realm},
@@ -603,6 +617,7 @@ def _verify_promoted_topics(
     components = runner._workday_da_component_cache[runner.config["agent"]["botId"]]
     expected = reviewed_workday_topic_schemas(
         runner.config["agent"]["schemaName"], realm=state["activeTargetRealm"],
+        non_hybrid=is_non_hybrid(state),
     )
     diagnostics = []
     for schema in expected:

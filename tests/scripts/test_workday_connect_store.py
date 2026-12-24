@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 
 def _config_path(root: Path) -> Path:
@@ -1438,8 +1439,10 @@ def _set_foundation_data(store, *, workday_tenant: str = "contoso") -> None:
     )
 
 
+@pytest.mark.parametrize("non_hybrid", [False, True])
 def test_promoted_target_reuses_complete_tenant_foundation(
     tmp_path: Path,
+    non_hybrid: bool,
 ) -> None:
     import workday_connect_model as model
     from workday_connect_store import WorkdayConnectStore
@@ -1454,6 +1457,19 @@ def test_promoted_target_reuses_complete_tenant_foundation(
         },
     )
     _set_foundation_data(store)
+    if non_hybrid:
+        schema = "gptagent_copilotforemployeeselfservicehr"
+        store.merge_section("scope", {
+            "agent": {"botId": "dev-agent-id", "schemaName": schema},
+            "environmentId": "dev-environment-id", "ring": "test",
+        })
+        store.merge_section("operators", {"powerPlatformMaker": {"username": "maker@example.com"}})
+        store.record_template_mode({
+            "mode": "non-hybrid", "topicSchemas": workday_mode_topics(schema), "realm": "dev",
+            "agentId": "dev-agent-id", "schemaName": schema,
+            "environmentId": "dev-environment-id", "tenantId": "tenant-id",
+            "ring": "test", "makerUsername": "maker@example.com",
+        })
     for phase_id in ("preflight", "entra", "workday-admin"):
         _complete_phase(
             store,
@@ -1467,7 +1483,7 @@ def test_promoted_target_reuses_complete_tenant_foundation(
         "test",
         {
             "environmentId": "test-environment-id",
-            "environmentUrl": "https://contoso-test.crm.dynamics.com",
+            "environmentUrl": "" if non_hybrid else "https://contoso-test.crm.dynamics.com",
             "tenantId": "tenant-id",
             "agentId": "test-agent-id",
             "agentSchemaName": "gptagent_copilotforemployeeselfservicehr",
