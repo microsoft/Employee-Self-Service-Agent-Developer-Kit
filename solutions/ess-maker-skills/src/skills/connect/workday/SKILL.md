@@ -371,6 +371,15 @@ generic six-phase Development plan.
 On the first start of a non-ready Development lifecycle, show this readiness
 briefing only after the realm and completion decisions above:
 
+Keep the briefing below unchanged for hybrid. For verified non-hybrid, keep
+its structure, phase order, administrator rows, and remaining wording. In the
+applicable rows, remove only supported package choice, package installation,
+Microsoft Dataverse, flow activation/authorization, runtime permissions and
+connection sharing, and associated privileges. Retain the Workday connection,
+topic activation, and Environment Maker access; do not replace the table or
+add a separate native roadmap. The mode-specific stage boundaries above still
+apply.
+
 > Here's who may be needed to connect Workday to your ESS HR agent:
 >
 > | Phase                 | Responsibility                                                                                                                                             | Who is needed                                                                                                        |
@@ -427,6 +436,8 @@ For a resolved, non-ready lifecycle, after the applicable presentation:
 
 Do not render internal action IDs, hashes, or the full JSON state. Do not
 replace the phase explanation with only `Current phase: {title}`.
+For non-hybrid, render only the returned `whatHappens` items in this same
+format; do not invent replacement bullets for omitted Dataverse/package steps.
 
 For a non-ready lifecycle, determine the current phase's required participants
 from `nextPhaseId`:

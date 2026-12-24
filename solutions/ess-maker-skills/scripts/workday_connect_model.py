@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 import uuid
 
-from workday_connect_mode import WorkdayConnectModeError, validate_mode_record
+from workday_connect_mode import WorkdayConnectModeError, is_non_hybrid, validate_mode_record
 
 
 STATE_SCHEMA_VERSION = 12
@@ -1646,6 +1646,8 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     definition = PHASE_BY_ID[phase_id]
     what_happens = list(definition.what_happens)
+    if is_non_hybrid(state) and phase_id == Phase.PREFLIGHT.value:
+        what_happens[1:] = ["Reuse setup-complete capacity evidence."]
     if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
         what_happens = [
             "Refresh the saved Dataverse address for the same Development target and maker.",

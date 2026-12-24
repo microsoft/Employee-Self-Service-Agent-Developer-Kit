@@ -300,6 +300,20 @@ def test_first_start_mode_inspection_precedes_briefing_without_advancing_preflig
     assert store.load()["templateMode"]["mode"] == mode
 
 
+@pytest.mark.parametrize("non_hybrid", [False, True])
+def test_preflight_summary_only_omits_inapplicable_dataverse_details(non_hybrid):
+    from workday_connect_model import PHASE_BY_ID, default_state, next_phase_summary
+
+    state = default_state()
+    if non_hybrid:
+        state["templateMode"] = {"mode": "non-hybrid"}
+    expected = [
+        "Confirm the selected ESS HR agent, Power Platform environment, and maker account.",
+        "Reuse setup-complete capacity evidence.",
+    ] if non_hybrid else list(PHASE_BY_ID["preflight"].what_happens)
+    assert next_phase_summary(state)["whatHappens"] == expected
+
+
 def test_first_start_guide_classifies_before_the_roadmap():
     guide = (
         Path(preflight.__file__).parents[1]
