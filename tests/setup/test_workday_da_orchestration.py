@@ -411,6 +411,9 @@ def test_native_runtime_keeps_shared_review_and_binding_confirmation() -> None:
     assert "Do not show only a target table" in before_question
     assert "Keep the connection and topic walkthrough after approval" in before_question
     assert "do not claim these pending actions are already applied" in before_question
+    assert "render `approvalSummary.agentUrl` as a clickable link" in before_question
+    assert "Reuse this link when directing the maker to **Settings** > **Connection Settings** after apply." in before_question
+    assert "Do not substitute a ring-only portal link or ask the maker to reselect the agent." in before_question
     assert "Do not add a native action-list recap" not in normalized
     binding = runtime.split("## Agent binding after flow activation", 1)[1]
     native = " ".join(binding.split("Topic metadata can report", 1)[0].split())

@@ -364,6 +364,12 @@ Keep the connection and topic walkthrough after approval, with its existing
 confirmations. Keep the existing approval question, options, and sequence
 below unchanged.
 
+For non-hybrid, render `approvalSummary.agentUrl` as a clickable link labelled
+with `approvalSummary.agentName`. It uses the verified Setup-derived environment,
+agent, and ring for the active target; it is not a Dataverse URL. Reuse this link
+when directing the maker to **Settings** > **Connection Settings** after apply.
+Do not substitute a ring-only portal link or ask the maker to reselect the agent.
+
 Run runtime discovery. The controller reuses the exact connection IDs recorded
 in the Connections phase:
 

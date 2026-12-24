@@ -983,6 +983,10 @@ def discover_runtime_plan(
         runner=runner,
     )
     if context["nonHybrid"]:
+        studio_host = (
+            "copilotstudio.microsoft.com" if context["ring"] == "prod"
+            else f"copilotstudio.{context['ring']}.microsoft.com"
+        )
         plan = {
             "phase": "runtime",
             "templateMode": "non-hybrid",
@@ -1017,6 +1021,10 @@ def discover_runtime_plan(
                 "targetRealm": context["realmDisplayName"],
                 "environmentId": context["environmentId"],
                 "agentName": str(context["agent"].get("name") or "ESS HR agent"),
+                "agentUrl": (
+                    f"https://{studio_host}/environments/{context['environmentId']}"
+                    f"/bots/{context['botId']}/overview"
+                ),
                 "connections": [plan["connectionBindings"]["workday"]["displayName"]],
                 "actions": plan["actions"],
             },
