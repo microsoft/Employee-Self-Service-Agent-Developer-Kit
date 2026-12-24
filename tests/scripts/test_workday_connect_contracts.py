@@ -2067,6 +2067,52 @@ def test_workday_admin_rejects_unused_response_fields():
         )
 
 
+@pytest.mark.parametrize("defect", [None, "connection", "agent", "maker", "unexpected-sharing", "unconfirmed", "flow-names", "inactive"])
+def test_native_agent_binding_requires_exact_selected_connection_and_confirmation(defect):
+    from tests.scripts.test_workday_connect_runtime import _native_connection_state, WORKDAY_CONNECTION, BOT_ID
+
+    state = _native_connection_state()
+    state["phases"]["connections"]["evidence"] = [{
+        "action": "physical-connections-verified", "outcome": "verified",
+        "source": "live-power-platform-discovery",
+        "connectionIds": {"workday": WORKDAY_CONNECTION},
+    }]
+    evidence = {
+        "environmentId": state["scope"]["environmentId"], "botId": BOT_ID,
+        "makerUsername": "maker@contoso.com",
+        "flowAttachment": {
+            "outcome": "maker-confirmed", "botId": BOT_ID,
+            "connectionId": WORKDAY_CONNECTION,
+        },
+        "workdayTopics": {
+            "expected": 2, "verified": 2, "active": 2, "blockingDiagnostics": [],
+        },
+    }
+    attachment = evidence["flowAttachment"]
+    if defect == "connection":
+        attachment["connectionId"] = "another-connection"
+    elif defect == "agent":
+        attachment["botId"] = "another-agent"
+    elif defect == "maker":
+        evidence["makerUsername"] = "another@contoso.com"
+    elif defect == "unexpected-sharing":
+        attachment["parameterSharingOutcome"] = "enabled-for-exposed-connections"
+    elif defect == "unconfirmed":
+        attachment["outcome"] = "not-confirmed"
+    elif defect == "flow-names":
+        attachment["flowNames"] = ["Not a native connection"]
+    elif defect == "inactive":
+        evidence["workdayTopics"]["active"] = 1
+    if defect:
+        with pytest.raises(WorkdayConnectContractError):
+            validate_agent_binding_evidence(state, evidence)
+    else:
+        result = validate_agent_binding_evidence(state, evidence)
+        assert result["flowAttachment"]["connectionId"] == WORKDAY_CONNECTION
+        assert "flowNames" not in result["flowAttachment"]
+        assert "parameterSharingOutcome" not in result["flowAttachment"]
+
+
 def test_agent_binding_and_maker_evidence_are_strict():
     state = _state()
     state["scope"].update(
@@ -2133,6 +2179,15 @@ def test_agent_binding_and_maker_evidence_are_strict():
     assert diagnostic_evidence["workdayTopics"]["blockingDiagnostics"] == [
         {"errorCode": "NotFound"}
     ]
+    without_sharing = {
+        **diagnostic_evidence,
+        "flowAttachment": {
+            key: value for key, value in diagnostic_evidence["flowAttachment"].items()
+            if key != "parameterSharingOutcome"
+        },
+    }
+    with pytest.raises(WorkdayConnectContractError, match="must confirm parameter sharing"):
+        validate_agent_binding_evidence(state, without_sharing)
 
     with pytest.raises(WorkdayConnectContractError, match="unsupported fields"):
         validate_maker_evidence(

@@ -266,9 +266,10 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     }
     _run(tmp_path)
     assert len(observed) == 2
-    with pytest.raises(WorkdayConnectStoreError, match="through Connections only"):
+    with pytest.raises(WorkdayConnectStoreError, match="through Runtime only"):
         WorkdayConnectStore(tmp_path).require_supported_template_mode()
     WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="connections")
+    WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="runtime")
     with pytest.raises(preflight.WorkdayConnectPreflightError, match="Complete the Microsoft Entra"):
         preflight.prepare_connections_package(tmp_path, token_provider=_forbidden, installer=_forbidden)
 
@@ -402,7 +403,7 @@ def test_non_hybrid_controller_requires_shared_native_readiness(tmp_path, monkey
         assert observed == ["workday-da:setup-readiness"]
 
 
-def test_non_hybrid_cli_blocks_runtime_before_migration_or_flow_operations(tmp_path, monkeypatch, capsys):
+def test_non_hybrid_cli_blocks_maker_validation_before_migration_or_flow_operations(tmp_path, monkeypatch, capsys):
         import workday_connect as controller
 
         _write_foundation(tmp_path)
@@ -412,14 +413,15 @@ def test_non_hybrid_cli_blocks_runtime_before_migration_or_flow_operations(tmp_p
         store = WorkdayConnectStore(tmp_path)
         before = copy.deepcopy(store.load()["phases"])
         monkeypatch.setattr(controller.sys, "argv", [
-            "workday_connect.py", "--root", str(tmp_path), "runtime-plan",
+            "workday_connect.py", "--root", str(tmp_path), "record-validation",
+            "--evidence-file", str(tmp_path / "unused.json"),
         ])
         monkeypatch.setattr(controller, "_ensure_migration_baseline", _forbidden)
-        monkeypatch.setitem(controller._COMMAND_HANDLERS, "runtime-plan", _forbidden)
+        monkeypatch.setitem(controller._COMMAND_HANDLERS, "record-validation", _forbidden)
         with pytest.raises(SystemExit) as raised:
             controller.main()
         assert raised.value.code == 1
-        assert "through Connections only" in capsys.readouterr().err
+        assert "through Runtime only" in capsys.readouterr().err
         assert store.load()["phases"] == before
 
 

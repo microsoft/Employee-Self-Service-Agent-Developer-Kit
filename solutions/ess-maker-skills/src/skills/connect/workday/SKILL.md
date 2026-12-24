@@ -322,9 +322,11 @@ recovery; never reclassify Test or Production or discard saved progress.
 
 Before presenting a plan or participant question, check `continuationBlocked`.
 For `templateMode: non-hybrid`, use the shared native Preflight checks,
-the unchanged administrator handoffs, and native-only Connections. Do not
-present hybrid package/Dataverse/flow requirements. After Connections completes,
-show the returned blocker and stop before Runtime questions.
+the unchanged administrator handoffs, native-only Connections, and applicable
+native Runtime wiring. Do not present hybrid package/Dataverse/flow or
+parameter-sharing requirements.
+After Runtime completes, show the returned blocker and stop before Maker
+validation questions.
 For `templateMode: unknown`, show the native configuration blocker
 and use only the same Dev target's Preflight recovery. Historical Ready
 evidence does not override either gate. These routing rules do not alter any
@@ -381,8 +383,8 @@ topic activation, and Environment Maker access; do not replace the table or
 add a separate native roadmap. The mode-specific stage boundaries above still
 apply.
 
-Describe Runtime and maker validation as unavailable in this build rather than
-promising hybrid flow operations or completion.
+Describe maker validation as unavailable in this build; do not promise
+Connect completion.
 
 > Here's who may be needed to connect Workday to your ESS HR agent:
 >
@@ -454,6 +456,11 @@ from `nextPhaseId`:
 | `connections`         | Power Platform Environment Maker with package installation access                                                                                                                                           |
 | `runtime`             | Power Platform Environment Maker with Dataverse System Administrator access for runtime authorization                                                                                                       |
 | `maker-validation`    | Environment Maker                                                                                                                                                                                           |
+
+For non-hybrid Connections and Runtime, show only Power Platform Environment
+Maker access in the applicable participant row. Do not request package
+installation privilege or Dataverse System Administrator access. Keep the
+shared Runtime availability form, headers, options, and ordering unchanged.
 
 When `nextPhaseId` is `entra`, dispatch to `provision-entra-app.md` without the
 form below. That phase asks whether the maker has engaged the administrator,
@@ -578,9 +585,9 @@ Preflight automatically classifies the exact selected Dev template from its
 live Workday system topics, before Dataverse/package requirements. Do not ask
 the maker to select hybrid or non-hybrid. Follow the mode-specific boundaries
 in `install-extension.md`: this layer supports non-hybrid through
-**Connections**. Reuse administrator handoffs unchanged. After non-hybrid
-Connections, stop before dispatching Runtime or maker validation or presenting
-their role/approval questions, even if `nextPhaseId` names that phase.
+**Runtime**. Reuse administrator handoffs and the shared Runtime approval form
+unchanged. After non-hybrid Runtime, stop before dispatching maker validation
+or presenting its role/approval questions, even if `nextPhaseId` names that phase.
 Unknown mode blocks continuation. Do not reset saved hybrid progress or change
 any existing hybrid messages, elicitation wording, option order, or handoffs.
 Test and Production reuse the Dev-derived mode, never an independent topic

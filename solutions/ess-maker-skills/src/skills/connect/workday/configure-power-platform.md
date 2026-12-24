@@ -37,8 +37,8 @@ constraints, and PAC fallback below apply only to hybrid and remain unchanged.
 For non-hybrid, skip those portions and proceed directly to the shared Workday
 walkthrough. In the confirmation command, omit `--dataverse-connection-id`;
 only Workday must resolve exactly and be connected. Do not collect administrator
-values again. After Connections completes, stop at the controller's non-hybrid
-Runtime boundary; do not enter the Runtime guide or report Connect as Ready.
+values again. After Connections completes, continue to the applicable native
+Runtime instructions below; do not report Connect as Ready.
 
 Begin by preparing the selected Power Platform environment. Do not ask the
 maker to create physical connections until the supported Workday package is
@@ -335,9 +335,40 @@ does not authorize independently rebinding those shared references.
 
 ## Runtime approval and apply
 
-This Runtime section applies only to hybrid in this build. Non-hybrid
-Connections completion does not authorize runtime-package operations,
-flow authorization, invoker scripts, or hybrid runtime checks.
+Use the detected mode and the same `runtime-plan`, exact-plan approval form,
+`runtime-approve`, and `runtime-apply` commands below for both modes.
+Non-hybrid rechecks the one Workday connection recorded in Connections and
+previews the selected agent's connection confirmation, topic activation, and
+employee-context wiring. It does not authenticate to Dataverse, query a
+package, bind Dataverse connection references, activate or authorize flows,
+or run PowerShell/Python flow invokers.
+
+The package/flow discovery, authorization preview, and three Dataverse apply
+stages below remain hybrid-only. For non-hybrid, show the native
+`approvalSummary` and reuse the exact **Apply Workday changes** form and
+commands. After apply returns `requiresAgentConfiguration: true`, proceed to
+the shared agent-binding, topic-activation, and wiring instructions; skipped
+flow stages are not applicable, not passed. No agent binding or topic change
+has been performed by that return value.
+
+Preserve the shared review presentation and summary-field order; omit only
+the inapplicable Dataverse connection, flows, and authorization-team details
+for non-hybrid. For non-hybrid, render every `approvalSummary.actions` entry
+as proposed changes before the existing **Apply Workday changes** question,
+alongside the selected target and connection details. Do not show only a
+target table and then ask to apply unspecified changes; do not claim these
+pending actions are already applied. Development reviews include topic and
+employee-context configuration; Test and Production reviews must describe
+inherited content as read-only, not promise activation or content edits.
+Keep the connection and topic walkthrough after approval, with its existing
+confirmations. Keep the existing approval question, options, and sequence
+below unchanged.
+
+For non-hybrid, render `approvalSummary.agentUrl` as a clickable link labelled
+with `approvalSummary.agentName`. It uses the verified Setup-derived environment,
+agent, and ring for the active target; it is not a Dataverse URL. Reuse this link
+when directing the maker to **Settings** > **Connection Settings** after apply.
+Do not substitute a ring-only portal link or ask the maker to reselect the agent.
 
 Run runtime discovery. The controller reuses the exact connection IDs recorded
 in the Connections phase:
@@ -468,6 +499,45 @@ returns `applied.verified: true` and confirms all three verified stages:
 is incomplete, keep Runtime active and show the controller's actual blocker.
 
 ## Agent binding after flow activation
+
+For non-hybrid, enter here after the approved native Runtime plan returns
+`requiresAgentConfiguration: true`; the three hybrid flow-stage prerequisites
+do not apply. Reuse the browser-account instructions, Workday connection
+walkthrough, value card, confirmation form, and guarded topic actions below.
+Use the one Workday entry exposed by the selected native agent, not the
+two hybrid flow names. In the shared **Confirm Workday connection** form,
+use this question: **Is the Workday entry connected to the connection
+shown above?** Keep the header,
+options, ordering, and unset selection unchanged. Connect only this one
+Workday entry using the previously verified Workday connection; leave any
+ServiceNow or other unrelated connection entries untouched.
+Reuse only steps 1 and 2 of the walkthrough below. The See details,
+Connection parameters, and parameter-sharing steps apply only to hybrid;
+do not show them or ask for parameter sharing in non-hybrid.
+
+For non-hybrid, use the same attachment-file command and target-bound evidence
+below, replacing `flowNames` with `connectionId` and omitting
+`parameterSharingOutcome`. Populate the connection ID internally
+from the verified Workday connection ID in Connections. Never ask the maker
+to provide an ID. The controller rechecks that exact connection and the
+approved plan before accepting the confirmation. It does not claim that a
+portal binding was automatically inspected.
+
+The same native topic activation, Conversation Start initialization, and
+User Context redirect actions below apply. Their checkpoints, exact scoped
+preview/push, custom-content preservation, live readback, and maker
+confirmation remain required. Non-hybrid final Runtime verification runs
+only the native post-agent-wiring checks, including a live User Context
+redirect readback; it does not run Dataverse/package/flow readiness profiles.
+After Runtime completes, stop at the non-hybrid Maker validation boundary.
+Do not report Connect as Ready or run a flow invoker.
+
+The current non-hybrid template uses `WorkdaySystemReadSOAPExecution` and
+`WorkdaySystemWriteSOAPExecution` instead of the hybrid Common/REST execution
+topics. Use the complete reviewed non-hybrid inventory, including both SOAP
+execution topics. The Runtime Template Configurations and User Context V2
+topic schemas, Conversation Start initialization order, and guarded Admin
+User Context redirect still apply unchanged.
 
 Topic metadata can report stale or transient component-reference diagnostics
 even when the installed package and runtime flows are functioning. Record those

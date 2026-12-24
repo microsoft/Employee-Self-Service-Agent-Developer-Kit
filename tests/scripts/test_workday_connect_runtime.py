@@ -199,14 +199,22 @@ def test_non_hybrid_runtime_summary_never_promises_hybrid_flow_operations(realm)
         state["phases"][phase]["status"] = "complete"
     summary = next_phase_summary(state)
     assert summary["id"] == "runtime"
-    assert summary["whatHappens"] == ["Non-hybrid Runtime is not yet available in this build."]
+    assert summary["whatHappens"][0] == "Preview and approve the exact Workday runtime changes."
+    assert summary["whatHappens"][1] == (
+        "Bind connections, configure employee context, and enable the Workday topics."
+    )
+    assert summary["whatHappens"][2] == (
+        "Reread the agent and preserve any remaining blocker for safe resume."
+    )
+    assert "flow" not in " ".join(summary["whatHappens"]).casefold()
 
 
-def test_non_hybrid_rejects_dataverse_selection_and_runtime_before_auth(monkeypatch):
+def test_non_hybrid_rejects_dataverse_selection_and_unapproved_runtime_without_dataverse(monkeypatch):
     monkeypatch.setattr(runtime, "_api_connections", lambda *_a: pytest.fail("No API call expected"))
     with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Dataverse connection is not applicable"):
         runtime.verify_physical_connections(_native_connection_state(), dataverse_connection_id=DATAVERSE_CONNECTION)
-    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="Non-hybrid Runtime is not yet available"):
+    monkeypatch.setattr(runtime, "_api_connections", lambda *_a: _connections()["value"])
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="requires an approved plan hash"):
         runtime.run_runtime_operation(
             _native_connection_state(), apply=True,
             token_provider=lambda *_a, **_kw: pytest.fail("No Dataverse sign-in"),
@@ -354,7 +362,7 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
     assert all(call.request.method == "GET" for call in responses.calls)
     assert len(responses.calls) == 4
     if non_hybrid:
-        assert status["continuationBlocked"]
+        assert not status["continuationBlocked"]
         assert next(row for row in status["phases"] if row["id"] == "connections")["readiness"]["accepted"]
         replacement_id = "55555555-5555-5555-5555-555555555555"
         connections[0]["name"] = replacement_id
@@ -365,9 +373,144 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         assert review["replacedConnectors"] == ["Workday"]
         assert run("record-connections", *replacement, "--confirm-connection-replacement")["verified"]
         assert {key: store.load()["phases"][key] for key in administrators} == administrators
-        with pytest.raises(SystemExit):
-            run("runtime-plan")
-        assert "through Connections only" in capsys.readouterr().err
+        planned = run("runtime-plan")
+        assert planned["plan"]["templateMode"] == "non-hybrid"
+        assert planned["approvalSummary"]["agentUrl"] == (
+            "https://copilotstudio.test.microsoft.com"
+            f"/environments/{scope['environmentId']}/bots/{scope['agent']['botId']}/overview"
+        )
+        assert set(planned["plan"]["connectionBindings"]) == {"workday"}
+        assert planned["approvalSummary"]["actions"] == planned["plan"]["actions"]
+        assert len(planned["approvalSummary"]["actions"]) == 3
+        assert "Enable the Workday topics" in planned["approvalSummary"]["actions"][1]
+        plan_file = tmp_path / "runtime-plan.json"
+        plan_file.write_text(json.dumps(planned["plan"]), encoding="utf-8")
+        approval = run("runtime-approve", "--plan-file", str(plan_file))
+        applied = run("runtime-apply", "--plan-hash", approval["planHash"])
+        assert applied["requiresAgentConfiguration"]
+        assert not applied.get("applied")
+        assert store.load()["phases"]["runtime"]["status"] != "complete"
+        live_evidence = {
+            "environmentId": scope["environmentId"], "botId": BOT_ID,
+            "makerUsername": "maker@contoso.com",
+            "workdayTopics": {
+                "expected": 2, "verified": 2, "active": 2, "blockingDiagnostics": [],
+            },
+        }
+        monkeypatch.setattr(controller, "verify_topic_activation", lambda *_a: deepcopy(live_evidence))
+        monkeypatch.setattr(controller, "verify_runtime_template_wiring", lambda *_a: {
+            "verifiedComponents": 3, "blockingDiagnostics": [],
+        })
+        monkeypatch.setattr(controller, "verify_agent_binding", lambda *_a: deepcopy(live_evidence))
+        run("record-topic-activation")
+        run("record-runtime-template-wiring")
+        attachment = tmp_path / "native-attachment.json"
+        attachment.write_text(json.dumps({
+            "outcome": "maker-confirmed", "botId": BOT_ID,
+            "connectionId": replacement_id,
+        }), encoding="utf-8")
+        bound = run("record-agent-binding", "--attachment-file", str(attachment))
+        assert bound["verified"]
+        assert gates == ["workday-da:post-agent-wiring"]
+        final = store.load()
+        assert final["phases"]["runtime"]["status"] == "complete"
+        for action in (
+            "runtime-flows-active", "delegated-authorization-configured",
+            "flow-attachment-confirmed", "agent-parameter-sharing-verified",
+        ):
+            record = next(row for row in final["phases"]["runtime"]["evidence"] if row["action"] == action)
+            assert record["outcome"] == "not-applicable" and not record["required"]
+        assert bound["status"]["nextPhaseId"] == "maker-validation"
+        assert bound["status"]["continuationBlocked"]
+        assert bound["status"]["status"] != "ready"
+        assert {key: final["phases"][key] for key in administrators} == administrators
+        assert package_calls == []
+
+
+@pytest.mark.parametrize("dataverse_present", [False, True])
+@pytest.mark.parametrize("ring", ["prod", "preprod", "test"])
+@responses.activate
+def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monkeypatch, dataverse_present, ring):
+    from workday_connect_model import plan_hash
+
+    state = _native_connection_state(ring)
+    state["phases"]["connections"]["evidence"] = [{
+        "action": "physical-connections-verified",
+        "connectionIds": {"workday": WORKDAY_CONNECTION},
+    }]
+    if dataverse_present:
+        state["scope"].update(dataverseUrl="https://unused.crm.dynamics.com", packageFlavor="runtime")
+    monkeypatch.setattr(runtime, "authenticate_connections", lambda *_a, **_kw: _api_token())
+    response = native.list_connections(items=_connections()["value"])
+    response["url"] = response["url"].replace(
+        native.MOCK_CONNECTIVITY_BASE,
+        f"https://api.{'' if ring == 'prod' else ring + '.'}powerplatform.com",
+    )
+    responses.add(**response)
+    def forbidden(*_a, **_kw):
+        pytest.fail("Native Runtime must not use Dataverse or flow tooling")
+    dependencies = {
+        "token_provider": forbidden, "query": forbidden, "updater": forbidden,
+        "authorization_runner": forbidden, "pac_resolver": forbidden,
+    }
+    preview = runtime.run_runtime_operation(state, apply=False, **dependencies)
+    assert not ({"flows", "delegatedAuthorization"} & preview["plan"].keys())
+    assert preview["approvalSummary"] == {
+        "targetRealm": "Development",
+        "environmentId": state["scope"]["environmentId"],
+        "agentName": "ESS HR agent",
+        "agentUrl": (
+            f"https://copilotstudio{'' if ring == 'prod' else '.' + ring}.microsoft.com"
+            f"/environments/{state['scope']['environmentId']}/bots/{BOT_ID}/overview"
+        ),
+        "connections": ["Workday"],
+        "actions": [
+            "Confirm the selected Workday connection in the agent's Connection Settings",
+            "Enable the Workday topics and configure employee context",
+            "Reread and verify the selected agent's topic wiring",
+        ],
+    }
+    summary = json.dumps({
+        key: value for key, value in preview["approvalSummary"].items()
+        if key != "agentUrl"
+    })
+    assert not any(value in summary for value in (WORKDAY_CONNECTION, DATAVERSE_CONNECTION, BOT_ID))
+    actions = " ".join(preview["approvalSummary"]["actions"]).casefold()
+    assert not any(value in actions for value in ("dataverse", "flow", "package", "parameter sharing"))
+    approved = plan_hash(preview["plan"])
+    recorded = []
+    def verify(plan, value):
+        assert plan_hash(plan) == value == approved
+    result = runtime.run_runtime_operation(
+        state, apply=True, approved_hash=approved, verifier=verify,
+        stage_recorder=lambda action, evidence: recorded.append((action, evidence)),
+        **dependencies,
+    )
+    assert result["requiresAgentConfiguration"]
+    assert {action for action, _ in recorded} == {
+        "runtime-flows-active", "delegated-authorization-configured",
+        "agent-parameter-sharing-verified",
+    }
+    assert "agent-parameter-sharing-verified" not in result["pendingStages"]
+    assert all(row == {"outcome": "not-applicable", "required": False} for _, row in recorded)
+    responses.reset()
+    changed = _connections()["value"]
+    changed[0]["name"] = "another-workday"
+    responses.add(**{**native.list_connections(items=changed), "url": response["url"]})
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="recorded|selected|connection"):
+        runtime.run_runtime_operation(
+            state, apply=True, approved_hash=approved, verifier=verify, **dependencies,
+        )
+
+
+def test_non_hybrid_runtime_cannot_adopt_an_unrecorded_connection(monkeypatch):
+    state = _native_connection_state()
+    monkeypatch.setattr(
+        runtime, "authenticate_connections",
+        lambda *_a, **_kw: pytest.fail("Missing Connections evidence must block before discovery"),
+    )
+    with pytest.raises(runtime.WorkdayConnectRuntimeError, match="recorded during Connections"):
+        runtime.run_runtime_operation(state, apply=False)
 
 
 @pytest.mark.parametrize(

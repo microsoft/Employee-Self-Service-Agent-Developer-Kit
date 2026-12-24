@@ -395,6 +395,62 @@ def test_native_connections_question_only_removes_package_clause() -> None:
     assert "package-installation question remains unchanged for hybrid." in normalized
 
 
+def test_native_runtime_keeps_shared_review_and_binding_confirmation() -> None:
+    guide = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
+    runtime = guide.split("## Runtime approval and apply", 1)[1]
+    assert runtime.index("Show only the returned `approvalSummary`") < runtime.index(
+        '"header": "Apply Workday changes"',
+    ) < runtime.index("python scripts/workday_connect.py runtime-approve") < runtime.index(
+        "python scripts/workday_connect.py runtime-apply",
+    ) < runtime.index("## Agent binding after flow activation")
+    normalized = " ".join(runtime.split())
+    before_question = " ".join(
+        runtime.split('"header": "Apply Workday changes"', 1)[0].split(),
+    )
+    assert "render every `approvalSummary.actions` entry as proposed changes" in before_question
+    assert "Do not show only a target table" in before_question
+    assert "Keep the connection and topic walkthrough after approval" in before_question
+    assert "do not claim these pending actions are already applied" in before_question
+    assert "render `approvalSummary.agentUrl` as a clickable link" in before_question
+    assert "Reuse this link when directing the maker to **Settings** > **Connection Settings** after apply." in before_question
+    assert "Do not substitute a ring-only portal link or ask the maker to reselect the agent." in before_question
+    assert "Do not add a native action-list recap" not in normalized
+    binding = runtime.split("## Agent binding after flow activation", 1)[1]
+    native = " ".join(binding.split("Topic metadata can report", 1)[0].split())
+    assert (
+        "**Is the Workday entry connected to the connection shown above?**"
+    ) in native
+    assert "Keep the header, options, ordering, and unset selection unchanged." in native
+
+
+def test_native_runtime_wiring_preserves_native_adapter_initialization() -> None:
+    text = (_WORKDAY_DA / "actions" / "wire-runtime-template-config.md").read_text(encoding="utf-8")
+    treatment = " ".join(text.split("## A.3 - Edit without replacing customer content", 1)[1].split())
+    assert "The instructions below remain unchanged for hybrid." in treatment
+    assert "Runtime Template Configurations schema name is shared, but its content is mode-specific" in treatment
+    assert "Never copy a hybrid Runtime Template Configurations body into a non-hybrid agent or the reverse." in treatment
+    assert "do not replace that content with the hybrid Common/REST topic bodies" in treatment
+    assert "`WorkdaySystemReadSOAPExecution` and `WorkdaySystemWriteSOAPExecution`" in treatment
+    assert "Preserve those on-demand adapter calls" in treatment
+    assert "Do not edit or push either SOAP adapter as part of this action." in treatment
+    assert "mode selection does not waive either check" in treatment
+
+
+def test_runtime_navigation_preserves_main_without_link_resolution_gate() -> None:
+    guide = (_WORKDAY_DA / "configure-power-platform.md").read_text(encoding="utf-8")
+    binding = guide.split("## Agent binding after flow activation", 1)[1]
+    instructions = binding.split('\"header\": \"Confirm Workday connection\"', 1)[0]
+    normalized = " ".join(instructions.split())
+    assert (
+        "Only now direct the maker to the selected agent's **Settings** > "
+        "**Connection Settings** page."
+    ) in normalized
+    assert "show the exact recorded Power Platform maker account" in normalized
+    assert "switch accounts or use a separate browser profile" in normalized
+    assert "report the missing link" not in normalized
+    assert "If the URL cannot be resolved" not in normalized
+
+
 def test_entra_waiting_boundary_follows_guided_handoff() -> None:
     entra = (_WORKDAY_DA / "provision-entra-app.md").read_text(
         encoding="utf-8"

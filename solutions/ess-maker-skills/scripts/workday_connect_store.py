@@ -1438,15 +1438,15 @@ class WorkdayConnectStore:
                 if record["makerUsername"].casefold() != str(maker.get("username") or "").casefold():
                     matches = False
                 elif state["activeTargetRealm"] == "dev" and phase_id in {
-                    "entra", "workday-admin", "connections",
+                    "entra", "workday-admin", "connections", "runtime",
                 }:
                     return
             message = (
                 "Saved template mode belongs to a different Dev target. "
                 "Retry Workday Preflight for the selected Development agent."
                 if not matches else
-                "This build supports non-hybrid Workday Connect through Connections only. "
-                "Non-hybrid Runtime and maker validation are not yet available. "
+                "This build supports non-hybrid Workday Connect through Runtime only. "
+                "Non-hybrid maker validation is not yet available. "
                 "No runtime package or flow operation was started."
             )
         else:
@@ -2341,18 +2341,18 @@ class WorkdayConnectStore:
                 "summary": (
                     "Dev template mode could not be established."
                     if mode == "unknown" else
-                    "Non-hybrid Runtime and maker validation are not yet available."
+                    "Non-hybrid maker validation is not yet available."
                 ),
                 "nextAction": (
                     "Retry native Preflight for the same selected Development agent."
                     if mode == "unknown" else
-                    "Connections are verified. Non-hybrid Runtime is not yet available "
-                    "in this build; no flow operation was started."
+                    "Runtime is verified. Non-hybrid maker validation is not yet available "
+                    "in this build; Connect is not Ready."
                 ),
             }
             if mode == "unknown" or (
                 mode == "non-hybrid"
-                and state["phases"]["connections"]["status"] == PhaseStatus.COMPLETE.value
+                and state["phases"]["runtime"]["status"] == PhaseStatus.COMPLETE.value
             ) else None
         )
         if mode in {"hybrid", "non-hybrid"} and "topicSchemas" not in state["templateMode"]:
@@ -2376,6 +2376,8 @@ class WorkdayConnectStore:
             required_profiles = set() if native_connections else set(
                 PHASE_REQUIRED_PROFILES[definition.identifier.value]
             )
+            if mode == "non-hybrid" and definition.identifier.value == "runtime":
+                required_profiles = {"workday-da:post-agent-wiring"}
             current_profiles = {
                 str(profile.get("profile") or ""): profile
                 for profile in profiles

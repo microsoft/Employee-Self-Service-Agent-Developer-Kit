@@ -698,6 +698,7 @@ def _agent_verification_context(
         "makerUsername": maker,
         "agentSchema": agent_schema,
         "agentFolder": _agent_folder(workspace_root, active_agent),
+        "nonHybrid": is_non_hybrid(state),
     }
 
 
@@ -710,6 +711,7 @@ def _verify_workday_topics(
     topics = resolve_workday_dialogs(
         context["agentFolder"],
         str(context["agentSchema"]),
+        non_hybrid=bool(context.get("nonHybrid")),
     )
     expectations = [
         {

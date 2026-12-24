@@ -172,7 +172,11 @@ def _applicability(runner, spec):
             from .checks.workday_da import reviewed_workday_topic_schemas
 
             schema = runner._da_native_snapshot["changeset"]["bot"]["schemaName"]
-            reviewed = {value.casefold() for value in reviewed_workday_topic_schemas(schema)}
+            from workday_connect_mode import is_non_hybrid
+
+            reviewed = {value.casefold() for value in reviewed_workday_topic_schemas(
+                schema, non_hybrid=is_non_hybrid(runner.config),
+            )}
             if not any(
                 topic["activation"] == "Active" and topic["topic"].casefold() not in reviewed
                 for topic in state.get("topics", [])
