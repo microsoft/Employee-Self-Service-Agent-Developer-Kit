@@ -12,6 +12,8 @@ from typing import Any, Callable, Mapping
 
 import yaml
 
+from workday_connect_mode import is_non_hybrid
+
 from agentbuilder import (
     AgentBuilderClient,
     AgentBuilderError,
@@ -248,6 +250,9 @@ def verify_local_runtime_workspace(
 ) -> dict[str, Any]:
     """Validate local runtime topic mappings without authenticating or writing."""
     context = _agent_verification_context(workspace_root, state)
+    if is_non_hybrid(state):
+        _topic_document({"localPath": str(Path(context["agentFolder"]) / "agent.mcs.yml")})
+        return context
     schema = context["agentSchema"]
     topics = [
         ("Conversation Start", f"{schema}.topic.ConversationStart"),

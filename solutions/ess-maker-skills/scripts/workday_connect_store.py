@@ -45,6 +45,7 @@ from workday_connect_model import (
     progress_text,
     synchronize_active_target,
     target_state_from_active,
+    template_mode_matches_scope,
     utc_now,
     validate_state,
 )
@@ -52,6 +53,7 @@ from workday_connect_migrations import (
     WorkdayConnectMigrationError,
     migrate_state,
 )
+from workday_connect_mode import validate_mode_record
 from workday_connect_state_policy import (
     blocker_category as _blocker_category,
     discard_legacy_workday_admin_authorization,
@@ -1359,6 +1361,11 @@ class WorkdayConnectStore:
                 and _target_scope_changed(state, values, changed_keys)
             ):
                 _rotate_lifecycle(state)
+            if (
+                section == "scope" and state.get("activeTargetRealm") == "dev"
+                and changed_keys & {"agent", "environmentId", "entraTenantId", "ring"}
+            ):
+                state.pop("templateMode", None)
             if invalidation_phase:
                 if verified_phase == invalidation_phase:
                     _invalidate_after_phase(state, invalidation_phase)
@@ -1397,6 +1404,51 @@ class WorkdayConnectStore:
                         )
 
         return self._mutate(mutation)
+
+    def record_template_mode(self, evidence: Mapping[str, Any]) -> dict[str, Any]:
+        record = copy.deepcopy(dict(evidence))
+        validate_mode_record(record)
+
+        def mutation(state: dict[str, Any]) -> None:
+            state["templateMode"] = record
+
+        return self._mutate(mutation)
+
+    def require_supported_template_mode(self) -> None:
+        state = self.load()
+        record = state.get("templateMode") or {}
+        mode = record.get("mode")
+        if mode is None:
+            return
+        if mode in {"hybrid", "non-hybrid"} and "topicSchemas" not in record:
+            message = (
+                "Saved template mode requires a fresh Dev system-topic inspection. "
+                "Retry Workday Preflight for the same selected Development agent."
+            )
+        elif mode == "hybrid":
+            dev_scope = (
+                state["scope"] if state["activeTargetRealm"] == "dev"
+                else (state["targets"].get("dev") or {}).get("scope", {})
+            )
+            if template_mode_matches_scope(record, dev_scope):
+                return
+            message = (
+                "Saved template mode belongs to a different Dev target. "
+                "Retry Workday Preflight for the selected Development agent."
+            )
+        else:
+            message = (
+                "Dev template mode could not be established. Retry Workday Preflight."
+                if mode == "unknown" else
+                "This build supports only Preflight for this Workday template. "
+                "The remaining non-hybrid Connect stages are not yet available. "
+                "No runtime package or flow operation was started."
+            )
+        error = WorkdayConnectStoreError(
+            message
+        )
+        error.suppress_blocker_persistence = True
+        raise error
 
     def record_target_discovery(
         self,
@@ -2272,6 +2324,28 @@ class WorkdayConnectStore:
 
         state = self.load()
         address_recovery = state["phases"]["preflight"].get("addressRecovery")
+        mode = (state.get("templateMode") or {}).get("mode")
+        mode_blocker = (
+            {
+                "summary": (
+                    "Dev template mode could not be established."
+                    if mode == "unknown" else
+                    "Only Preflight is available for this non-hybrid Workday template."
+                ),
+                "nextAction": (
+                    "Retry native Preflight for the same selected Development agent."
+                    if mode == "unknown" else
+                    "Complete or repair native Preflight only. Later non-hybrid "
+                    "Connect stages are not yet available in this build."
+                ),
+            }
+            if mode in {"unknown", "non-hybrid"} else None
+        )
+        if mode in {"hybrid", "non-hybrid"} and "topicSchemas" not in state["templateMode"]:
+            mode_blocker = {
+                "summary": "Saved template mode requires a fresh Dev system-topic inspection.",
+                "nextAction": "Retry Workday Preflight for the same selected Development agent.",
+            }
         effective_state = effective_validation_state(
             self.workspace_root,
             state,
@@ -2368,7 +2442,10 @@ class WorkdayConnectStore:
         return {
             "schemaVersion": 1,
             "provider": "workday",
-            "status": state["status"],
+            "status": (
+                "blocked" if mode_blocker and state["status"] == "ready"
+                else state["status"]
+            ),
             "activeTargetRealm": state["activeTargetRealm"],
             "targets": [
                 {
@@ -2393,6 +2470,10 @@ class WorkdayConnectStore:
                     if next_phase is not None
                     else None
                 ),
+            ) or mode_blocker,
+            **(
+                {"templateMode": mode, "continuationBlocked": True}
+                if mode_blocker else {}
             ),
             **(
                 {"targetRecovery": dict(address_recovery["targetRecovery"])}

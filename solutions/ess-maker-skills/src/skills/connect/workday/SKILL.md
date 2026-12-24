@@ -302,6 +302,33 @@ cannot be verified. Show the actual target blocker and supported recovery.
 
 ### Choose the presentation for the verified realm
 
+For a first Development start with every phase still pending and no
+`templateMode` in status, resolve the mode before showing the opening briefing,
+role table, or phase question:
+
+```powershell
+python scripts/workday_connect.py preflight --template-mode-only
+```
+
+Explain any native Microsoft sign-in before running it. This inspects only the
+selected Dev agent's live system topics and records the verified mode; it does
+not complete Preflight or perform Dataverse/package/tooling checks. Reread
+`status` and apply the mode-specific boundaries below before showing any plan.
+Do not show a roadmap, prerequisites, or completion promises for stages this
+layer does not support for the detected mode. Existing lifecycle resumes and
+promoted targets reuse their recorded topic-backed Dev mode. If an older
+flow-derived record requires refresh, use the same Dev target's Preflight
+recovery; never reclassify Test or Production or discard saved progress.
+
+Before presenting a plan or participant question, check `continuationBlocked`.
+For `templateMode: non-hybrid`, use only the shared native Preflight checks
+while that phase is unfinished; after it completes, show the returned blocker
+and stop. Do not present hybrid package/flow requirements or later-stage role
+questions. For `templateMode: unknown`, show the native configuration blocker
+and use only the same Dev target's Preflight recovery. Historical Ready
+evidence does not override either gate. These routing rules do not alter any
+hybrid briefing, messages, questions, or option ordering.
+
 - **First Development start:** Only when `activeTargetRealm` is `dev`, the
   lifecycle is not ready, all phases are still pending, and no administrator
   evidence has been captured, use the first-start briefing below. Any
@@ -343,6 +370,15 @@ generic six-phase Development plan.
 
 On the first start of a non-ready Development lifecycle, show this readiness
 briefing only after the realm and completion decisions above:
+
+Keep the briefing below unchanged for hybrid. For verified non-hybrid, keep
+its structure, phase order, administrator rows, and remaining wording. In the
+applicable rows, remove only supported package choice, package installation,
+Microsoft Dataverse, flow activation/authorization, runtime permissions and
+connection sharing, and associated privileges. Retain the Workday connection,
+topic activation, and Environment Maker access; do not replace the table or
+add a separate native roadmap. The mode-specific stage boundaries above still
+apply.
 
 > Here's who may be needed to connect Workday to your ESS HR agent:
 >
@@ -400,6 +436,8 @@ For a resolved, non-ready lifecycle, after the applicable presentation:
 
 Do not render internal action IDs, hashes, or the full JSON state. Do not
 replace the phase explanation with only `Current phase: {title}`.
+For non-hybrid, render only the returned `whatHappens` items in this same
+format; do not invent replacement bullets for omitted Dataverse/package steps.
 
 For a non-ready lifecycle, determine the current phase's required participants
 from `nextPhaseId`:
@@ -523,6 +561,17 @@ remains unchanged. After a phase completes and `status` returns a different
 `nextPhaseId`, evaluate and ask for that new phase.
 
 Dispatch from `nextPhaseId`:
+
+Preflight automatically classifies the exact selected Dev template from its
+live Workday system topics, before Dataverse/package requirements. Do not ask
+the maker to select hybrid or non-hybrid. Follow the mode-specific boundaries
+in `install-extension.md`: this layer supports non-hybrid **Preflight only**.
+After non-hybrid Preflight, stop rather than dispatching another phase or
+presenting its role/approval questions, even if `nextPhaseId` names that phase.
+Unknown mode blocks continuation. Do not reset saved hybrid progress or change
+any existing hybrid messages, elicitation wording, option order, or handoffs.
+Test and Production reuse the Dev-derived mode, never an independent topic
+classification; their identity/access/readiness checks are not waived.
 
 Preflight dispatch is foundation-only: use the Preflight guide only for Setup's
 initial Development target. For an active Test or Production target, do not

@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 
 BOT_ID = "00000000-0000-4000-8000-000000000001"
@@ -21,6 +22,17 @@ def isolate_local_prerequisites(monkeypatch):
     # Target/package tests isolate local probes covered in test_workday_connect_prerequisites.
     import workday_connect_preflight as preflight
     monkeypatch.setattr(preflight, "check_prerequisites", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        preflight, "read_dev_template_mode",
+        lambda _root, **kwargs: {
+            "mode": "hybrid",
+            "topicSchemas": workday_mode_topics(kwargs["agent"]["schemaName"], "hybrid"),
+            "identity": {
+                "username": kwargs["maker_username"] or "maker@example.com",
+                "tenantId": kwargs["tenant_id"],
+            },
+        },
+    )
 
 
 def _write_foundation(
@@ -515,6 +527,155 @@ def test_controller_persists_target_specific_address_recovery(tmp_path, monkeypa
     assert blocker["targetRecovery"] == payload["details"]["targetRecovery"]
     assert blocker["targetRecovery"]["environmentId"] == "agent-environment"
     assert blocker["targetRecovery"]["kind"] == "dataverse-address-refresh"
+
+
+@pytest.mark.parametrize("completed_progress", [False, True])
+def test_cli_unknown_mode_retry_can_repair_hybrid_address_and_finish_preflight(
+    tmp_path, monkeypatch, capsys, completed_progress,
+):
+    import functools
+    import sys
+    import workday_connect as controller
+    import workday_connect_mode as modes
+    import workday_connect_model as model
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    common = {
+        "token_provider": lambda *_args, **_kwargs: "token",
+        "identity_provider": lambda *_args, **_kwargs: {
+            "username": "maker@example.com", "tenantId": "tenant-id",
+        },
+        "query": lambda *_args: [{"uniquename": "msdyn_EssWorkdayRuntime"}],
+    }
+    if completed_progress:
+        preflight.run_preflight(
+            tmp_path, dataverse_url=None, maker_username="maker@example.com",
+            store=store, **common,
+        )
+        for phase in ("entra", "workday-admin"):
+            for action in model.PHASE_REQUIRED_ACTIONS[phase]:
+                store.complete_action(phase, action, evidence={"outcome": "verified"})
+            store.set_phase_status(phase, "complete")
+    before = store.load()
+    setup_path = tmp_path / ".local" / "setup" / "config.json"
+    setup_before = setup_path.read_bytes()
+    observations = 0
+
+    def observe(_root, **kwargs):
+        nonlocal observations
+        observations += 1
+        if observations == 1:
+            raise modes.WorkdayConnectModeError("Temporary topic-read failure")
+        return {
+            "mode": "hybrid",
+            "topicSchemas": workday_mode_topics(kwargs["agent"]["schemaName"], "hybrid"),
+            "identity": {"username": "maker@example.com", "tenantId": "tenant-id"},
+        }
+
+    monkeypatch.setattr(preflight, "read_dev_template_mode", observe)
+    monkeypatch.setattr(controller, "_ensure_migration_baseline", lambda *_args: None)
+    monkeypatch.setattr(controller, "_run_profile_gate", lambda *_args: None)
+    monkeypatch.setattr(controller, "flush_lifecycle_telemetry", lambda: None)
+    monkeypatch.setattr(controller, "run_preflight", functools.partial(preflight.run_preflight, **common))
+
+    def invoke(*arguments, fails=False):
+        monkeypatch.setattr(sys, "argv", [
+            "workday_connect.py", "--root", str(tmp_path), *arguments,
+        ])
+        if fails:
+            with pytest.raises(SystemExit) as failure:
+                controller.main()
+            assert failure.value.code == 1
+            return json.loads(capsys.readouterr().err.split(controller.ERROR_MARKER)[1])
+        controller.main()
+        return json.loads(capsys.readouterr().out.split(controller.RESULT_MARKER)[1])
+
+    first = invoke("preflight", fails=True)
+    assert first["details"]["templateMode"] == "unknown"
+    assert store.load()["templateMode"]["mode"] == "unknown"
+    config_path = tmp_path / ".local" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["dataverseEndpoint"] = "https://stale.crm.dynamics.com"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    retry = invoke("preflight", fails=True)
+    assert retry["details"]["targetRecovery"]["kind"] == "dataverse-address-refresh"
+    assert store.load()["templateMode"]["mode"] == "hybrid"
+    assert store.load()["scope"] == before["scope"]
+    monkeypatch.setattr(controller, "repair_dataverse_target", functools.partial(
+        preflight.repair_dataverse_target,
+        authenticator=lambda *_args, **_kwargs: ("token", "tenant-id", "maker@example.com"),
+        environment_loader=lambda *_args: [{"id": "agent-environment", "url": ENV_URL}],
+    ))
+    invoke(
+        "repair-dataverse-target", "--agent-id", BOT_ID,
+        "--environment-id", "agent-environment", "--tenant-id", "tenant-id",
+        "--ring", "prod", "--maker-username", "maker@example.com",
+    )
+    invoke("preflight")
+    after = store.load()
+    assert observations == 3
+    assert after["phases"]["preflight"]["status"] == "complete"
+    assert after["phases"]["preflight"]["blocker"] is None
+    assert "addressRecovery" not in after["phases"]["preflight"]
+    for phase in ("entra", "workday-admin"):
+        expected = dict(before["phases"][phase])
+        if not completed_progress:
+            expected["updatedAt"] = after["phases"][phase]["updatedAt"]
+        assert after["phases"][phase] == expected
+    assert after["targets"]["test"] == before["targets"]["test"]
+    assert after["targets"]["prod"] == before["targets"]["prod"]
+    assert setup_path.read_bytes() == setup_before
+
+
+@pytest.mark.parametrize("invalid", [
+    "unknown", "non-hybrid", "legacy", "different-agent",
+    "different-environment", "different-maker",
+])
+def test_address_repair_rejects_unverified_or_mismatched_mode(tmp_path, invalid):
+    import workday_connect_preflight as preflight
+    from workday_connect_store import WorkdayConnectStore
+
+    _write_foundation(tmp_path, dataverse_url=ENV_URL)
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    schema = "gptagent_copilotforemployeeselfservicehr"
+    record = {
+        "mode": "hybrid", "topicSchemas": workday_mode_topics(schema, "hybrid"),
+        "realm": "dev", "agentId": BOT_ID, "schemaName": schema,
+        "environmentId": "agent-environment", "tenantId": "tenant-id",
+        "ring": "prod", "makerUsername": "maker@example.com",
+    }
+    if invalid == "unknown":
+        record.update(mode="unknown", topicSchemas=None, reason="Topic read unavailable")
+    elif invalid == "non-hybrid":
+        record.update(mode="non-hybrid", topicSchemas=workday_mode_topics(schema))
+    elif invalid == "different-agent":
+        record["agentId"] = "00000000-0000-4000-8000-000000000002"
+    elif invalid == "different-environment":
+        record["environmentId"] = "another-environment"
+    elif invalid == "different-maker":
+        record["makerUsername"] = "another@example.com"
+    if invalid == "legacy":
+        record.pop("topicSchemas")
+        record["flowCount"] = 1
+        state = store.load()
+        state["templateMode"] = record
+        store.config_path.write_text(json.dumps(state), encoding="utf-8")
+    else:
+        store.record_template_mode(record)
+    before = store.config_path.read_bytes()
+    with pytest.raises(preflight.WorkdayConnectPreflightError, match="verified hybrid mode"):
+        preflight.repair_dataverse_target(
+            tmp_path, store=store, agent_id=BOT_ID, environment_id="agent-environment",
+            tenant_id="tenant-id", ring="prod", maker_username="maker@example.com",
+            authenticator=lambda *_a, **_kw: pytest.fail("No inventory sign-in expected"),
+            environment_loader=lambda *_a: pytest.fail("No inventory read expected"),
+        )
+    assert store.config_path.read_bytes() == before
 
 
 def test_cli_address_recovery_preserves_completed_evidence_until_success(
