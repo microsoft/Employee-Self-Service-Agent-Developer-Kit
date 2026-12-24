@@ -33,6 +33,7 @@ from workday_connect_model import (
     environment_id_key,
     load_catalog,
     plan_hash,
+    template_mode_matches_scope,
     validate_state,
 )
 from workday_connect_prerequisites import check_prerequisites
@@ -553,6 +554,22 @@ def repair_dataverse_target(
         )
     if not maker_username.strip():
         raise WorkdayConnectPreflightError("Repair requires the selected maker account.")
+    mode = state.get("templateMode")
+    if mode is not None and (
+        mode["mode"] != "hybrid"
+        or "topicSchemas" not in mode
+        or str(mode.get("makerUsername") or "").casefold() != maker_username.casefold()
+        or not template_mode_matches_scope(mode, {
+            "agent": target.agent,
+            "environmentId": target.environment_id,
+            "entraTenantId": target.tenant_id,
+            "ring": target.foundation_ring,
+        })
+    ):
+        raise WorkdayConnectPreflightError(
+            "Address repair requires verified hybrid mode for the unchanged "
+            "Dev target and maker. Retry Workday Preflight."
+        )
     inventory_path = workspace_root / ".local" / "setup" / f"environment-list-{canonical_ring}.json"
     inventory_before = inventory_path.read_bytes() if inventory_path.exists() else None
     try:
@@ -695,6 +712,7 @@ def run_preflight(
     pac_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     defer_completion: bool = False,
     hybrid_baseline: Callable[[], None] | None = None,
+    template_mode_only: bool = False,
 ) -> dict[str, Any]:
     active_catalog = catalog or load_catalog()
     state_store = store or WorkdayConnectStore(workspace_root)
@@ -733,17 +751,16 @@ def run_preflight(
             foundation=foundation,
         )
         if observation.get("mode") not in {"hybrid", "non-hybrid"}:
-            raise WorkdayConnectModeError("Dev configuration did not establish a known template mode.")
+            raise WorkdayConnectModeError("Dev system topics did not establish a known template mode.")
     except (AgentBuilderError, OSError, RuntimeError, ValueError, SystemExit) as exc:
         state_store.record_template_mode({
-            **mode_source, "mode": "unknown", "flowCount": None,
+            **mode_source, "mode": "unknown", "topicSchemas": None,
             "makerUsername": intended_maker,
-            "reason": "The selected agent's exact Dev configuration could not be verified.",
+            "reason": "The selected Dev agent's Workday system topics could not be verified.",
         })
         error = WorkdayConnectPreflightError(
-            "Workday template mode is unknown. The selected agent's exact Dev "
-            "configuration must contain a valid flows object. Retry native sign-in "
-            "or restore access to that configuration; no Dataverse or package "
+            "Workday template mode is unknown. Verify the selected Dev agent and "
+            "its Workday system topics, then retry Preflight; no Dataverse or package "
             f"discovery was attempted. {exc}",
             details={"templateMode": "unknown"},
         )
@@ -755,7 +772,7 @@ def run_preflight(
     intended_maker = intended_maker or observation["identity"]["username"]
     mode_evidence = {
         **mode_source, "mode": observation["mode"],
-        "flowCount": observation["flowCount"],
+        "topicSchemas": observation["topicSchemas"],
         "makerUsername": observation["identity"]["username"],
     }
     if not hybrid:
@@ -784,11 +801,20 @@ def run_preflight(
             )
             error.suppress_blocker_persistence = True
             raise error
+    if template_mode_only:
+        state_store.record_template_mode(mode_evidence)
+        return {
+            "templateMode": observation["mode"],
+            "detectionOnly": True,
+            "status": state_store.status(),
+        }
+    if not hybrid:
         target = native_target
         identity = observation["identity"]
         required_schema = None
         package_installed = False
     else:
+        state_store.record_template_mode(mode_evidence)
         if hybrid_baseline is not None:
             hybrid_baseline()
             state = state_store.load()

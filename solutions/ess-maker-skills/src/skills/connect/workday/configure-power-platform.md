@@ -15,6 +15,10 @@ another question. Continue only from verified controller evidence.
 ## Connections
 
 Use the detected template mode; do not ask the maker to choose it.
+For non-hybrid, preserve the shared conversation text, walkthrough order,
+question headers, options, and unset selections. Omit only the hybrid-only
+details identified below; do not replace the remaining guidance with a new
+native conversation flow.
 For non-hybrid, run the same preparation and discovery commands below, but
 preparation records that the package is not applicable without authentication,
 installation approval, or a Dataverse query. Only the native Workday physical

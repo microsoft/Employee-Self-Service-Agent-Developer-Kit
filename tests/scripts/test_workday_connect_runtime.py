@@ -104,7 +104,9 @@ def _native_connection_state(ring="test"):
     state["scope"].update(dataverseUrl="", packageFlavor=None)
     state["scope"]["agent"]["schemaName"] = "gptagent_copilotforemployeeselfservicehr"
     state["templateMode"] = {
-        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "mode": "non-hybrid",
+        "topicSchemas": native.workday_mode_topics(state["scope"]["agent"]["schemaName"]),
+        "realm": "dev",
         "agentId": BOT_ID, "schemaName": state["scope"]["agent"]["schemaName"],
         "environmentId": native.MOCK_ENV_ID, "tenantId": TENANT_ID,
         "ring": ring, "makerUsername": "maker@contoso.com",
@@ -232,7 +234,10 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
     if dataverse_present:
         scope.update(dataverseUrl="https://org.crm.dynamics.com", packageFlavor="runtime")
     if not non_hybrid:
-        state["templateMode"].update(mode="hybrid", flowCount=1)
+        state["templateMode"].update(
+            mode="hybrid",
+            topicSchemas=native.workday_mode_topics(state["scope"]["agent"]["schemaName"], "hybrid"),
+        )
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
     store.merge_section("scope", scope)
