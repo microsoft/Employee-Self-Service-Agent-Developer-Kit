@@ -37,7 +37,7 @@ from workday_connect_model import (
     validate_state,
 )
 from workday_connect_prerequisites import check_prerequisites
-from workday_connect_mode import WorkdayConnectModeError, read_dev_template_mode
+from workday_connect_mode import WorkdayConnectModeError, is_non_hybrid, read_dev_template_mode
 from workday_connect_store import WorkdayConnectStore, _atomic_write_json
 
 
@@ -1024,12 +1024,27 @@ def prepare_connections_package(
     active_catalog = catalog or load_catalog()
     state_store = store or WorkdayConnectStore(workspace_root)
     state = state_store.load()
-    state_store.require_supported_template_mode()
+    state_store.require_supported_template_mode(phase_id="connections")
     if state["phases"]["workday-admin"]["status"] != "complete":
         raise WorkdayConnectPreflightError(
             "Complete the Microsoft Entra and Workday administrator phases "
             "before installing the Workday package."
         )
+    if is_non_hybrid(state):
+        if approved_install_hash:
+            raise WorkdayConnectPreflightError(
+                "Package installation approval does not apply to a non-hybrid template."
+            )
+        state_store.complete_action(
+            "connections", "verify-package",
+            evidence={"outcome": "not-applicable", "required": False},
+        )
+        return {
+            "requiresApproval": False,
+            "verified": True,
+            "package": {"required": False, "action": "not-applicable"},
+            "status": state_store.status(),
+        }
     scope = state.get("scope") or {}
     maker = (
         (state.get("operators") or {}).get("powerPlatformMaker") or {}

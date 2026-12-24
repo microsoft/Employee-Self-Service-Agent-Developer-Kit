@@ -222,6 +222,25 @@ def test_preflight_remediation_requires_package_only_for_hybrid(non_hybrid):
         )
 
 
+@pytest.mark.parametrize("non_hybrid", [False, True])
+def test_connections_remediation_matches_required_connectors(non_hybrid):
+    from workday_connect_flightcheck import _customer_remediation
+
+    state = _state()
+    if non_hybrid:
+        state["templateMode"] = {"mode": "non-hybrid"}
+    remediation = _customer_remediation("connections", "flightcheck-client-unavailable", state)
+    if non_hybrid:
+        assert "recorded Workday connection" in remediation
+        assert "confirmed Workday target values" in remediation
+        assert "both" not in remediation
+    else:
+        assert remediation == (
+            "Review both recorded Power Platform connections and their "
+            "owners, then rerun connection verification."
+        )
+
+
 def test_requested_context_can_omit_agent_id_when_resolved_context_matches():
     from workday_connect_flightcheck import evaluate_contract
 
