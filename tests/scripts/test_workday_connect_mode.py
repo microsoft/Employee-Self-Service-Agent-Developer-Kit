@@ -17,6 +17,9 @@ import yaml
 
 import workday_connect_mode as modes
 import workday_connect_preflight as preflight
+from tests.mocks.agentbuilder_connectivity import (
+    agent as native_agent, dialog_component_change, dialog_components, workday_mode_topics,
+)
 from workday_connect_store import WorkdayConnectStore, WorkdayConnectStoreError
 from tests.scripts.test_workday_connect_preflight import (
     BOT_ID, ENV_URL, _write_foundation,
@@ -26,51 +29,85 @@ SCHEMA = "gptagent_copilotforemployeeselfservicehr"
 MAKER = "maker@example.com"
 
 
-def _configuration(flows):
-    return {"realm": "Dev", "cdsBotId": BOT_ID, "schemaName": SCHEMA, "flows": flows}
+def _components(schemas, status="Active"):
+    return dialog_components([
+        dialog_component_change(schema_name=name, status=status) for name in schemas
+    ])
 
 
-@pytest.mark.parametrize("flows,expected", [({}, "non-hybrid"), ({"flow": {}}, "hybrid")])
-def test_classification_uses_only_explicit_dev_flows(flows, expected):
-    configuration = _configuration(flows)
-    configuration.update({"workflowCount": 99, "packages": ["msdyn_EssWorkdayRuntime"]})
-    assert modes.classify_dev_configuration(
-        configuration, agent_id=BOT_ID, schema_name=SCHEMA,
-    ) == {"mode": expected, "flowCount": len(flows)}
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+@pytest.mark.parametrize("status", ["Active", "Inactive"])
+def test_classification_uses_exact_system_topic_presence(mode, status):
+    schemas = workday_mode_topics(SCHEMA, mode)
+    inventory = _components(schemas, status)
+    inventory.update({"flows": {}, "workflowCount": 99, "packages": ["msdyn_EssWorkdayRuntime"]})
+    assert modes.classify_dev_topics(inventory, agent_id=BOT_ID, schema_name=SCHEMA) == {
+        "mode": mode, "topicSchemas": schemas,
+    }
 
 
-@pytest.mark.parametrize("change", [
-    {"flows": None}, {"flows": []}, {"flows": ""}, {"flows": 0},
-    {"realm": "Test"}, {"realm": "Prod"}, {"realm": None},
-    {"cdsBotId": "00000000-0000-4000-8000-000000000002"},
-    {"cdsBotId": "invalid"}, {"schemaName": "other"}, {"schemaName": None},
+@pytest.mark.parametrize("schemas", [
+    [],
+    workday_mode_topics(SCHEMA)[:1],
+    workday_mode_topics(SCHEMA)[1:],
+    workday_mode_topics(SCHEMA) + workday_mode_topics(SCHEMA, "hybrid"),
+    workday_mode_topics(SCHEMA)[:1] + workday_mode_topics(SCHEMA, "hybrid"),
+    workday_mode_topics(SCHEMA, "hybrid") * 2,
+    workday_mode_topics(SCHEMA) * 2,
+    workday_mode_topics("other"),
+    [f"{SCHEMA}.topic.WorkdaySystemGetRESTExecution"],
+    [f"{SCHEMA}.topic.NotWorkdaySystemGetCommonExecution"],
 ])
-def test_unknown_configuration_is_not_treated_as_flowless(change):
+def test_missing_partial_duplicate_or_conflicting_markers_are_unknown(schemas):
     with pytest.raises(modes.WorkdayConnectModeError):
-        modes.classify_dev_configuration(
-            {**_configuration({}), **change}, agent_id=BOT_ID, schema_name=SCHEMA,
-        )
+        modes.classify_dev_topics(_components(schemas), agent_id=BOT_ID, schema_name=SCHEMA)
 
 
-@pytest.mark.parametrize("configuration", [None, [], {}, {"realm": "Dev", "cdsBotId": BOT_ID, "schemaName": SCHEMA}])
-def test_missing_configuration_or_flows_is_unknown(configuration):
+@pytest.mark.parametrize("payload", [
+    None, [], {}, {"botComponentChanges": None}, {"botComponentChanges": {}},
+    {"botComponentChanges": [None]}, {"botComponentChanges": [{"component": None}]},
+    _components([""]), _components([f"{SCHEMA}.topic.WorkdaySystemGetCommonExecution"]) | {
+        "botComponentChanges": [{"component": {"$kind": "DialogComponent", "schemaName": None}}],
+    },
+])
+def test_malformed_topic_inventory_is_unknown(payload):
     with pytest.raises(modes.WorkdayConnectModeError):
-        modes.classify_dev_configuration(configuration, agent_id=BOT_ID, schema_name=SCHEMA)
+        modes.classify_dev_topics(payload, agent_id=BOT_ID, schema_name=SCHEMA)
+
+
+def test_malformed_component_cannot_hide_a_conflicting_mode_marker():
+    payload = _components(workday_mode_topics(SCHEMA, "hybrid"))
+    malformed = dialog_component_change(schema_name=workday_mode_topics(SCHEMA)[0])
+    malformed["component"].pop("$kind")
+    payload["botComponentChanges"].append(malformed)
+    with pytest.raises(modes.WorkdayConnectModeError, match="without a kind"):
+        modes.classify_dev_topics(payload, agent_id=BOT_ID, schema_name=SCHEMA)
+
+
+def test_topics_from_a_different_agent_are_not_accepted():
+    payload = _components(workday_mode_topics(SCHEMA))
+    payload["botComponentChanges"][0]["component"]["parentBotId"] = (
+        "00000000-0000-4000-8000-000000000002"
+    )
+    with pytest.raises(modes.WorkdayConnectModeError, match="different agent"):
+        modes.classify_dev_topics(payload, agent_id=BOT_ID, schema_name=SCHEMA)
 
 
 @pytest.fixture
 def native_read():
     cassette = Path(__file__).parents[1] / "fixtures" / "cassettes" / "agentbuilder_readiness.yaml"
     interactions = yaml.safe_load(cassette.read_text(encoding="utf-8"))["interactions"]
-    return next(row for row in interactions if "/configure?" in row["request"]["uri"])
+    return [
+        row for row in interactions if "/minimalBots/api/" in row["request"]["uri"]
+    ]
 
 
 def _reader_kwargs(native_read):
     from agentbuilder import derive_environment_host
 
-    configuration = json.loads(native_read["response"]["body"]["string"])
+    metadata = json.loads(native_read[0]["response"]["body"]["string"])
     return {
-        "agent": {"botId": configuration["cdsBotId"], "schemaName": configuration["schemaName"]},
+        "agent": {"botId": metadata["botId"], "schemaName": SCHEMA},
         "environment_id": "00000000-0000-0000-0000-000000000000",
         "tenant_id": "00000000-0000-0000-0000-000000002222",
         "ring": "test", "maker_username": MAKER,
@@ -81,7 +118,7 @@ def _reader_kwargs(native_read):
 
 
 @responses.activate
-def test_native_reader_replays_captured_dev_configuration(tmp_path, native_read):
+def test_native_reader_replays_captured_agent_and_components_without_configure(tmp_path, native_read):
     kwargs = _reader_kwargs(native_read)
     calls = []
 
@@ -89,28 +126,74 @@ def test_native_reader_replays_captured_dev_configuration(tmp_path, native_read)
         calls.append((ring, options))
         return "native-test-token", kwargs["tenant_id"], MAKER
 
-    # Normalize only the cassette's redacted host; preserve its endpoint and body.
-    uri = native_read["request"]["uri"].replace(
-        urlsplit(native_read["request"]["uri"]).netloc,
-        urlsplit(kwargs["foundation"]["powerPlatformApiEndpoint"]).netloc,
-    )
-    responses.add(
-        responses.GET, uri,
-        json=json.loads(native_read["response"]["body"]["string"]), status=200,
-    )
-    result = modes.read_dev_template_mode(tmp_path, **kwargs, authenticator=authenticate)
-    assert result == {
-        "mode": "non-hybrid", "flowCount": 0,
-        "identity": {"username": MAKER, "tenantId": kwargs["tenant_id"]},
-    }
-    assert len(responses.calls) == 1
-    assert responses.calls[0].request.url == uri
+    # Preserve captured methods, paths and bodies; use the SDK's current version query.
+    from agentbuilder import DEFAULT_API_VERSION, NATIVE_ALM_API_VERSION
+
+    uris = []
+    for row in native_read:
+        uri = row["request"]["uri"].replace(
+            urlsplit(row["request"]["uri"]).netloc,
+            urlsplit(kwargs["foundation"]["powerPlatformApiEndpoint"]).netloc,
+        )
+        version = NATIVE_ALM_API_VERSION if row["request"]["method"] == "POST" else DEFAULT_API_VERSION
+        uri = urlsplit(uri)._replace(query=f"api-version={version}").geturl()
+        uris.append(uri)
+        responses.add(
+            row["request"]["method"], uri,
+            json=json.loads(row["response"]["body"]["string"]), status=200,
+        )
+    # The unmodified captured agent has no Workday mode markers, not an empty-flow native template.
+    with pytest.raises(modes.WorkdayConnectModeError, match="missing, incomplete, or conflicting"):
+        modes.read_dev_template_mode(tmp_path, **kwargs, authenticator=authenticate)
+    assert [call.request.url for call in responses.calls] == uris
+    assert [call.request.method for call in responses.calls] == ["GET", "POST"]
+    assert json.loads(responses.calls[1].request.body) == {}
     assert calls == [("test", {
         "cache_path": tmp_path / ".local" / ".agentbuilder_token_cache.bin",
         "account_hint": MAKER, "return_account_identity": True,
         "require_account_identity": True, "emit_account_identity": False,
     })]
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+def test_native_reader_classifies_captured_component_shape(tmp_path, native_read, mode):
+    kwargs = _reader_kwargs(native_read)
+    selected_id = kwargs["agent"]["botId"]
+    metadata = {**native_agent(), "botId": selected_id}
+    client = SimpleNamespace(
+        get_agent=lambda selected: metadata if selected == selected_id else pytest.fail("Wrong agent"),
+        fetch_components=lambda selected: _components(workday_mode_topics(SCHEMA, mode))
+        if selected == selected_id else pytest.fail("Wrong agent"),
+    )
+    result = modes.read_dev_template_mode(
+        tmp_path, **kwargs,
+        authenticator=lambda *_a, **_kw: ("token", kwargs["tenant_id"], MAKER),
+        client_factory=lambda *_a, **_kw: client,
+    )
+    assert result == {
+        "mode": mode, "topicSchemas": workday_mode_topics(SCHEMA, mode),
+        "identity": {"username": MAKER, "tenantId": kwargs["tenant_id"]},
+    }
+
+
+@pytest.mark.parametrize("change", [
+    {"realm": "Test"}, {"realm": "Prod"}, {"realm": None},
+    {"botId": "00000000-0000-4000-8000-000000000002"},
+    {"botId": "invalid"}, {"schemaName": "other"},
+])
+def test_reader_rejects_wrong_agent_or_realm_before_fetching_topics(tmp_path, native_read, change):
+    kwargs = _reader_kwargs(native_read)
+    client = SimpleNamespace(
+        get_agent=lambda _selected: {**native_agent(), "botId": kwargs["agent"]["botId"], **change},
+        fetch_components=lambda *_a: pytest.fail("No component read expected"),
+    )
+    with pytest.raises(modes.WorkdayConnectModeError):
+        modes.read_dev_template_mode(
+            tmp_path, **kwargs,
+            authenticator=lambda *_a, **_kw: ("token", kwargs["tenant_id"], MAKER),
+            client_factory=lambda *_a, **_kw: client,
+        )
 
 
 @pytest.mark.parametrize("tenant,maker", [
@@ -140,7 +223,7 @@ def test_reader_rejects_wrong_environment_before_authentication(tmp_path, native
 
 def _observe(mode):
     return {
-        "mode": mode, "flowCount": 0 if mode == "non-hybrid" else 1,
+        "mode": mode, "topicSchemas": workday_mode_topics(SCHEMA, mode),
         "identity": {"username": MAKER, "tenantId": "tenant-id"},
     }
 
@@ -177,7 +260,7 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     assert result["status"]["templateMode"] == "non-hybrid"
     assert not result["status"]["continuationBlocked"]
     assert state["templateMode"] == {
-        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "mode": "non-hybrid", "topicSchemas": workday_mode_topics(SCHEMA), "realm": "dev",
         "agentId": BOT_ID, "schemaName": SCHEMA, "environmentId": "agent-environment",
         "tenantId": "tenant-id", "ring": "prod", "makerUsername": MAKER,
     }
@@ -189,6 +272,73 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="runtime")
     with pytest.raises(preflight.WorkdayConnectPreflightError, match="Complete the Microsoft Entra"):
         preflight.prepare_connections_package(tmp_path, token_provider=_forbidden, installer=_forbidden)
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+def test_first_start_mode_inspection_precedes_briefing_without_advancing_preflight(
+    tmp_path, monkeypatch, capsys, mode,
+):
+    import workday_connect as controller
+
+    _write_foundation(tmp_path)
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    before = copy.deepcopy(store.load()["phases"])
+    monkeypatch.setattr(preflight, "read_dev_template_mode", lambda *_a, **_kw: _observe(mode))
+    monkeypatch.setattr(preflight, "resolve_target", _forbidden)
+    monkeypatch.setattr(preflight, "check_prerequisites", _forbidden)
+    monkeypatch.setattr(controller, "_ensure_migration_baseline", _forbidden)
+    monkeypatch.setattr(controller, "_run_profile_gate", _forbidden)
+    monkeypatch.setattr(controller.sys, "argv", [
+        "workday_connect.py", "--root", str(tmp_path), "preflight", "--template-mode-only",
+    ])
+    controller.main()
+    result = json.loads(capsys.readouterr().out.split(controller.RESULT_MARKER)[1])
+    assert result["templateMode"] == mode and result["detectionOnly"]
+    assert result["status"]["nextPhaseId"] == "preflight"
+    assert not result.get("lifecycleComplete")
+    assert store.load()["phases"] == before
+    assert store.load()["scope"] == {}
+    assert store.load()["templateMode"]["mode"] == mode
+
+
+@pytest.mark.parametrize("non_hybrid", [False, True])
+@pytest.mark.parametrize("phase", ["preflight", "connections"])
+def test_phase_summary_only_omits_inapplicable_dataverse_details(non_hybrid, phase):
+    from workday_connect_model import PHASE_BY_ID, default_state, next_phase_summary
+
+    state = default_state()
+    if non_hybrid:
+        state["templateMode"] = {"mode": "non-hybrid"}
+    if phase == "connections":
+        for previous in ("preflight", "entra", "workday-admin"):
+            state["phases"][previous]["status"] = "complete"
+    native = {
+        "preflight": [
+            "Confirm the selected ESS HR agent, Power Platform environment, and maker account.",
+            "Reuse setup-complete capacity evidence.",
+        ],
+        "connections": [
+            "Find or guide creation of the Workday connection in the selected environment.",
+            "Use the verified Workday values and confirm the connection is live before runtime configuration.",
+        ],
+    }
+    expected = native[phase] if non_hybrid else list(PHASE_BY_ID[phase].what_happens)
+    assert next_phase_summary(state)["whatHappens"] == expected
+
+
+def test_first_start_guide_classifies_before_the_roadmap():
+    guide = (
+        Path(preflight.__file__).parents[1]
+        / "src" / "skills" / "connect" / "workday" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    presentation = guide.split("### Choose the presentation for the verified realm", 1)[1]
+    inspection = presentation.split("- **First Development start:**", 1)[0]
+    normalized = " ".join(inspection.split())
+    assert "no `templateMode` in status" in normalized
+    assert "before showing the opening briefing, role table, or phase question" in normalized
+    assert "preflight --template-mode-only" in inspection
+    assert "Reread `status`" in normalized
 
 
 def test_unknown_mode_stops_before_dataverse_and_preserves_saved_progress(tmp_path, monkeypatch):
@@ -283,7 +433,7 @@ def test_saved_hybrid_mode_cannot_be_borrowed_for_another_dev_agent(tmp_path):
             "environmentId": "environment-id", "entraTenantId": "tenant-id", "ring": "prod",
         })
         record = {
-            "mode": "hybrid", "flowCount": 1, "realm": "dev", "agentId": BOT_ID,
+            "mode": "hybrid", "topicSchemas": workday_mode_topics(SCHEMA, "hybrid"), "realm": "dev", "agentId": BOT_ID,
             "schemaName": SCHEMA, "environmentId": "other-environment",
             "tenantId": "tenant-id", "ring": "prod", "makerUsername": MAKER,
         }
@@ -341,7 +491,7 @@ def test_promotion_retains_dev_mode_without_reclassification(tmp_path, monkeypat
         _record_dev(store)
         scope = store.load()["scope"]
         record = {
-            "mode": "hybrid", "flowCount": 1, "realm": "dev",
+            "mode": "hybrid", "topicSchemas": workday_mode_topics(scope["agent"]["schemaName"], "hybrid"), "realm": "dev",
             "agentId": scope["agent"]["botId"], "schemaName": scope["agent"]["schemaName"],
             "environmentId": scope["environmentId"], "tenantId": scope["entraTenantId"],
             "ring": scope["ring"], "makerUsername": MAKER,
@@ -377,7 +527,7 @@ def test_invalid_mode_evidence_cannot_be_persisted(tmp_path, changes):
         store.initialize()
         with pytest.raises(modes.WorkdayConnectModeError):
             store.record_template_mode({
-                "mode": "hybrid", "flowCount": 1, "realm": "dev",
+                "mode": "hybrid", "topicSchemas": workday_mode_topics(SCHEMA, "hybrid"), "realm": "dev",
                 "agentId": BOT_ID, "schemaName": SCHEMA, "environmentId": "environment-id",
                 "tenantId": "tenant-id", "ring": "prod", "makerUsername": MAKER,
                 **changes,
@@ -410,7 +560,7 @@ def test_hybrid_mode_metadata_preserves_ready_and_validation_fingerprints(tmp_pa
     fingerprint = validation_input_fingerprint(before, "workday-da:setup-readiness")
     scope = before["scope"]
     store.record_template_mode({
-        "mode": "hybrid", "flowCount": 1, "realm": "dev",
+        "mode": "hybrid", "topicSchemas": workday_mode_topics(SCHEMA, "hybrid"), "realm": "dev",
         "agentId": scope["agent"]["botId"], "schemaName": scope["agent"]["schemaName"],
         "environmentId": scope["environmentId"], "tenantId": scope["entraTenantId"],
         "ring": scope["ring"], "makerUsername": MAKER,
@@ -420,3 +570,20 @@ def test_hybrid_mode_metadata_preserves_ready_and_validation_fingerprints(tmp_pa
     assert before["phases"] == after["phases"]
     assert validation_input_fingerprint(after, "workday-da:setup-readiness") == fingerprint
     store.require_supported_template_mode()
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+def test_flow_derived_records_remain_loadable_but_cannot_authorize_continuation(tmp_path, mode):
+    store = WorkdayConnectStore(tmp_path)
+    store.initialize()
+    legacy = {
+        "mode": mode, "flowCount": 0 if mode == "non-hybrid" else 1, "realm": "dev",
+        "agentId": BOT_ID, "schemaName": SCHEMA, "environmentId": "environment-id",
+        "tenantId": "tenant-id", "ring": "prod", "makerUsername": MAKER,
+    }
+    store._mutate(lambda state: state.update(templateMode=legacy))
+    before = store.load()
+    with pytest.raises(WorkdayConnectStoreError, match="fresh Dev system-topic inspection"):
+        store.require_supported_template_mode()
+    assert store.status()["continuationBlocked"]
+    assert store.load() == before

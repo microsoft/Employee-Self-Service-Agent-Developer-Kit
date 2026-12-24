@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 import responses
 
 import workday_connect_prerequisites as prerequisites
@@ -25,7 +26,8 @@ def isolate_template_discovery(monkeypatch):
     monkeypatch.setattr(
         preflight, "read_dev_template_mode",
         lambda _root, **kwargs: {
-            "mode": "hybrid", "flowCount": 1,
+            "mode": "hybrid",
+            "topicSchemas": workday_mode_topics(kwargs["agent"]["schemaName"], "hybrid"),
             "identity": {
                 "username": kwargs["maker_username"] or "maker@example.com",
                 "tenantId": kwargs["tenant_id"],

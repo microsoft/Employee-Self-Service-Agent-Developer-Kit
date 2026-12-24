@@ -1002,7 +1002,12 @@ def discover_runtime_plan(
             },
             "actions": [
                 "Confirm the selected Workday connection in the agent's Connection Settings",
-                "Enable the Workday topics and configure employee context",
+                (
+                    "Enable the Workday topics and configure employee context"
+                    if context["realm"] == "dev" else
+                    "Verify inherited Workday topics and employee context "
+                    "without changing promoted content"
+                ),
                 "Reread and verify the selected agent's topic wiring",
             ],
         }

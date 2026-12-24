@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from unittest.mock import Mock
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 import responses
 import respx
 import yaml
@@ -132,7 +133,7 @@ def _register_native(http, workspace, *, environment_body=None):
 def _workday_mode_record(workspace, mode="non-hybrid"):
     selected = workspace.config["agents"][0]
     return {
-        "mode": mode, "flowCount": 0 if mode == "non-hybrid" else 1,
+        "mode": mode, "topicSchemas": workday_mode_topics(selected["schemaName"], mode),
         "realm": "dev", "agentId": selected["botId"],
         "schemaName": selected["schemaName"], "environmentId": ENV_ID,
         "tenantId": TENANT_ID, "ring": "prod", "makerUsername": "maker@example.test",

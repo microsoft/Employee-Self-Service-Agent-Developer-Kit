@@ -104,7 +104,9 @@ def _native_connection_state(ring="test"):
     state["scope"].update(dataverseUrl="", packageFlavor=None)
     state["scope"]["agent"]["schemaName"] = "gptagent_copilotforemployeeselfservicehr"
     state["templateMode"] = {
-        "mode": "non-hybrid", "flowCount": 0, "realm": "dev",
+        "mode": "non-hybrid",
+        "topicSchemas": native.workday_mode_topics(state["scope"]["agent"]["schemaName"]),
+        "realm": "dev",
         "agentId": BOT_ID, "schemaName": state["scope"]["agent"]["schemaName"],
         "environmentId": native.MOCK_ENV_ID, "tenantId": TENANT_ID,
         "ring": ring, "makerUsername": "maker@contoso.com",
@@ -198,7 +200,12 @@ def test_non_hybrid_runtime_summary_never_promises_hybrid_flow_operations(realm)
     summary = next_phase_summary(state)
     assert summary["id"] == "runtime"
     assert summary["whatHappens"][0] == "Preview and approve the exact Workday runtime changes."
-    assert "enable the Workday topics" in summary["whatHappens"][1]
+    assert summary["whatHappens"][1] == (
+        "Bind connections, configure employee context, and enable the Workday topics."
+    )
+    assert summary["whatHappens"][2] == (
+        "Reread the agent and preserve any remaining blocker for safe resume."
+    )
     assert "flow" not in " ".join(summary["whatHappens"]).casefold()
 
 
@@ -235,7 +242,10 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
     if dataverse_present:
         scope.update(dataverseUrl="https://org.crm.dynamics.com", packageFlavor="runtime")
     if not non_hybrid:
-        state["templateMode"].update(mode="hybrid", flowCount=1)
+        state["templateMode"].update(
+            mode="hybrid",
+            topicSchemas=native.workday_mode_topics(state["scope"]["agent"]["schemaName"], "hybrid"),
+        )
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
     store.merge_section("scope", scope)
@@ -366,6 +376,9 @@ def test_connections_cli_end_to_end_preserves_admins_and_confirms_live_selection
         planned = run("runtime-plan")
         assert planned["plan"]["templateMode"] == "non-hybrid"
         assert set(planned["plan"]["connectionBindings"]) == {"workday"}
+        assert planned["approvalSummary"]["actions"] == planned["plan"]["actions"]
+        assert len(planned["approvalSummary"]["actions"]) == 3
+        assert "Enable the Workday topics" in planned["approvalSummary"]["actions"][1]
         plan_file = tmp_path / "runtime-plan.json"
         plan_file.write_text(json.dumps(planned["plan"]), encoding="utf-8")
         approval = run("runtime-approve", "--plan-file", str(plan_file))
@@ -432,6 +445,21 @@ def test_non_hybrid_runtime_requires_exact_approval_without_flow_operations(monk
     }
     preview = runtime.run_runtime_operation(state, apply=False, **dependencies)
     assert not ({"flows", "delegatedAuthorization"} & preview["plan"].keys())
+    assert preview["approvalSummary"] == {
+        "targetRealm": "Development",
+        "environmentId": state["scope"]["environmentId"],
+        "agentName": "ESS HR agent",
+        "connections": ["Workday"],
+        "actions": [
+            "Confirm the selected Workday connection in the agent's Connection Settings",
+            "Enable the Workday topics and configure employee context",
+            "Reread and verify the selected agent's topic wiring",
+        ],
+    }
+    summary = json.dumps(preview["approvalSummary"])
+    assert not any(value in summary for value in (WORKDAY_CONNECTION, DATAVERSE_CONNECTION, BOT_ID))
+    actions = " ".join(preview["approvalSummary"]["actions"]).casefold()
+    assert not any(value in actions for value in ("dataverse", "flow", "package", "parameter sharing"))
     approved = plan_hash(preview["plan"])
     recorded = []
     def verify(plan, value):

@@ -308,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = subparsers.add_parser("preflight")
     preflight.add_argument("--dataverse-url")
     preflight.add_argument("--maker-username")
+    preflight.add_argument("--template-mode-only", action="store_true")
     repair = subparsers.add_parser("repair-dataverse-target")
     for name in ("agent-id", "environment-id", "tenant-id", "ring", "maker-username"):
         repair.add_argument(f"--{name}", required=True)
@@ -1366,6 +1367,7 @@ def _preflight(
     args: argparse.Namespace,
     store: WorkdayConnectStore,
 ) -> dict[str, Any]:
+    template_mode_only = getattr(args, "template_mode_only", False)
     result = run_preflight(
         Path(args.root),
         dataverse_url=args.dataverse_url,
@@ -1373,7 +1375,10 @@ def _preflight(
         store=store,
         defer_completion=True,
         hybrid_baseline=lambda: _ensure_migration_baseline(store),
+        template_mode_only=template_mode_only,
     )
+    if template_mode_only:
+        return result
     _run_profile_gate(store, "workday-da:setup-readiness")
     store.set_phase_status("preflight", "complete")
     result["verificationChecks"].append(
@@ -1532,7 +1537,7 @@ def main() -> None:
                 result = handler(args, store)
             else:
                 with store.operation_guard():
-                    if args.command != "preflight":
+                    if args.command not in {"preflight", "repair-dataverse-target"}:
                         store.require_supported_template_mode(
                             phase_id=_COMMAND_PHASES.get(args.command)
                             or getattr(args, "phase", None),
