@@ -235,6 +235,59 @@ def test_script_error_respects_persisted_opt_out(captured_post):
     assert not captured_post
 
 
+def test_deferred_connect_lifecycle_is_durable_before_network(captured_post):
+    result = adk.emit_connect_lifecycle(
+        "invoked",
+        connector="servicenow",
+        correlation_id="11111111-2222-4333-8444-555555555555",
+        defer_delivery=True,
+    )
+
+    assert result["buffered"] is True
+    assert captured_post == []
+    buffered = [
+        json.loads(line)
+        for line in Path(adk.BUFFER_PATH).read_text(
+            encoding="utf-8"
+        ).splitlines()
+    ]
+    assert [event["name"] for event in buffered] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+
+    adk.flush_deferred()
+
+    assert [event["name"] for event in _captured_events(captured_post)] == [
+        adk.EVENT_SESSION_START,
+        adk.EVENT_CONNECT_LIFECYCLE,
+    ]
+    assert not Path(adk.BUFFER_PATH).exists()
+
+
+@pytest.mark.parametrize("opt_out", ("environment", "persisted"))
+def test_deferred_flush_honors_opt_out_with_existing_queue(
+    captured_post,
+    monkeypatch,
+    opt_out,
+):
+    Path(adk.BUFFER_PATH).parent.mkdir(parents=True, exist_ok=True)
+    queued = adk.build_event("queued", {}, "o:test")
+    Path(adk.BUFFER_PATH).write_text(
+        json.dumps(queued) + "\n",
+        encoding="utf-8",
+    )
+    if opt_out == "environment":
+        monkeypatch.setenv("ESS_ADK_TELEMETRY", "off")
+    else:
+        adk.set_telemetry(False)
+
+    adk.flush_deferred()
+
+    assert captured_post == []
+    assert Path(adk.BUFFER_PATH).exists()
+
+
 def test_script_error_rejects_ca_and_unregistered_scripts(monkeypatch, captured_post):
     assert adk.emit_script_error("customer-script-with-secret", RuntimeError())["reason"] == "unsupported-script"
     monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "main-ca")
@@ -283,6 +336,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(adk, "RUNS_PATH", str(cfg_dir / "flightcheck-runs.json"))
     monkeypatch.setattr(adk, "_SYNC", True)
     monkeypatch.setattr(adk, "_IDENTITY", {"instance_id": "", "tenant_id": "", "tenant_name": ""})
+    monkeypatch.setattr(_fc, "_TOOLKIT_RELEASE_LINE_PATH", str(tmp_path / "toolkit-release.json"))
 
     # Isolate the persisted tenant-name cache (.local/.tenant_name) to tmp so
     # tests never read/write the repo's real .local dir. adk_telemetry calls
@@ -318,6 +372,15 @@ def _isolate(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(var, raising=False)
     return cfg_dir
+
+
+@pytest.mark.parametrize("release_line,expected", [("da", "declarative_agent"), ("ca", "custom_agent")])
+def test_common_dimensions_use_distribution_family_without_relabeling_branch(tmp_path, monkeypatch, release_line, expected):
+    (tmp_path / "toolkit-release.json").write_text(json.dumps({"releaseLine": release_line}), encoding="utf-8")
+    monkeypatch.setattr(_fc, "get_toolkit_git_branch", lambda: "other")
+    dims = adk.common_dimensions("cli")
+    assert dims["agent_type"] == expected
+    assert dims["toolkit_git_branch"] == "other"
 
 
 @pytest.fixture
@@ -864,6 +927,33 @@ def test_disabled_emit_does_not_post(monkeypatch, captured_post):
     assert res["sent"] is False
     assert res["reason"] == "disabled"
     assert captured_post == []
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("direct", "direct"),
+    (" DELEGATED ", "delegated"),
+    ("customer text must not be collected", "unknown"),
+])
+def test_planner_invocation_source_is_bounded_and_not_copied_to_session(captured_post, source, expected):
+    adk.emit_capability_use("planner", invocation_source=source, block=True)
+    events = _captured_events(captured_post)
+    assert [event["name"] for event in events] == [adk.EVENT_SESSION_START, adk.EVENT_CAPABILITY_USE]
+    assert "invocation_source" not in events[0]["data"]
+    assert events[1]["data"]["invocation_source"] == expected
+    assert "customer text must not be collected" not in json.dumps(events)
+
+
+def test_unspecified_invocation_source_keeps_legacy_capability_shape(captured_post):
+    adk.emit_capability_use("setup", block=True)
+    assert "invocation_source" not in _last_activity(captured_post)["data"]
+
+
+def test_independent_planning_operations_are_not_deduplicated_by_session(captured_post):
+    adk.emit_capability_use("planner", invocation_source="direct", block=True)
+    adk.emit_capability_use("planner", invocation_source="delegated", block=True)
+    events = _activity_events(captured_post)
+    assert [event["data"]["invocation_source"] for event in events] == ["direct", "delegated"]
+    assert events[0]["data"]["session_id"] == events[1]["data"]["session_id"]
 
 
 # --- session + run index --------------------------------------------------
@@ -1900,7 +1990,7 @@ def test_journey_identity_chronology_and_unknown_dimensions(captured_post):
         "event_sequence": 9,
         "event_timestamp": "2026-11-24T08:00:00Z",
         "journey_started_at": "2026-11-23T08:00:00Z",
-        "environment_id": "7f7c8f9c-1234-4abc-9def-0123456789ab",
+        "environment_id": "dce48699-0c84-e96f-9e4c-1f23bd11cd06",
         "validation_realm": "dev",
         "target_ring": "preprod",
         "step_id": "servicenow-oidc",
@@ -3682,8 +3772,8 @@ def test_emit_flightcheck_error_carries_connector(captured_post, monkeypatch):
 
 
 def test_schema_version_bump_records_agent_type_dim():
-    # Retain agent_type and script errors alongside the additive journey/auth fields.
-    assert adk.SCHEMA_VERSION == "1.9.0"
+    # Retain earlier dimensions alongside optional Planner invocation attribution.
+    assert adk.SCHEMA_VERSION == "1.10.0"
 
 
 # --- emit_capability.py shim --connector plumbing -------------------------

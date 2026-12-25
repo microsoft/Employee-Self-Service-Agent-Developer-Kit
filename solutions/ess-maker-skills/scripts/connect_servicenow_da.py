@@ -45,6 +45,7 @@ from agentbuilder import (
 from auth_telemetry import auth_context
 from servicenow_connect_telemetry import (
     emit_lifecycle_event as emit_servicenow_lifecycle_event,
+    flush_lifecycle_telemetry as flush_servicenow_lifecycle_telemetry,
     prepare_lifecycle_projection,
 )
 
@@ -399,6 +400,22 @@ def normalize_client_id(value: str) -> str:
         raise ServiceNowConnectError(
             "Application client ID must be a GUID."
         ) from exc
+
+
+def normalize_connection_id(value: str) -> str:
+    """Canonical form of a ServiceNow connection ID.
+
+    Connections created in the connections page have GUID IDs (kept as 32-char
+    hex). Copilot Studio can also list implicit per-user connections named
+    ``shared-service-now-<guid>``; those IDs are not GUIDs and are kept as-is.
+    """
+    candidate = str(value or "").strip()
+    if not candidate:
+        raise ServiceNowConnectError("A ServiceNow connection ID is required.")
+    try:
+        return uuid.UUID(candidate).hex
+    except ValueError:
+        return candidate
 
 
 def normalize_instance_name(value: str) -> str:
@@ -4518,7 +4535,7 @@ class ConnectivityClient:
         return [value for value in values if isinstance(value, dict)]
 
     def get_connection(self, connection_id: str) -> dict[str, Any]:
-        normalized = uuid.UUID(connection_id).hex
+        normalized = normalize_connection_id(connection_id)
         return self._request(
             "GET",
             f"/connectivity/connectors/{CONNECTOR_NAME}/connections/"
@@ -6626,7 +6643,7 @@ def _instance_follow_up_questions(
 
 
 def _credential_selection_key(connection_id: str) -> str:
-    normalized = uuid.UUID(connection_id).hex
+    normalized = normalize_connection_id(connection_id)
     return f"connection-{hashlib.sha256(normalized.encode()).hexdigest()[:12]}"
 
 
@@ -9059,7 +9076,7 @@ def record_credential_selection(
     values = values if isinstance(values, dict) else {}
     instance_name = values.get("token:InstanceName") or values.get("instance")
     resource_uri = values.get("token:ResourceUri")
-    normalized_connection_id = uuid.UUID(connection_id).hex
+    normalized_connection_id = normalize_connection_id(connection_id)
     evidence = {
         "connectionId": normalized_connection_id,
         "displayName": physical.get("displayName"),
@@ -18978,7 +18995,7 @@ def _hoist_global_options(argv: list[str]) -> list[str]:
     return leading + rest if seen_command else list(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(
         _hoist_global_options(sys.argv[1:] if argv is None else list(argv))
     )
@@ -19390,6 +19407,13 @@ def main(argv: list[str] | None = None) -> int:
     output = _with_agent_rules(result, args.command, args)
     print(json.dumps(output, indent=2))
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        flush_servicenow_lifecycle_telemetry()
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ def emit_lifecycle_event(
             event_timestamp=str(event.get("timestamp") or ""),
             journey_started_at=str(lifecycle.get("startedAt") or "") if current_target else "",
             tenant_id=str(scope.get("entraTenantId") or "") if current_target else "",
+            defer_delivery=True,
         )
     except Exception:  # noqa: BLE001 - telemetry cannot break /connect
         return
@@ -70,6 +71,6 @@ def flush_lifecycle_telemetry(timeout: float = 5.0) -> None:
     try:
         import adk_telemetry
 
-        adk_telemetry.flush(timeout=timeout)
+        adk_telemetry.flush_deferred(timeout=timeout)
     except Exception:  # noqa: BLE001 - telemetry cannot break /connect
         return

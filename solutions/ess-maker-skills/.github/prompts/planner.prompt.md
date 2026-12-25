@@ -17,6 +17,10 @@ Without a requested action, "Hi", general help, or passive open/attached
 `plan.json` context gets the normal response; stop without Planner bootstrap,
 shared calls, or permission prompts.
 
+For an admitted new operation, follow the canonical **Capability telemetry**
+section once, with direct/delegated attribution. Do not emit separately from
+this prompt or count continuations and helper calls as new operations.
+
 Apply its **Communication rules** to every reply, including a prominent next-step
 heading, bold action, and separate continuation prompt or command. Keep required
 questions in the main chat, not a delegated execution flow.

@@ -72,7 +72,7 @@ class FakeRun:
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
+def _clean_env(monkeypatch, tmp_path):
     """Strip telemetry env overrides so each test controls its own config."""
     for var in (
         "ESS_FLIGHTCHECK_TELEMETRY",
@@ -87,6 +87,7 @@ def _clean_env(monkeypatch):
     # override the individual test sets is picked up.
     telemetry.get_toolkit_git_sha.cache_clear()
     telemetry.get_toolkit_git_branch.cache_clear()
+    monkeypatch.setattr(telemetry, "_TOOLKIT_RELEASE_LINE_PATH", str(tmp_path / "toolkit-release.json"))
     # resolve_ikey() now also honors the unified `adk telemetry off` opt-out
     # (adk_telemetry.telemetry_enabled). Pin it ON so these tests don't depend
     # on the developer's real ~/.adk/config; the opt-out test overrides this.
@@ -341,6 +342,8 @@ def test_get_toolkit_git_sha_real_linked_worktree_layout(tmp_path, monkeypatch):
     # feature-x is a topic branch, not a shipping branch, so it collapses
     # to "other" — never leaks the actual name.
     assert telemetry.get_toolkit_git_branch() == "other"
+    Path(telemetry._TOOLKIT_RELEASE_LINE_PATH).write_text('{"releaseLine":"da"}', encoding="utf-8")
+    assert telemetry.classify_agent_type(telemetry.get_toolkit_git_branch()) == "declarative_agent"
 
 
 def test_get_toolkit_git_sha_real_linked_worktree_packed_refs(tmp_path, monkeypatch):
@@ -421,6 +424,59 @@ def test_telemetry_schema_version_bumped_for_check_dimensions():
     new emitted dimension lets a query gate on schema version.
     """
     assert telemetry.TELEMETRY_SCHEMA_VERSION == "1.5"
+
+
+@pytest.mark.parametrize("release_line,expected", [
+    ("da", "declarative_agent"),
+    ("ca", "custom_agent"),
+])
+@pytest.mark.parametrize("head,branch", [
+    ("ref: refs/heads/private-feature\n", "other"),
+    ("a" * 40, "detached"),
+    (None, "unknown"),
+])
+def test_distribution_family_survives_feature_branches_detached_and_archives(
+    tmp_path, monkeypatch, release_line, expected, head, branch,
+):
+    Path(telemetry._TOOLKIT_RELEASE_LINE_PATH).write_text(
+        json.dumps({"releaseLine": release_line}), encoding="utf-8",
+    )
+    git_dir = tmp_path / ".git"
+    if head is not None:
+        git_dir.mkdir()
+        (git_dir / "HEAD").write_text(head, encoding="utf-8")
+    monkeypatch.setattr(telemetry, "_find_git_dir", lambda: str(git_dir) if head is not None else None)
+    assert telemetry.get_toolkit_git_branch() == branch
+    assert telemetry.classify_agent_type(branch) == expected
+    for source in ("adk", "cli", "connect"):
+        events = telemetry.build_events(
+            FakeRun(), env="dev", instance_id="i", tenant_id="t", agent_id="a",
+            agent_count=1, scope="full", invocation_source=source, ikey_envelope=f"o:{DEV_TOKEN}",
+        )
+        assert all(event["data"]["agentType"] == expected for event in events)
+
+
+@pytest.mark.parametrize("contents", [
+    "{", "[]", "null", "{}", '{"releaseLine":[]}', '{"releaseLine":"private-label"}',
+])
+def test_invalid_distribution_marker_is_unknown_not_a_guess(contents):
+    Path(telemetry._TOOLKIT_RELEASE_LINE_PATH).write_text(contents, encoding="utf-8")
+    assert telemetry.classify_agent_type("main") == "unknown"
+    assert telemetry.classify_flightcheck_agent_type("main", "adk") == "unknown"
+
+
+def test_unreadable_distribution_marker_is_fail_open():
+    Path(telemetry._TOOLKIT_RELEASE_LINE_PATH).mkdir()
+    assert telemetry.classify_agent_type("main-ca") == "unknown"
+
+
+@pytest.mark.parametrize("override,expected", [
+    ("main", "declarative_agent"), ("main-ca", "custom_agent"), ("other", "unknown"),
+])
+def test_explicit_branch_override_takes_precedence_over_distribution(monkeypatch, override, expected):
+    Path(telemetry._TOOLKIT_RELEASE_LINE_PATH).write_text('{"releaseLine":"da"}', encoding="utf-8")
+    monkeypatch.setenv("ESS_ADK_GIT_BRANCH", override)
+    assert telemetry.classify_agent_type(telemetry.get_toolkit_git_branch()) == expected
 
 
 def test_classify_agent_type_maps_shipping_branches():

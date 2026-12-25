@@ -40,6 +40,36 @@ still requests that action.
 This admission check does not interrupt internal phases of an operation the
 user already requested. The sections below apply only after admission.
 
+## Capability telemetry — once per requested operation
+
+After the intent gate admits a **new substantive planning operation**, run once:
+
+```bash
+python scripts/emit_capability.py planner --invocation-source direct
+```
+
+Use `direct` for a maker's planning request, including `/planner`, creating or
+editing a plan, or explicitly requesting its status or assigned tasks. Use
+`--invocation-source delegated` instead when another skill intentionally hands
+off an actual planning operation that the maker requested or accepted (for
+example, Setup's **Plan my ESS rollout first** choice).
+
+Do not emit for passive skill loading, greetings, documentation questions,
+clarification before intent is established, or incidental calls such as
+`setup-status`, `snapshot-config`, `capture-setup`, or `capture-discover` made by
+Setup, onboarding, Discover, or another skill. Those helpers do not constitute
+a Planner handoff. Do not start Planner merely to record telemetry.
+
+The one admission event covers that operation's interview answers, internal
+phases, sub-flows, retries, and any number of Planner CLI calls. Do not emit
+again for a continuation of the same requested operation; a later independently
+requested operation gets its own event. Record admission, not successful
+completion, and never retry an emission whose delivery is unknown. Telemetry
+failure or opt-out must not block planning. Session, API, and error telemetry
+retain their normal owners.
+
+## Planner overview
+
 This skill authors a **Plan**: a structured, local record of an ESS rollout —
 the sponsor's intent, a set of atomic Tasks each owned by a role and a person,
 and a ledger of what each Task produced. It captures the sponsor's intent first,
@@ -469,10 +499,3 @@ the **ESS scenario plan** Markdown as an editable file — they can revise it di
 or say what to change, and you reconcile it back into the plan
 (`src/skills/planner/edit.md`). (To resume a plan that already exists, see **First**
 above — don't restart the interview.)
-
-## Telemetry
-
-**Do not add a `scripts/emit_capability.py planner` step to this skill or its
-sub-flows.** `scripts/planner/cli.py` already emits the `planner` capability
-in-process on every call. `emit_capability_use()` does not dedupe, so a shim step
-on top of that would double-count `/planner` on the Capability Usage dashboard.

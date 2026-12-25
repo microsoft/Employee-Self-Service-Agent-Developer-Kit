@@ -1,15 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""/planner must appear on the ADK "Capability Usage by Type" donut.
-
-``cli.main`` emits the capability in-process, right after argparse succeeds,
-rather than through a ``scripts/emit_capability.py planner`` step in SKILL.md.
-``emit_capability_use()`` does not dedupe, so wiring both would double-count.
-
-Pure local IO (telemetry is spied or off), so exempt from the FlightCheck
-cassette policy.
-"""
+"""Planner CLI bookkeeping must not masquerade as requested Planner usage."""
 
 from __future__ import annotations
 
@@ -43,17 +35,23 @@ def test_planner_is_canonical_so_it_cannot_bucket_to_unknown():
     assert adk_telemetry.normalize_capability("planner") == "planner"
 
 
-def test_a_run_emits_the_capability_exactly_once(tmp_path, emits):
+def test_a_cli_command_does_not_count_as_a_planner_operation(tmp_path, emits):
     assert _init(tmp_path) == 0
-    assert [capability for capability, _ in emits] == ["planner"]
+    assert emits == []
 
 
-def test_the_emit_is_synchronous(tmp_path, emits):
-    _init(tmp_path)
+@pytest.mark.parametrize("command", ["setup-status", "snapshot-config", "capture-setup", "capture-discover"])
+def test_bookkeeping_preserves_dispatch_without_emitting(command, monkeypatch, emits):
+    observed = []
 
-    # A short-lived CLI exits and kills a daemon emit thread before the event
-    # leaves the process, so the emit must block.
-    assert emits[0][1].get("block") is True
+    def run(args):
+        observed.append(args.command)
+        return 7
+
+    monkeypatch.setattr(cli, "cmd_" + command.replace("-", "_"), run)
+    assert cli.main([command]) == 7
+    assert observed == [command]
+    assert emits == []
 
 
 def test_bad_arguments_do_not_count_as_usage(emits):
@@ -61,13 +59,3 @@ def test_bad_arguments_do_not_count_as_usage(emits):
     with pytest.raises(SystemExit):
         cli.main(["nonexistent-cmd"])
     assert emits == []
-
-
-def test_a_telemetry_failure_never_breaks_the_flow(tmp_path, monkeypatch):
-    def _boom(*_args, **_kwargs):
-        raise RuntimeError("collector unreachable")
-
-    monkeypatch.setattr(adk_telemetry, "emit_capability_use", _boom)
-    monkeypatch.chdir(tmp_path)
-
-    assert _init(tmp_path) == 0
