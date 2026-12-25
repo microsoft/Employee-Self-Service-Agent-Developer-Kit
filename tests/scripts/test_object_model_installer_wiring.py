@@ -70,7 +70,7 @@ def test_codespace_installs_optional_runtime_dependencies() -> None:
     assert post_create_command.index(requirements_command) < (
         post_create_command.index(serializer_command)
     )
-    assert "=== ESS Maker Kit ready! ===" in post_create_command
+    assert "ESS Maker Kit workspace created; review dependency warnings above." in post_create_command
 
     post_create = (
         REPO_ROOT / ".devcontainer" / "post-create.sh"

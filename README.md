@@ -6,7 +6,7 @@ A monorepo of solutions, samples, and tooling for the Microsoft Employee Self-Se
 
 ## Getting started
 
-One command installs everything (VS Code, Python 3.12, Git, GitHub CLI, .NET runtime, NuGet, Copilot extensions, pip dependencies) and opens `ess-maker-skills` in VS Code so `/setup` works out of the box.
+One command installs the local toolchain (VS Code, Python 3.12, Git, GitHub CLI, .NET, NuGet, Power Platform CLI (PAC), Copilot extensions, pip dependencies) and opens `ess-maker-skills` in VS Code. Existing PAC is checked for required Workday capabilities; missing PAC is installed per user with its SDK/runtime prerequisites. Offline or policy-blocked dependencies are reported with repair instructions; review any warnings before connecting Workday.
 
 **Windows** (PowerShell):
 
