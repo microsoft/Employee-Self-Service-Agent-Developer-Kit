@@ -23,6 +23,7 @@ from workday_connect_model import (
     ADMINISTRATOR_PHASES,
     ADMINISTRATOR_REQUIRED_FIELDS,
     ADMINISTRATOR_SUBSTAGES,
+    ENTRA_OBSERVED_IDENTIFIERS,
     LEGACY_PHASE_ROWS as LEGACY_PHASE_ROWS,
     LIFECYCLE_EVENT_TYPES,
     LIFECYCLE_JOURNAL_MAX_EVENTS,
@@ -56,12 +57,12 @@ from workday_connect_state_policy import (
     blocker_category as _blocker_category,
     discard_legacy_workday_admin_authorization,
     foundation_matches_current_entra as _foundation_matches_current_entra,
-    has_confirmed_application_id_uri,
+    has_confirmed_saml_identifiers,
     invalidate_after_phase as _invalidate_after_phase,
     invalidate_from_phase as _invalidate_from_phase,
     normalize_lifecycle_history,
+    reopen_unconfirmed_saml_values,
     reset_phase as _reset_phase,
-    reopen_unconfirmed_application_id_uri,
     tenant_foundation_from_state as _tenant_foundation_from_state,
 )
 CONFIG_PATH = Path(".local/connect/workday-da/config.json")
@@ -81,9 +82,11 @@ _ENTRA_IDENTIFIER_KEYS = {
     "entraAppObjectId",
     "entraServicePrincipalId",
     "entraAppIdUri",
+    "connectorResourceUri",
     "microsoftEntraIdentifier",
     "entraLoginUrl",
     "replyUrl",
+    "replyUrls",
     "workdaySamlEntityId",
     "scopeGuid",
     "signingCertificate",
@@ -101,6 +104,33 @@ _LIFECYCLE_TARGET_SCOPE_KEYS = {
     "entraTenantId",
     "workdayTenant",
 }
+
+
+def _same_confirmed_entra_observation(previous: Any, current: Any) -> bool:
+    checks = (previous, current)
+    if not all(isinstance(check, Mapping) for check in checks):
+        return False
+    if not all(
+        (
+            str(check.get("provenance") or "").casefold(),
+            str(check.get("outcome") or "").casefold(),
+        )
+        in {
+            ("microsoft-graph", "verified"),
+            ("administrator-attestation", "confirmed"),
+        }
+        for check in checks
+    ):
+        return False
+    return {
+        key: value for key, value in previous.items()
+        if key not in {"provenance", "outcome"}
+    } == {
+        key: value for key, value in current.items()
+        if key not in {"provenance", "outcome"}
+    }
+
+
 def _project_target_into_active_state(
     state: dict[str, Any],
     target: Mapping[str, Any],
@@ -408,16 +438,14 @@ def _normalize_current_state(
     discard_legacy_workday_admin_authorization(state)
     normalize_lifecycle_history(state)
     _reopen_unconfirmed_workday_administrator(state)
-    reopen_unconfirmed_application_id_uri(state, state.get("identifiers") or {})
+    reopen_unconfirmed_saml_values(state, state.get("identifiers") or {})
     targets = state.get("targets")
     if isinstance(targets, dict):
         for target in targets.values():
             if isinstance(target, dict):
                 normalize_lifecycle_history(target)
                 _reopen_unconfirmed_workday_administrator(target)
-                reopen_unconfirmed_application_id_uri(
-                    target, state.get("identifiers") or {}
-                )
+                reopen_unconfirmed_saml_values(target, state.get("identifiers") or {})
     synchronize_active_target(state)
     return state
 
@@ -1003,13 +1031,13 @@ def _initialize_promoted_target_from_foundation_in_state(
     foundation = state.get("tenantFoundation")
     if not isinstance(foundation, Mapping):
         return False
-    if not has_confirmed_application_id_uri(
+    if not has_confirmed_saml_identifiers(
         foundation, foundation.get("identifiers") or {}
     ):
         raise WorkdayConnectStoreError(
-            "Confirm the Application ID URI on the existing Workday Entra "
-            "handoff before reusing this legacy tenant foundation. Keep "
-            "the existing identifiers unchanged."
+            "Confirm the actual SAML Identifier, connector resource URI, and "
+            "Application ID URI "
+            "before reusing this legacy tenant foundation. Preserve existing SSO."
         )
     target = state["targets"].get(realm)
     identity = (
@@ -1350,6 +1378,38 @@ class WorkdayConnectStore:
                 == environment_id_key(values["environmentId"])
             ):
                 changed_keys.remove("environmentId")
+            clear_reply_url = (
+                section == "identifiers"
+                and "replyUrls" in values
+                and "replyUrl" not in values
+            )
+            if clear_reply_url and "replyUrl" in state[section]:
+                changed_keys.add("replyUrl")
+            legacy_reply_url_cleared = (
+                clear_reply_url
+                and state[section].get("replyUrl") in (values["replyUrls"] or [])
+            )
+            legacy_identifier_capture = (
+                section == "identifiers"
+                and verified_phase == "entra"
+                and "connectorResourceUri" in changed_keys
+                and changed_keys <= {"connectorResourceUri", "replyUrls", "replyUrl"}
+                and all(
+                    key not in state[section]
+                    or (key == "replyUrl" and legacy_reply_url_cleared)
+                    for key in changed_keys
+                )
+                and (
+                    "replyUrls" not in changed_keys
+                    or values["replyUrls"] == state["phases"]["entra"][
+                        "administrator"
+                    ]["partialEvidence"].get("applicationReplyUrls")
+                )
+                and any(
+                    record.get("action") == "legacy-connectorResourceUri-unconfirmed"
+                    for record in state["phases"]["entra"]["evidence"]
+                )
+            )
             invalidation_phase = _section_invalidation_phase(
                 section,
                 changed_keys,
@@ -1360,7 +1420,9 @@ class WorkdayConnectStore:
             ):
                 _rotate_lifecycle(state)
             if invalidation_phase:
-                if verified_phase == invalidation_phase:
+                if legacy_identifier_capture:
+                    _invalidate_after_phase(state, "workday-admin")
+                elif verified_phase == invalidation_phase:
                     _invalidate_after_phase(state, invalidation_phase)
                 else:
                     _invalidate_from_phase(state, invalidation_phase)
@@ -1373,6 +1435,8 @@ class WorkdayConnectStore:
                 or (section == "endpoints" and bool(changed_keys))
             ):
                 state["tenantFoundation"] = None
+            if clear_reply_url:
+                state[section].pop("replyUrl", None)
             state[section].update(dict(values))
             if section == "operators":
                 phases = {
@@ -1581,14 +1645,16 @@ class WorkdayConnectStore:
                     for key in ("applicationId", "selectedDirectoryId")
                 ):
                     partial.clear()
+                if "applicationReplyUrls" in incoming and "replyUrl" not in incoming:
+                    partial.pop("replyUrl", None)
                 retained_checks = partial.get("entraChecks") or {}
-                if (
-                    {"applicationIdUri", "entraChecks"}
-                    & set(administrator["invalidFields"])
-                    or partial.get("applicationIdUri")
-                    != (retained_checks.get("applicationIdUri") or {}).get("observedValue")
-                ):
-                    retained_checks.pop("applicationIdUri", None)
+                for field in ENTRA_OBSERVED_IDENTIFIERS:
+                    if (
+                        {field, "entraChecks"} & set(administrator["invalidFields"])
+                        or partial.get(field)
+                        != (retained_checks.get(field) or {}).get("observedValue")
+                    ):
+                        retained_checks.pop(field, None)
                 if isinstance(incoming.get("entraChecks"), Mapping):
                     incoming["entraChecks"] = {
                         **(partial.get("entraChecks") or {}),
@@ -1600,28 +1666,15 @@ class WorkdayConnectStore:
             outstanding = list(requested_invalid)
             if phase_id == "entra":
                 checks = partial.get("entraChecks") or {}
-                uri_check = checks.get("applicationIdUri") or {}
-                uri_invalid = (
-                    "applicationIdUri" in requested_invalid
-                    or (
-                        "applicationIdUri" in administrator["invalidFields"]
-                        and "applicationIdUri" not in incoming
+                for field in ENTRA_OBSERVED_IDENTIFIERS:
+                    check = checks.get(field) or {}
+                    invalid = field in requested_invalid or (
+                        field in administrator["invalidFields"] and field not in incoming
                     )
-                )
-                if (
-                    uri_invalid
-                    or (
-                        uri_check
-                        and (
-                            not partial.get("applicationIdUri")
-                            or partial["applicationIdUri"]
-                            != uri_check.get("observedValue")
-                        )
-                    )
-                ):
-                    checks.pop("applicationIdUri", None)
-                if uri_invalid:
-                    outstanding.append("applicationIdUri")
+                    if invalid or (check and partial.get(field) != check.get("observedValue")):
+                        checks.pop(field, None)
+                    if invalid:
+                        outstanding.append(field)
             administrator["invalidFields"] = list(dict.fromkeys(outstanding))
             administrator["substage"] = substage
             administrator["updatedAt"] = utc_now()
@@ -1905,24 +1958,32 @@ class WorkdayConnectStore:
                 phase["validationProfiles"] = {}
                 previous_checks = (existing_evidence or {}).get("checks") or {}
                 new_checks = (evidence or {}).get("checks") or {}
-                uri_confirmation_only = (
+                changed_checks = {
+                    key for key in previous_checks.keys() | new_checks.keys()
+                    if previous_checks.get(key) != new_checks.get(key)
+                    and not (
+                        phase_id == "entra"
+                        and _same_confirmed_entra_observation(
+                            previous_checks.get(key), new_checks.get(key),
+                        )
+                    )
+                }
+                identifier_confirmation_only = (
                     phase_id == "entra"
                     and action == "administrator-configuration-verified"
-                    and any(
-                        record.get("action") == "legacy-application-uri-unconfirmed"
-                        for record in phase["evidence"]
+                    and bool(changed_checks)
+                    and changed_checks <= ENTRA_OBSERVED_IDENTIFIERS.keys()
+                    and all(
+                        any(
+                            record.get("action") == f"legacy-{field}-unconfirmed"
+                            for record in phase["evidence"]
+                        )
+                        and (new_checks.get(field) or {}).get("observedValue")
+                        == state["identifiers"].get(ENTRA_OBSERVED_IDENTIFIERS[field])
+                        for field in changed_checks
                     )
-                    and {
-                        key: value for key, value in previous_checks.items()
-                        if key != "applicationIdUri"
-                    } == {
-                        key: value for key, value in new_checks.items()
-                        if key != "applicationIdUri"
-                    }
-                    and (new_checks.get("applicationIdUri") or {}).get("observedValue")
-                    == state["identifiers"].get("entraAppIdUri")
                 )
-                if not uri_confirmation_only:
+                if not identifier_confirmation_only:
                     _invalidate_after_phase(state, phase_id)
                 if phase["status"] == PhaseStatus.COMPLETE.value:
                     _transition_phase_state(
@@ -2345,21 +2406,21 @@ class WorkdayConnectStore:
                 captured_fields = set(administrator["partialEvidence"])
                 if definition.identifier.value == "entra":
                     partial = administrator["partialEvidence"]
-                    uri_check = (partial.get("entraChecks") or {}).get(
-                        "applicationIdUri"
-                    ) or {}
-                    if partial.get("applicationIdUri") != uri_check.get("observedValue"):
-                        captured_fields.discard("applicationIdUri")
+                    for field in ENTRA_OBSERVED_IDENTIFIERS:
+                        check = (partial.get("entraChecks") or {}).get(field) or {}
+                        if partial.get(field) != check.get("observedValue"):
+                            captured_fields.discard(field)
                 phase_status["administrator"] = {
                     "substage": administrator["substage"],
                     "capturedFields": sorted(
-                        administrator["partialEvidence"]
+                        captured_fields
                     ),
                     "invalidFields": list(
                         administrator["invalidFields"]
                     ),
                     "outstandingFields": sorted(
-                        required_fields - captured_fields
+                        required_fields
+                        - captured_fields
                     ),
                 }
             phases.append(phase_status)

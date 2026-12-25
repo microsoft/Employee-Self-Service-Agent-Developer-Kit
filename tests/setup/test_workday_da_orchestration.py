@@ -710,6 +710,8 @@ def test_connections_are_proven_before_runtime_apply() -> None:
         "**Microsoft Entra resource URL (Application ID URI) \\***"
         in text
     )
+    assert "`identifiers.connectorResourceUri`" in text
+    assert "Do not derive it from the tenant or SAML SP ID" in text
     assert "do not substitute another URI based only on its prefix" in text
     assert "Alternative arrangements require API Hub owner confirmation" in text
     assert "authorized employee Workday operation" in text

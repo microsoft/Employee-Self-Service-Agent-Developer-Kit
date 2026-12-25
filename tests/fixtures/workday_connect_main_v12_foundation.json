@@ -1,0 +1,1170 @@
+{
+  "sourceCommit": "dbe43bcaf41136724d47925f05b2703dcb96d85f",
+  "generation": "Base-version record-entra and record-workday-admin with existing synthetic test helpers; profile gate stubbed, no live API calls.",
+  "state": {
+    "activeTargetRealm": "dev",
+    "endpoints": {
+      "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso_impl/token",
+      "restBaseUrl": "https://example.workday.com/ccx/api",
+      "soapBaseUrl": "https://example.workday.com/ccx/service"
+    },
+    "identifiers": {
+      "entraAppId": "44444444-4444-4444-4444-444444444444",
+      "entraAppIdUri": "api://44444444-4444-4444-4444-444444444444",
+      "entraAppObjectId": "55555555-5555-5555-5555-555555555555",
+      "entraLoginUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+      "entraServicePrincipalId": "66666666-6666-6666-6666-666666666666",
+      "microsoftEntraIdentifier": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+      "oauthClientId": "safe-client-id",
+      "replyUrl": "https://www.workday.com/saml/acs",
+      "scopeGuid": "77777777-7777-7777-7777-777777777777",
+      "signingCertificate": {
+        "thumbprint": "AA11",
+        "validFrom": "2026-01-01",
+        "validTo": "2027-01-01"
+      },
+      "workdaySamlEntityId": "http://www.workday.com/contoso_impl"
+    },
+    "lifecycle": {
+      "activePhaseStartedAt": {
+        "preflight": null,
+        "entra": null,
+        "workday-admin": null,
+        "connections": null,
+        "runtime": null,
+        "maker-validation": null
+      },
+      "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+      "eventMarkers": [
+        "phase-started|preflight",
+        "phase-completed|preflight",
+        "phase-started|entra",
+        "roles-attested|entra",
+        "phase-completed|entra",
+        "phase-started|workday-admin",
+        "roles-attested|workday-admin",
+        "phase-completed|workday-admin"
+      ],
+      "journal": [
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 0,
+          "event": "phase-started",
+          "outcome": "",
+          "phase": "preflight",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 1,
+          "timestamp": "2026-12-08T05:55:14.738302Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 20,
+          "event": "phase-completed",
+          "outcome": "success",
+          "phase": "preflight",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 2,
+          "timestamp": "2026-12-08T05:55:14.758646Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 0,
+          "event": "phase-started",
+          "outcome": "",
+          "phase": "entra",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 3,
+          "timestamp": "2026-12-08T05:55:14.775907Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 0,
+          "event": "roles-attested",
+          "outcome": "success",
+          "phase": "entra",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 4,
+          "timestamp": "2026-12-08T05:55:14.954462Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 197,
+          "event": "phase-completed",
+          "outcome": "success",
+          "phase": "entra",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 5,
+          "timestamp": "2026-12-08T05:55:14.973284Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 0,
+          "event": "phase-started",
+          "outcome": "",
+          "phase": "workday-admin",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 6,
+          "timestamp": "2026-12-08T05:55:14.998455Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 0,
+          "event": "roles-attested",
+          "outcome": "success",
+          "phase": "workday-admin",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 7,
+          "timestamp": "2026-12-08T05:55:15.209622Z"
+        },
+        {
+          "blockerCategory": "",
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "durationMs": 239,
+          "event": "phase-completed",
+          "outcome": "success",
+          "phase": "workday-admin",
+          "remediationId": "",
+          "resumeCount": 0,
+          "retryCount": 0,
+          "sequence": 8,
+          "timestamp": "2026-12-08T05:55:15.237682Z"
+        }
+      ],
+      "phaseDurationsMs": {
+        "preflight": 20,
+        "entra": 197,
+        "workday-admin": 239,
+        "connections": 0,
+        "runtime": 0,
+        "maker-validation": 0
+      },
+      "resumeCount": 0,
+      "retryCount": 0,
+      "startedAt": "2026-12-08T05:55:14.697637Z"
+    },
+    "migration": null,
+    "operators": {},
+    "phases": {
+      "connections": {
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [],
+        "evidence": [],
+        "status": "pending",
+        "updatedAt": "2026-12-08T05:55:15.169830Z",
+        "validationProfiles": {}
+      },
+      "entra": {
+        "administrator": {
+          "invalidFields": [],
+          "partialEvidence": {
+            "applicationDisplayName": "Workday",
+            "applicationId": "44444444-4444-4444-4444-444444444444",
+            "applicationIdentifierUris": [
+              "http://www.workday.com/contoso_impl",
+              "api://44444444-4444-4444-4444-444444444444"
+            ],
+            "applicationObjectId": "55555555-5555-5555-5555-555555555555",
+            "applicationReplyUrls": [
+              "https://www.workday.com/saml/acs"
+            ],
+            "authorizedClientPreservationOutcome": "preserved",
+            "certificateThumbprint": "AA11",
+            "certificateValidFrom": "2026-01-01T00:00:00Z",
+            "certificateValidTo": "2027-01-01",
+            "entraChecks": {
+              "adminConsent": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "authorizedClientsPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "connectorPreauthorized": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "existingScopesPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "graphDelegatedPermissions": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "nameId": {
+                "observedValue": "user.userPrincipalName",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "permissionsPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "samlMode": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "samlSigningOption": {
+                "observedValue": "Sign SAML response and assertion",
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation"
+              },
+              "signingCertificate": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "userAssignment": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              }
+            },
+            "loginUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+            "microsoftEntraIdentifier": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+            "nameIdSource": "user.userPrincipalName",
+            "permissionPreservationOutcome": "preserved",
+            "replyUrl": "https://www.workday.com/saml/acs",
+            "samlSigningOption": "Sign SAML response and assertion",
+            "scopeGuid": "77777777-7777-7777-7777-777777777777",
+            "scopePreservationOutcome": "preserved",
+            "selectedDirectoryDisplayName": "Contoso",
+            "selectedDirectoryId": "00000000-0000-0000-0000-000000000000",
+            "servicePrincipalId": "66666666-6666-6666-6666-666666666666"
+          },
+          "substage": "evidence-validated",
+          "updatedAt": "2026-12-08T05:55:14.973284Z"
+        },
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [
+          "exact-application-discovered",
+          "administrator-configuration-verified"
+        ],
+        "evidence": [
+          {
+            "action": "exact-application-discovered",
+            "applicationDisplayName": "Workday",
+            "capturedAt": "2026-12-08T05:55:14.913170Z",
+            "outcome": "verified",
+            "tenantId": "00000000-0000-0000-0000-000000000000"
+          },
+          {
+            "action": "administrator-configuration-verified",
+            "capturedAt": "2026-12-08T05:55:14.935006Z",
+            "checks": {
+              "adminConsent": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "authorizedClientsPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "connectorPreauthorized": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "existingScopesPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "graphDelegatedPermissions": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "nameId": {
+                "observedValue": "user.userPrincipalName",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "permissionsPreserved": {
+                "observedValue": "preserved",
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "samlMode": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "samlSigningOption": {
+                "observedValue": "Sign SAML response and assertion",
+                "outcome": "confirmed",
+                "provenance": "administrator-attestation"
+              },
+              "signingCertificate": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              },
+              "userAssignment": {
+                "outcome": "verified",
+                "provenance": "microsoft-graph"
+              }
+            },
+            "outcome": "verified"
+          }
+        ],
+        "status": "complete",
+        "updatedAt": "2026-12-08T05:55:14.973284Z",
+        "validationProfiles": {}
+      },
+      "maker-validation": {
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [],
+        "evidence": [],
+        "status": "pending",
+        "updatedAt": "2026-12-08T05:55:15.169830Z",
+        "validationProfiles": {}
+      },
+      "preflight": {
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [
+          "verify-target"
+        ],
+        "evidence": [
+          {
+            "action": "verify-target",
+            "capturedAt": "2026-12-08T05:55:14.738302Z",
+            "outcome": "verified"
+          }
+        ],
+        "status": "complete",
+        "updatedAt": "2026-12-08T05:55:14.758646Z",
+        "validationProfiles": {}
+      },
+      "runtime": {
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [],
+        "evidence": [],
+        "status": "pending",
+        "updatedAt": "2026-12-08T05:55:15.169830Z",
+        "validationProfiles": {}
+      },
+      "workday-admin": {
+        "administrator": {
+          "invalidFields": [],
+          "partialEvidence": {
+            "apiClientOutcome": "existing-client-verified",
+            "authenticationPolicyOutcome": "existing-active-policy",
+            "certificateSelectionOutcome": "entra-signing-certificate-selected",
+            "certificateValidityOutcome": "matches-verified-entra-certificate",
+            "clientGrantType": "saml-bearer",
+            "employeeSecurityGroup": "ESS Workday Pilot Employees",
+            "enabledServiceProviderId": "http://www.workday.com/contoso_impl",
+            "functionalAreaScopes": [
+              "Core Payroll",
+              "Organizations and Roles",
+              "Staffing",
+              "Time Off and Leave"
+            ],
+            "identityProviderOutcome": "verified-entra-issuer",
+            "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+            "includeWorkdayOwnedScope": "yes",
+            "integrationPermissionsGetOutcome": "get-permission-verified",
+            "networkReadinessOutcome": "confirmed-hosts-allowed",
+            "oauthClientId": "safe-client-id",
+            "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso_impl/token",
+            "optionalDomains": [],
+            "publicWorkerReportsOutcome": "get-permission-verified",
+            "restBaseUrl": "https://example.workday.com/ccx/api",
+            "rolloutType": "limited-or-test",
+            "signOnRedirectUrl": "https://www.workday.com/saml/acs",
+            "soapBaseUrl": "https://example.workday.com/ccx/service"
+          },
+          "substage": "evidence-validated",
+          "updatedAt": "2026-12-08T05:55:15.237682Z"
+        },
+        "approvedPlan": null,
+        "approvedPlanHash": null,
+        "blocker": null,
+        "completedActions": [
+          "administrator-response-validated"
+        ],
+        "evidence": [
+          {
+            "action": "administrator-response-validated",
+            "activeIdentityProviderIssuer": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+            "apiClientOutcome": "existing-client-verified",
+            "authenticationPolicyOutcome": "existing-active-policy",
+            "capturedAt": "2026-12-08T05:55:15.169830Z",
+            "certificateSelectionOutcome": "entra-signing-certificate-selected",
+            "certificateValidFrom": "2026-01-01",
+            "certificateValidTo": "2027-01-01",
+            "certificateValidityOutcome": "matches-verified-entra-certificate",
+            "clientGrantType": "saml-bearer",
+            "employeeSecurityGroup": "ESS Workday Pilot Employees",
+            "functionalAreaScopes": [
+              "Core Payroll",
+              "Organizations and Roles",
+              "Staffing",
+              "Time Off and Leave"
+            ],
+            "identityProviderOutcome": "verified-entra-issuer",
+            "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+            "includeWorkdayOwnedScope": "yes",
+            "integrationPermissionsGetOutcome": "get-permission-verified",
+            "networkReadinessOutcome": "confirmed-hosts-allowed",
+            "optionalDomains": [],
+            "outcome": "verified",
+            "publicWorkerReportsOutcome": "get-permission-verified",
+            "rolloutType": "limited-or-test",
+            "serviceProviderId": "http://www.workday.com/contoso_impl",
+            "signOnRedirectUrl": "https://www.workday.com/saml/acs"
+          }
+        ],
+        "status": "complete",
+        "updatedAt": "2026-12-08T05:55:15.237682Z",
+        "validationProfiles": {}
+      }
+    },
+    "provider": "workday",
+    "schemaVersion": 12,
+    "scope": {
+      "entraTenantId": "00000000-0000-0000-0000-000000000000",
+      "workdayTenant": "contoso_impl"
+    },
+    "status": "in-progress",
+    "targets": {
+      "dev": {
+        "realm": "dev",
+        "deploymentStatus": "partially-configured",
+        "identity": {
+          "tenantId": "00000000-0000-0000-0000-000000000000",
+          "almFamilyId": "",
+          "sourceAgentId": "",
+          "agentSlug": "",
+          "agentId": "",
+          "agentSchemaName": "",
+          "environmentUrl": "",
+          "environmentId": "",
+          "commitSha": ""
+        },
+        "status": "in-progress",
+        "scope": {
+          "entraTenantId": "00000000-0000-0000-0000-000000000000",
+          "workdayTenant": "contoso_impl"
+        },
+        "operators": {},
+        "lifecycle": {
+          "activePhaseStartedAt": {
+            "preflight": null,
+            "entra": null,
+            "workday-admin": null,
+            "connections": null,
+            "runtime": null,
+            "maker-validation": null
+          },
+          "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+          "eventMarkers": [
+            "phase-started|preflight",
+            "phase-completed|preflight",
+            "phase-started|entra",
+            "roles-attested|entra",
+            "phase-completed|entra",
+            "phase-started|workday-admin",
+            "roles-attested|workday-admin",
+            "phase-completed|workday-admin"
+          ],
+          "journal": [
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 0,
+              "event": "phase-started",
+              "outcome": "",
+              "phase": "preflight",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 1,
+              "timestamp": "2026-12-08T05:55:14.738302Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 20,
+              "event": "phase-completed",
+              "outcome": "success",
+              "phase": "preflight",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 2,
+              "timestamp": "2026-12-08T05:55:14.758646Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 0,
+              "event": "phase-started",
+              "outcome": "",
+              "phase": "entra",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 3,
+              "timestamp": "2026-12-08T05:55:14.775907Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 0,
+              "event": "roles-attested",
+              "outcome": "success",
+              "phase": "entra",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 4,
+              "timestamp": "2026-12-08T05:55:14.954462Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 197,
+              "event": "phase-completed",
+              "outcome": "success",
+              "phase": "entra",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 5,
+              "timestamp": "2026-12-08T05:55:14.973284Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 0,
+              "event": "phase-started",
+              "outcome": "",
+              "phase": "workday-admin",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 6,
+              "timestamp": "2026-12-08T05:55:14.998455Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 0,
+              "event": "roles-attested",
+              "outcome": "success",
+              "phase": "workday-admin",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 7,
+              "timestamp": "2026-12-08T05:55:15.209622Z"
+            },
+            {
+              "blockerCategory": "",
+              "correlationId": "a33c2a2c-309f-4d11-a4b9-90b149eed35c",
+              "durationMs": 239,
+              "event": "phase-completed",
+              "outcome": "success",
+              "phase": "workday-admin",
+              "remediationId": "",
+              "resumeCount": 0,
+              "retryCount": 0,
+              "sequence": 8,
+              "timestamp": "2026-12-08T05:55:15.237682Z"
+            }
+          ],
+          "phaseDurationsMs": {
+            "preflight": 20,
+            "entra": 197,
+            "workday-admin": 239,
+            "connections": 0,
+            "runtime": 0,
+            "maker-validation": 0
+          },
+          "resumeCount": 0,
+          "retryCount": 0,
+          "startedAt": "2026-12-08T05:55:14.697637Z"
+        },
+        "phases": {
+          "connections": {
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [],
+            "evidence": [],
+            "status": "pending",
+            "updatedAt": "2026-12-08T05:55:15.169830Z",
+            "validationProfiles": {}
+          },
+          "entra": {
+            "administrator": {
+              "invalidFields": [],
+              "partialEvidence": {
+                "applicationDisplayName": "Workday",
+                "applicationId": "44444444-4444-4444-4444-444444444444",
+                "applicationIdentifierUris": [
+                  "http://www.workday.com/contoso_impl",
+                  "api://44444444-4444-4444-4444-444444444444"
+                ],
+                "applicationObjectId": "55555555-5555-5555-5555-555555555555",
+                "applicationReplyUrls": [
+                  "https://www.workday.com/saml/acs"
+                ],
+                "authorizedClientPreservationOutcome": "preserved",
+                "certificateThumbprint": "AA11",
+                "certificateValidFrom": "2026-01-01T00:00:00Z",
+                "certificateValidTo": "2027-01-01",
+                "entraChecks": {
+                  "adminConsent": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "authorizedClientsPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "connectorPreauthorized": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "existingScopesPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "graphDelegatedPermissions": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "nameId": {
+                    "observedValue": "user.userPrincipalName",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "permissionsPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "samlMode": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "samlSigningOption": {
+                    "observedValue": "Sign SAML response and assertion",
+                    "outcome": "confirmed",
+                    "provenance": "administrator-attestation"
+                  },
+                  "signingCertificate": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "userAssignment": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  }
+                },
+                "loginUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+                "microsoftEntraIdentifier": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+                "nameIdSource": "user.userPrincipalName",
+                "permissionPreservationOutcome": "preserved",
+                "replyUrl": "https://www.workday.com/saml/acs",
+                "samlSigningOption": "Sign SAML response and assertion",
+                "scopeGuid": "77777777-7777-7777-7777-777777777777",
+                "scopePreservationOutcome": "preserved",
+                "selectedDirectoryDisplayName": "Contoso",
+                "selectedDirectoryId": "00000000-0000-0000-0000-000000000000",
+                "servicePrincipalId": "66666666-6666-6666-6666-666666666666"
+              },
+              "substage": "evidence-validated",
+              "updatedAt": "2026-12-08T05:55:14.973284Z"
+            },
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [
+              "exact-application-discovered",
+              "administrator-configuration-verified"
+            ],
+            "evidence": [
+              {
+                "action": "exact-application-discovered",
+                "applicationDisplayName": "Workday",
+                "capturedAt": "2026-12-08T05:55:14.913170Z",
+                "outcome": "verified",
+                "tenantId": "00000000-0000-0000-0000-000000000000"
+              },
+              {
+                "action": "administrator-configuration-verified",
+                "capturedAt": "2026-12-08T05:55:14.935006Z",
+                "checks": {
+                  "adminConsent": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "authorizedClientsPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "connectorPreauthorized": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "existingScopesPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "graphDelegatedPermissions": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "nameId": {
+                    "observedValue": "user.userPrincipalName",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "permissionsPreserved": {
+                    "observedValue": "preserved",
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "samlMode": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "samlSigningOption": {
+                    "observedValue": "Sign SAML response and assertion",
+                    "outcome": "confirmed",
+                    "provenance": "administrator-attestation"
+                  },
+                  "signingCertificate": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  },
+                  "userAssignment": {
+                    "outcome": "verified",
+                    "provenance": "microsoft-graph"
+                  }
+                },
+                "outcome": "verified"
+              }
+            ],
+            "status": "complete",
+            "updatedAt": "2026-12-08T05:55:14.973284Z",
+            "validationProfiles": {}
+          },
+          "maker-validation": {
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [],
+            "evidence": [],
+            "status": "pending",
+            "updatedAt": "2026-12-08T05:55:15.169830Z",
+            "validationProfiles": {}
+          },
+          "preflight": {
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [
+              "verify-target"
+            ],
+            "evidence": [
+              {
+                "action": "verify-target",
+                "capturedAt": "2026-12-08T05:55:14.738302Z",
+                "outcome": "verified"
+              }
+            ],
+            "status": "complete",
+            "updatedAt": "2026-12-08T05:55:14.758646Z",
+            "validationProfiles": {}
+          },
+          "runtime": {
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [],
+            "evidence": [],
+            "status": "pending",
+            "updatedAt": "2026-12-08T05:55:15.169830Z",
+            "validationProfiles": {}
+          },
+          "workday-admin": {
+            "administrator": {
+              "invalidFields": [],
+              "partialEvidence": {
+                "apiClientOutcome": "existing-client-verified",
+                "authenticationPolicyOutcome": "existing-active-policy",
+                "certificateSelectionOutcome": "entra-signing-certificate-selected",
+                "certificateValidityOutcome": "matches-verified-entra-certificate",
+                "clientGrantType": "saml-bearer",
+                "employeeSecurityGroup": "ESS Workday Pilot Employees",
+                "enabledServiceProviderId": "http://www.workday.com/contoso_impl",
+                "functionalAreaScopes": [
+                  "Core Payroll",
+                  "Organizations and Roles",
+                  "Staffing",
+                  "Time Off and Leave"
+                ],
+                "identityProviderOutcome": "verified-entra-issuer",
+                "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+                "includeWorkdayOwnedScope": "yes",
+                "integrationPermissionsGetOutcome": "get-permission-verified",
+                "networkReadinessOutcome": "confirmed-hosts-allowed",
+                "oauthClientId": "safe-client-id",
+                "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso_impl/token",
+                "optionalDomains": [],
+                "publicWorkerReportsOutcome": "get-permission-verified",
+                "restBaseUrl": "https://example.workday.com/ccx/api",
+                "rolloutType": "limited-or-test",
+                "signOnRedirectUrl": "https://www.workday.com/saml/acs",
+                "soapBaseUrl": "https://example.workday.com/ccx/service"
+              },
+              "substage": "evidence-validated",
+              "updatedAt": "2026-12-08T05:55:15.237682Z"
+            },
+            "approvedPlan": null,
+            "approvedPlanHash": null,
+            "blocker": null,
+            "completedActions": [
+              "administrator-response-validated"
+            ],
+            "evidence": [
+              {
+                "action": "administrator-response-validated",
+                "activeIdentityProviderIssuer": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+                "apiClientOutcome": "existing-client-verified",
+                "authenticationPolicyOutcome": "existing-active-policy",
+                "capturedAt": "2026-12-08T05:55:15.169830Z",
+                "certificateSelectionOutcome": "entra-signing-certificate-selected",
+                "certificateValidFrom": "2026-01-01",
+                "certificateValidTo": "2027-01-01",
+                "certificateValidityOutcome": "matches-verified-entra-certificate",
+                "clientGrantType": "saml-bearer",
+                "employeeSecurityGroup": "ESS Workday Pilot Employees",
+                "functionalAreaScopes": [
+                  "Core Payroll",
+                  "Organizations and Roles",
+                  "Staffing",
+                  "Time Off and Leave"
+                ],
+                "identityProviderOutcome": "verified-entra-issuer",
+                "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+                "includeWorkdayOwnedScope": "yes",
+                "integrationPermissionsGetOutcome": "get-permission-verified",
+                "networkReadinessOutcome": "confirmed-hosts-allowed",
+                "optionalDomains": [],
+                "outcome": "verified",
+                "publicWorkerReportsOutcome": "get-permission-verified",
+                "rolloutType": "limited-or-test",
+                "serviceProviderId": "http://www.workday.com/contoso_impl",
+                "signOnRedirectUrl": "https://www.workday.com/saml/acs"
+              }
+            ],
+            "status": "complete",
+            "updatedAt": "2026-12-08T05:55:15.237682Z",
+            "validationProfiles": {}
+          }
+        },
+        "discoveredAt": null,
+        "provenance": "new-lifecycle",
+        "updatedAt": "2026-12-08T05:55:15.267825Z"
+      },
+      "prod": null,
+      "test": null
+    },
+    "tenantFoundation": {
+      "capturedAt": "2026-12-08T05:55:15.267825Z",
+      "endpoints": {
+        "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso_impl/token",
+        "restBaseUrl": "https://example.workday.com/ccx/api",
+        "soapBaseUrl": "https://example.workday.com/ccx/service"
+      },
+      "identifiers": {
+        "entraAppId": "44444444-4444-4444-4444-444444444444",
+        "entraAppIdUri": "api://44444444-4444-4444-4444-444444444444",
+        "entraAppObjectId": "55555555-5555-5555-5555-555555555555",
+        "entraLoginUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+        "entraServicePrincipalId": "66666666-6666-6666-6666-666666666666",
+        "microsoftEntraIdentifier": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+        "oauthClientId": "safe-client-id",
+        "replyUrl": "https://www.workday.com/saml/acs",
+        "scopeGuid": "77777777-7777-7777-7777-777777777777",
+        "signingCertificate": {
+          "thumbprint": "AA11",
+          "validFrom": "2026-01-01",
+          "validTo": "2027-01-01"
+        },
+        "workdaySamlEntityId": "http://www.workday.com/contoso_impl"
+      },
+      "phases": {
+        "entra": {
+          "administrator": {
+            "invalidFields": [],
+            "partialEvidence": {
+              "applicationDisplayName": "Workday",
+              "applicationId": "44444444-4444-4444-4444-444444444444",
+              "applicationIdentifierUris": [
+                "http://www.workday.com/contoso_impl",
+                "api://44444444-4444-4444-4444-444444444444"
+              ],
+              "applicationObjectId": "55555555-5555-5555-5555-555555555555",
+              "applicationReplyUrls": [
+                "https://www.workday.com/saml/acs"
+              ],
+              "authorizedClientPreservationOutcome": "preserved",
+              "certificateThumbprint": "AA11",
+              "certificateValidFrom": "2026-01-01T00:00:00Z",
+              "certificateValidTo": "2027-01-01",
+              "entraChecks": {
+                "adminConsent": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "authorizedClientsPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "connectorPreauthorized": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "existingScopesPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "graphDelegatedPermissions": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "nameId": {
+                  "observedValue": "user.userPrincipalName",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "permissionsPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "samlMode": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "samlSigningOption": {
+                  "observedValue": "Sign SAML response and assertion",
+                  "outcome": "confirmed",
+                  "provenance": "administrator-attestation"
+                },
+                "signingCertificate": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "userAssignment": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                }
+              },
+              "loginUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+              "microsoftEntraIdentifier": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+              "nameIdSource": "user.userPrincipalName",
+              "permissionPreservationOutcome": "preserved",
+              "replyUrl": "https://www.workday.com/saml/acs",
+              "samlSigningOption": "Sign SAML response and assertion",
+              "scopeGuid": "77777777-7777-7777-7777-777777777777",
+              "scopePreservationOutcome": "preserved",
+              "selectedDirectoryDisplayName": "Contoso",
+              "selectedDirectoryId": "00000000-0000-0000-0000-000000000000",
+              "servicePrincipalId": "66666666-6666-6666-6666-666666666666"
+            },
+            "substage": "evidence-validated",
+            "updatedAt": "2026-12-08T05:55:14.973284Z"
+          },
+          "completedActions": [
+            "exact-application-discovered",
+            "administrator-configuration-verified"
+          ],
+          "evidence": [
+            {
+              "action": "exact-application-discovered",
+              "applicationDisplayName": "Workday",
+              "capturedAt": "2026-12-08T05:55:14.913170Z",
+              "outcome": "verified",
+              "tenantId": "00000000-0000-0000-0000-000000000000"
+            },
+            {
+              "action": "administrator-configuration-verified",
+              "capturedAt": "2026-12-08T05:55:14.935006Z",
+              "checks": {
+                "adminConsent": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "authorizedClientsPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "connectorPreauthorized": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "existingScopesPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "graphDelegatedPermissions": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "nameId": {
+                  "observedValue": "user.userPrincipalName",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "permissionsPreserved": {
+                  "observedValue": "preserved",
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "samlMode": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "samlSigningOption": {
+                  "observedValue": "Sign SAML response and assertion",
+                  "outcome": "confirmed",
+                  "provenance": "administrator-attestation"
+                },
+                "signingCertificate": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                },
+                "userAssignment": {
+                  "outcome": "verified",
+                  "provenance": "microsoft-graph"
+                }
+              },
+              "outcome": "verified"
+            }
+          ]
+        },
+        "workday-admin": {
+          "administrator": {
+            "invalidFields": [],
+            "partialEvidence": {
+              "apiClientOutcome": "existing-client-verified",
+              "authenticationPolicyOutcome": "existing-active-policy",
+              "certificateSelectionOutcome": "entra-signing-certificate-selected",
+              "certificateValidityOutcome": "matches-verified-entra-certificate",
+              "clientGrantType": "saml-bearer",
+              "employeeSecurityGroup": "ESS Workday Pilot Employees",
+              "enabledServiceProviderId": "http://www.workday.com/contoso_impl",
+              "functionalAreaScopes": [
+                "Core Payroll",
+                "Organizations and Roles",
+                "Staffing",
+                "Time Off and Leave"
+              ],
+              "identityProviderOutcome": "verified-entra-issuer",
+              "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+              "includeWorkdayOwnedScope": "yes",
+              "integrationPermissionsGetOutcome": "get-permission-verified",
+              "networkReadinessOutcome": "confirmed-hosts-allowed",
+              "oauthClientId": "safe-client-id",
+              "oauthTokenUrl": "https://example.workday.com/ccx/oauth2/contoso_impl/token",
+              "optionalDomains": [],
+              "publicWorkerReportsOutcome": "get-permission-verified",
+              "restBaseUrl": "https://example.workday.com/ccx/api",
+              "rolloutType": "limited-or-test",
+              "signOnRedirectUrl": "https://www.workday.com/saml/acs",
+              "soapBaseUrl": "https://example.workday.com/ccx/service"
+            },
+            "substage": "evidence-validated",
+            "updatedAt": "2026-12-08T05:55:15.237682Z"
+          },
+          "completedActions": [
+            "administrator-response-validated"
+          ],
+          "evidence": [
+            {
+              "action": "administrator-response-validated",
+              "activeIdentityProviderIssuer": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/",
+              "apiClientOutcome": "existing-client-verified",
+              "authenticationPolicyOutcome": "existing-active-policy",
+              "capturedAt": "2026-12-08T05:55:15.169830Z",
+              "certificateSelectionOutcome": "entra-signing-certificate-selected",
+              "certificateValidFrom": "2026-01-01",
+              "certificateValidTo": "2027-01-01",
+              "certificateValidityOutcome": "matches-verified-entra-certificate",
+              "clientGrantType": "saml-bearer",
+              "employeeSecurityGroup": "ESS Workday Pilot Employees",
+              "functionalAreaScopes": [
+                "Core Payroll",
+                "Organizations and Roles",
+                "Staffing",
+                "Time Off and Leave"
+              ],
+              "identityProviderOutcome": "verified-entra-issuer",
+              "identityProviderSsoServiceUrl": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2",
+              "includeWorkdayOwnedScope": "yes",
+              "integrationPermissionsGetOutcome": "get-permission-verified",
+              "networkReadinessOutcome": "confirmed-hosts-allowed",
+              "optionalDomains": [],
+              "outcome": "verified",
+              "publicWorkerReportsOutcome": "get-permission-verified",
+              "rolloutType": "limited-or-test",
+              "serviceProviderId": "http://www.workday.com/contoso_impl",
+              "signOnRedirectUrl": "https://www.workday.com/saml/acs"
+            }
+          ]
+        }
+      },
+      "scope": {
+        "entraTenantId": "00000000-0000-0000-0000-000000000000",
+        "workdayTenant": "contoso_impl"
+      }
+    },
+    "updatedAt": "2026-12-08T05:55:15.267825Z"
+  }
+}

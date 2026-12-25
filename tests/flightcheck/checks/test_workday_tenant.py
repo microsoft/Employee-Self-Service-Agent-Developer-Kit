@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from flightcheck.checks.workday_tenant import (
     _NOT_CAPTURED,
     run_workday_tenant_checks,
@@ -119,6 +121,36 @@ class TestConfigPresentEchoesValues:
         assert "Do not invent an OAuth-client condition" in tenant.remediation
         assert "no policy change or activation is required" in tenant.result
 
+    @pytest.mark.parametrize(
+        "saml_entity_id",
+        ["http://www.workday.com/EXISTING", "api://app-guid"],
+    )
+    @pytest.mark.parametrize(
+        "browser_redirect",
+        [None, "https://myapps.microsoft.com/signin/workday"],
+    )
+    def test_tenant_guidance_preserves_confirmed_saml_and_optional_browser_settings(
+        self, saml_entity_id, browser_redirect,
+    ):
+        config = {**_FULL_CONFIG, "workdaySamlEntityId": saml_entity_id}
+        if browser_redirect is not None:
+            config["signOnRedirectUrl"] = browser_redirect
+        tenant = _by_id(run_workday_tenant_checks(_MinimalRunner(config=config)))[
+            "WD-TENANT-001"
+        ]
+
+        assert tenant.status == Status.MANUAL.value
+        for guidance in (tenant.result, tenant.remediation):
+            assert saml_entity_id in guidance
+            assert "administrator-confirmed Entra SAML Identifier" in guidance
+            assert "Preserve any existing browser sign-on redirect and Entra Reply URLs" in guidance
+            assert "optional for this ESS SAML-bearer setup" in guidance
+            assert "need not equal an Entra Reply URL" in guidance
+            assert "http://www.workday.com/{tenant}" not in guidance
+            assert "not the api://" not in guidance
+            assert "redirection URL set" not in guidance
+            assert "set the redirection URL" not in guidance
+
     def test_api_client_rejects_legacy_isu_guidance_for_signed_in_setup(self):
         by_id = _by_id(
             run_workday_tenant_checks(_MinimalRunner(config=_FULL_CONFIG))
@@ -148,6 +180,21 @@ class TestConfigAbsentStaysManual:
     def test_absent_tenant_fields_show_marker(self):
         by_id = _by_id(run_workday_tenant_checks(_MinimalRunner(config={})))
         assert _NOT_CAPTURED in by_id["WD-TENANT-001"].result
+
+    def test_missing_saml_identifier_requires_confirmation_without_a_derived_value(self):
+        config = {key: value for key, value in _FULL_CONFIG.items() if key != "workdaySamlEntityId"}
+        tenant = _by_id(run_workday_tenant_checks(_MinimalRunner(config=config)))[
+            "WD-TENANT-001"
+        ]
+
+        assert tenant.status == Status.MANUAL.value
+        assert _NOT_CAPTURED in tenant.result
+        for guidance in (tenant.result, tenant.remediation):
+            assert "administrator-confirmed SAML Identifier has not been captured" in guidance
+            assert "Entra and Workday administrators" in guidance
+            assert "do not derive a replacement from the tenant name" in guidance
+            assert "http://www.workday.com/{tenant}" not in guidance
+            assert _FULL_CONFIG["workdaySamlEntityId"] not in guidance
 
     def test_none_config_does_not_crash(self):
         results = run_workday_tenant_checks(_MinimalRunner(config=None))
