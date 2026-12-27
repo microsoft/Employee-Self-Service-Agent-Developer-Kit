@@ -266,6 +266,27 @@ def test_non_hybrid_preflight_still_requires_native_content(setup_workspace, mon
     forbidden.assert_not_called()
 
 
+def test_non_hybrid_administrator_profile_keeps_existing_checks_without_dataverse(
+    setup_workspace, monkeypatch,
+):
+    ws = setup_workspace
+    config = {
+        **ws.config, "realm": "dev", "dataverseEndpoint": "https://unused.crm.dynamics.com",
+        "templateMode": _workday_mode_record(ws),
+    }
+    forbidden = Mock(side_effect=AssertionError("Administrator checks do not need Dataverse"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        result = maker.run_maker_diagnostics(
+            _workday_preflight_args(profile="workday-da:external-prerequisites"), config,
+        )
+    findings = {row.checkpoint_id: row.status for row in result.results}
+    for checkpoint in ("WD-ENTRA-SIGNOPT-001", "WD-API-CLIENT-001", "WD-TENANT-001"):
+        assert findings[checkpoint] == "Manual"
+    forbidden.assert_not_called()
+
+
 @pytest.mark.parametrize("unverified", [False, True])
 def test_current_checkpoint_cli_reports_feed_setup_maintenance(
     setup_workspace, monkeypatch, unverified,

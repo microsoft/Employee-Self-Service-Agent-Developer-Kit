@@ -29,7 +29,8 @@ from install_workday_da_extension import (
     ensure_pac_auth,
     resolve_pac_executable,
 )
-from workday_connect_model import load_catalog, plan_hash
+from workday_connect_model import load_catalog, plan_hash, template_mode_matches_scope
+from workday_connect_mode import is_non_hybrid, validate_mode_record
 from workday_connect_auth import (
     WorkdayConnectIdentityError,
     require_identity,
@@ -508,15 +509,32 @@ def _runtime_discovery_context(
                 f"The active {REALM_DISPLAY_NAMES[realm]} target projection "
                 "does not match its verified identity."
             )
-    package_flavor = _required_text(scope, "packageFlavor", "Workday package flavor")
+    non_hybrid = is_non_hybrid(state)
+    if non_hybrid:
+        mode = state["templateMode"]
+        validate_mode_record(mode)
+        maker = str((operators.get("powerPlatformMaker") or {}).get("username") or "")
+        if (
+            realm != "dev" or not template_mode_matches_scope(mode, {
+                **scope, "environmentId": environment_id, "entraTenantId": tenant_id,
+                "agent": {**agent, "botId": bot_id},
+            })
+            or mode["makerUsername"].casefold() != maker.casefold()
+        ):
+            raise WorkdayConnectRuntimeError(
+                "Workday template mode does not match the selected Dev target and maker."
+            )
+    package_flavor = (
+        None if non_hybrid else _required_text(scope, "packageFlavor", "Workday package flavor")
+    )
     active_catalog = catalog or load_catalog()
-    package = (active_catalog.get("packages") or {}).get(package_flavor)
+    package = {} if non_hybrid else (active_catalog.get("packages") or {}).get(package_flavor)
     if not isinstance(package, Mapping):
         raise WorkdayConnectRuntimeError(
             f"Unknown Workday package flavor: {package_flavor}."
         )
-    flow_names = package.get("flowNames")
-    if not isinstance(flow_names, list) or not flow_names:
+    flow_names = [] if non_hybrid else package.get("flowNames")
+    if not non_hybrid and (not isinstance(flow_names, list) or not flow_names):
         raise WorkdayConnectRuntimeError(
             "This Workday architecture requires a manual runtime handoff; "
             "no reviewed flow catalog is available."
@@ -530,7 +548,8 @@ def _runtime_discovery_context(
         "realm": realm,
         "realmDisplayName": REALM_DISPLAY_NAMES[realm],
         "agent": agent,
-        "environmentUrl": _required_text(
+        "nonHybrid": non_hybrid,
+        "environmentUrl": "" if non_hybrid else _required_text(
             scope, "dataverseUrl", "Dataverse environment URL"
         ).rstrip("/"),
         "environmentId": environment_id,
@@ -1010,7 +1029,7 @@ def _discover_physical_connections(
     pac_resolver: Callable[[], Path],
     pac_auth: Callable[..., Any],
     runner: Callable[..., subprocess.CompletedProcess],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
         connections = _api_connections(context)
     except WorkdayConnectIdentityError as exc:
@@ -1023,6 +1042,13 @@ def _discover_physical_connections(
         WorkdayConnectRuntimeError,
     ) as exc:
         api_error = str(exc)
+        if context.get("nonHybrid"):
+            raise WorkdayConnectRuntimeError(
+                f"Power Platform connection API discovery failed: {api_error} "
+                "Retry native connection discovery for the selected environment and maker; "
+                "PAC and Dataverse are not required for this template.",
+                details={"apiDiscoveryError": api_error},
+            ) from exc
         print(
             f"[WARNING] Power Platform connection API discovery failed: "
             f"{api_error} Falling back to PAC for the same environment "
@@ -1061,7 +1087,7 @@ def _discover_physical_connections(
                 details={"apiDiscoveryError": api_error},
             ) from pac_exc
     references_catalog = context["referencesCatalog"]
-    dataverse = _select_connection(
+    dataverse = None if context.get("nonHybrid") else _select_connection(
         connections,
         references_catalog["dataverse"]["connectorName"],
         explicit_id=dataverse_connection_id,
@@ -1088,6 +1114,10 @@ def verify_physical_connections(
     """Verify explicit selections or reuse saved IDs; never persist approval."""
     try:
         context = _runtime_discovery_context(state, catalog, api_version=api_version)
+        if context["nonHybrid"] and dataverse_connection_id:
+            raise WorkdayConnectRuntimeError(
+                "A Dataverse connection is not applicable to a non-hybrid template."
+            )
         selected_ids = context["selectedConnectionIds"]
         workday, dataverse = _discover_physical_connections(
             context,
@@ -1101,33 +1131,29 @@ def verify_physical_connections(
             pac_auth=pac_auth,
             runner=runner,
         )
-        _require_shared_connection_selection(state, context, workday, dataverse)
+        if dataverse is not None:
+            _require_shared_connection_selection(state, context, workday, dataverse)
     except WorkdayConnectRuntimeError:
         raise
     except (OSError, RuntimeError, ValueError, SystemExit) as exc:
         raise WorkdayConnectRuntimeError(
             f"Power Platform connection discovery failed: {exc}"
         ) from exc
+    selected = {"workday": workday}
+    if dataverse is not None:
+        selected["dataverse"] = dataverse
     result = {
         "makerUsername": context["maker"],
-        "connectionIds": {
-            "workday": str(workday.get("name") or ""),
-            "dataverse": str(dataverse.get("name") or ""),
-        },
+        "connectionIds": {key: str(value.get("name") or "") for key, value in selected.items()},
         "connections": [
             {
-                "connector": context["referencesCatalog"]["workday"]["connectorName"],
+                "connector": context["referencesCatalog"][key]["connectorName"],
                 "displayName": str(
-                    (workday.get("properties") or {}).get("displayName") or "Workday"
+                    (value.get("properties") or {}).get("displayName")
+                    or ("Workday" if key == "workday" else "Microsoft Dataverse")
                 ),
-            },
-            {
-                "connector": context["referencesCatalog"]["dataverse"]["connectorName"],
-                "displayName": str(
-                    (dataverse.get("properties") or {}).get("displayName")
-                    or "Microsoft Dataverse"
-                ),
-            },
+            }
+            for key, value in selected.items()
         ],
     }
     replacements = [
@@ -1135,7 +1161,7 @@ def verify_physical_connections(
         for connector, display_name in (
             ("workday", "Workday"), ("dataverse", "Microsoft Dataverse"),
         )
-        if selected_ids[connector]
+        if connector in selected and selected_ids[connector]
         and selected_ids[connector].casefold()
         != result["connectionIds"][connector].casefold()
     ]
@@ -1161,6 +1187,10 @@ def run_runtime_operation(
     **discovery_dependencies: Any,
 ) -> dict[str, Any]:
     """Run runtime preview or apply while reusing one Dataverse token."""
+    if is_non_hybrid(state):
+        raise WorkdayConnectRuntimeError(
+            "Non-hybrid Runtime is not yet available in this build. No flow operation was started."
+        )
     phases = state.get("phases") or {}
     if (phases.get("connections") or {}).get("status") != "complete":
         raise WorkdayConnectRuntimeError(

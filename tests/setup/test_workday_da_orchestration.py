@@ -372,6 +372,29 @@ def test_role_availability_is_state_aware_at_phase_boundary() -> None:
     assert "different\npeople" in skill
 
 
+def test_native_connections_question_only_removes_package_clause() -> None:
+    skill = (_WORKDAY_DA / "SKILL.md").read_text(encoding="utf-8")
+    form = next(
+        json.loads(block)[0]
+        for block in re.findall(r"```json\s+(.*?)\s+```", skill, re.DOTALL)
+        if '"header": "Connections access"' in block
+    )
+    expected = form["question"].replace(
+        " and permission to install the Workday package", "",
+    )
+    override = skill.split(
+        'Only when `nextPhaseId` is `connections` and `templateMode` is `non-hybrid`,',
+        1,
+    )[1].split("When `nextPhaseId` is `connections`", 1)[0]
+    normalized = " ".join(override.split())
+    assert f"**{expected}**" in normalized
+    assert (
+        "Do not apply this replacement to Preflight, Runtime, administrator, "
+        "or Maker validation questions."
+    ) in normalized
+    assert "package-installation question remains unchanged for hybrid." in normalized
+
+
 def test_entra_waiting_boundary_follows_guided_handoff() -> None:
     entra = (_WORKDAY_DA / "provision-entra-app.md").read_text(
         encoding="utf-8"

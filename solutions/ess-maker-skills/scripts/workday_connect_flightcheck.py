@@ -100,7 +100,7 @@ def _customer_remediation(
             "before retrying; "
             + (
                 "keep completed setup unchanged."
-                if phase_id == "preflight" and is_non_hybrid(state)
+                if is_non_hybrid(state)
                 else "keep the existing package and completed setup unchanged."
             )
         )
@@ -133,6 +133,9 @@ def _customer_remediation(
             "resubmit the administrator evidence."
         ),
         "connections": (
+            "Review the recorded Workday connection, its owner and confirmed "
+            "Workday target values, then rerun connection verification."
+            if is_non_hybrid(state) else
             "Review both recorded Power Platform connections and their "
             "owners, then rerun connection verification."
         ),
