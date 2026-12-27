@@ -78,8 +78,17 @@ or create a Markdown state mirror.
   never package installation or a package-readiness profile. The shared
   connection discovery records only the live Workday connection and its
   maker-confirmed target. Dataverse, PAC, flow tooling and shared package
-  reference bindings are not required. Runtime and maker validation remain
-  blocked for non-hybrid.
+  reference bindings are not required. Non-hybrid Runtime uses the same
+  preview/approval commands, rechecks the selected Workday connection, and
+  returns `requiresAgentConfiguration` before the shared native topic actions.
+  Flow activation, delegated authorization, flow attachment, and the shared
+  `agent-parameter-sharing-verified` action are recorded
+  as not applicable, never as passed. Agent binding confirmation names the
+  exact saved `connectionId` instead of package `flowNames`, with no
+  `parameterSharingOutcome` field or parameter-sharing confirmation. The
+  shared action IDs and lifecycle pipeline remain unchanged. Runtime completes
+  only after native topic/wiring readback and the native post-agent-wiring
+  profile. Maker validation remains blocked for non-hybrid.
 - `activeTargetRealm` selects the DEV, TEST, or PROD lifecycle projected into
   the top-level `scope`, `operators`, `lifecycle`, `phases`, and `status`
   fields for backward-compatible controller operations.

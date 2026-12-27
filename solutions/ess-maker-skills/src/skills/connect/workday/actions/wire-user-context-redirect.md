@@ -9,6 +9,10 @@ Called by the native DA Workday Runtime phase in
 configuration, flow attachment, topic activation, and runtime-template wiring.
 This action performs only the scoped redirect edit and push.
 
+For non-hybrid, the same action follows native Workday connection confirmation,
+topic activation, and runtime-template wiring under the approved Runtime plan.
+No flow attachment, Dataverse authorization, or invoker is required.
+
 Every **Message** block is the exact text to show the user. Copy it verbatim.
 
 ---
@@ -92,7 +96,8 @@ python scripts/push.py --only "{USER_CONTEXT_TOPIC_PATH}" --dry-run --preferred-
 Run this command from the solution root containing `.local/config.json`.
 Review the preview. It must contain only the setup topic. This action updates
 the redirect but deliberately does not activate Workday topics; activation
-runs only after flow connection and parameter sharing are complete. If any
+runs only after flow connection and parameter sharing are complete for hybrid,
+or the single Workday connection binding is confirmed for non-hybrid. If any
 other file appears, stop and report it instead of publishing unrelated work.
 
 When the preview contains only the expected setup topic, continue without

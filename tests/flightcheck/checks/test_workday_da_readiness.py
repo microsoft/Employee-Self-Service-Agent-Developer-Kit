@@ -80,6 +80,7 @@ def _component(
 
 def _component_payload(
     *,
+    non_hybrid: bool = False,
     missing: str = "",
     inactive: str = "",
     obsolete_user_context_call: bool = False,
@@ -96,7 +97,7 @@ def _component_payload(
             schema_name,
             status="Inactive" if schema_name == inactive else "Active",
         )
-        for schema_name in reviewed_workday_topic_schemas(SCHEMA)
+        for schema_name in reviewed_workday_topic_schemas(SCHEMA, non_hybrid=non_hybrid)
         if schema_name != missing
     ]
     changes = [
@@ -532,13 +533,14 @@ def test_runtime_template_wiring_passes_reviewed_chain() -> None:
     "missing_setup", "duplicate_setup", "missing_target", "foreign_setup",
     "inactive_setup", "wrong_trigger", "malformed_dialog",
 ])
-def test_promoted_redirect_reports_missing_ambiguous_or_invalid_native_content(defect):
+@pytest.mark.parametrize("native_dev", [False, True])
+def test_promoted_redirect_reports_missing_ambiguous_or_invalid_native_content(defect, native_dev):
     from flightcheck.da_execution import DAExecutor
     from flightcheck.registry import REGISTRY
 
-    schema = f"{SCHEMA}_test"
+    schema = SCHEMA if native_dev else f"{SCHEMA}_test"
     target_schema = f"{schema}.topic.WorkdaySystemGetUserContextV2"
-    payload = json.loads(json.dumps(_component_payload()).replace(SCHEMA, schema))
+    payload = json.loads(json.dumps(_component_payload(non_hybrid=native_dev)).replace(SCHEMA, schema))
     setup = _component(
         f"{schema}.topic.Setusercontext",
         dialog={
@@ -554,7 +556,7 @@ def test_promoted_redirect_reports_missing_ambiguous_or_invalid_native_content(d
     )
     setup["component"]["displayName"] = "[Admin] - User Context - Setup"
     if defect == "foreign_setup":
-        setup["component"]["schemaName"] = f"{SCHEMA}.topic.Setusercontext"
+        setup["component"]["schemaName"] = f"{SCHEMA}_foreign.topic.Setusercontext"
     elif defect == "inactive_setup":
         setup["component"]["status"] = "Inactive"
     elif defect == "wrong_trigger":
@@ -571,7 +573,9 @@ def test_promoted_redirect_reports_missing_ambiguous_or_invalid_native_content(d
             if change["component"]["schemaName"] != target_schema
         ]
     config = _config()
-    config["realm"] = "test"
+    config["realm"] = "dev" if native_dev else "test"
+    if native_dev:
+        config["templateMode"] = {"mode": "non-hybrid"}
     config["agents"][0]["schemaName"] = schema
     runner = _runner(
         config=config, da_explicit_selection=True,
@@ -584,7 +588,7 @@ def test_promoted_redirect_reports_missing_ambiguous_or_invalid_native_content(d
     if row.status == "Failed":
         assert row.evidence["agentId"] == BOT_ID
         assert row.evidence["targetTopic"] == target_schema
-        assert "promote the corrected agent" in row.remediation
+        assert ("Development agent" if native_dev else "promote the corrected agent") in row.remediation
     assert runner.agentbuilder.requested_bot_id == BOT_ID
 
 

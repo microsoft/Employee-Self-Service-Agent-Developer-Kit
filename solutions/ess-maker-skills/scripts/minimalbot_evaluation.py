@@ -117,7 +117,7 @@ _REVIEWED_WORKDAY_TOPIC_SUFFIXES = {
 
 
 def reviewed_workday_topic_schemas(
-    agent_schema: str, *, realm: str = "",
+    agent_schema: str, *, realm: str = "", non_hybrid: bool = False,
 ) -> frozenset[str]:
     """Return the reviewed OOB Workday topic schemas for one agent."""
     schema = str(agent_schema or "").strip()
@@ -131,6 +131,12 @@ def reviewed_workday_topic_schemas(
             )
     if suffixes is None:
         return frozenset()
+    if non_hybrid:
+        suffixes = (suffixes - {
+            "WorkdaySystemGetCommonExecution", "WorkdaySystemGetRESTExecution",
+        }) | {
+            "WorkdaySystemReadSOAPExecution", "WorkdaySystemWriteSOAPExecution",
+        }
     return frozenset(
         f"{schema}.topic.{suffix}" for suffix in suffixes
     )
@@ -365,10 +371,16 @@ def _wire_kinds(value: Any) -> Any:
 
 def _without_server_generated_fields(value: Any) -> Any:
     if isinstance(value, dict):
+        parsed_record = (
+            value.get("$kind") == "ValueExpression"
+            and isinstance(value.get("expressionText"), str)
+            and bool(value["expressionText"].strip())
+        )
         return {
             key: _without_server_generated_fields(child)
             for key, child in value.items()
             if key not in {"diagnostics", "structuredCondition"}
+            and not (parsed_record and key == "structuredRecordExpression")
         }
     if isinstance(value, list):
         return [_without_server_generated_fields(child) for child in value]
@@ -694,6 +706,8 @@ def blocking_diagnostics(
 def resolve_workday_dialogs(
     agent_folder: str | Path,
     agent_schema: str,
+    *,
+    non_hybrid: bool = False,
 ) -> list[dict[str, str]]:
     """Resolve the complete mapped Workday dialog set for one agent."""
     root = Path(agent_folder).resolve()
@@ -714,7 +728,7 @@ def resolve_workday_dialogs(
             "The active agent component map must contain a JSON object."
         )
 
-    reviewed = reviewed_workday_topic_schemas(schema)
+    reviewed = reviewed_workday_topic_schemas(schema, non_hybrid=non_hybrid)
     reviewed_schemas = (
         {value.casefold() for value in reviewed}
         if reviewed

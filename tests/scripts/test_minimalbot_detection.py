@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 import minimalbot_evaluation as mbe
 import evaluation_runs
@@ -721,8 +722,9 @@ def test_workday_topic_resolution_enforces_reviewed_ess_hr_count(tmp_path):
     "WorkdayEmployeeScenariosHandoff",
     "WorkdaySystemAccessCheck",
 ])
+@pytest.mark.parametrize("non_hybrid", [False, True])
 def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
-    tmp_path, extra_suffix,
+    tmp_path, extra_suffix, non_hybrid,
 ):
     schema = "gptagent_copilotforemployeeselfservicehr"
     expected_topics = frozenset(
@@ -735,6 +737,12 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
         )
     )
     assert mbe._REVIEWED_WORKDAY_TOPIC_SUFFIXES[schema] == expected_topics
+    if non_hybrid:
+        expected_topics = (expected_topics - {
+            "WorkdaySystemGetCommonExecution", "WorkdaySystemGetRESTExecution",
+        }) | {
+            "WorkdaySystemReadSOAPExecution", "WorkdaySystemWriteSOAPExecution",
+        }
     component_map = {}
     for index, suffix in enumerate(
         sorted(expected_topics),
@@ -746,6 +754,9 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
             "kind: AdaptiveDialog\n",
             encoding="utf-8",
         )
+        baseline_path = tmp_path / ".baseline" / path
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text("kind: AdaptiveDialog\n", encoding="utf-8")
         component_map[path] = {
             "componentKind": "DialogComponent",
             "componentId": f"workday-{index}",
@@ -768,7 +779,7 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
         encoding="utf-8",
     )
 
-    resolved = mbe.resolve_workday_dialogs(tmp_path, schema)
+    resolved = mbe.resolve_workday_dialogs(tmp_path, schema, non_hybrid=non_hybrid)
 
     assert len(resolved) == 22
     schemas = {entry["schemaName"] for entry in resolved}
@@ -776,6 +787,39 @@ def test_workday_topic_resolution_uses_exact_reviewed_hr_inventory(
     assert f"{schema}.topic.GetReferenceData" in schemas
     assert f"{schema}.topic.WorkdayEmployeeScenariosHandoff" not in schemas
     assert f"{schema}.topic.WorkdaySystemAccessCheck" not in schemas
+    plan = push._minimalbot_topic_update_plan(
+        str(tmp_path), [entry["path"] for entry in resolved],
+        activate_topics=True, agent_schema=schema, non_hybrid=non_hybrid,
+    )
+    assert len(plan) == 22
+
+
+@pytest.mark.parametrize("defect", [None, "agent", "tenant", "maker", "unknown"])
+def test_native_activation_uses_only_source_bound_connect_mode(tmp_path, monkeypatch, defect):
+    monkeypatch.chdir(tmp_path)
+    config = _minimalbot_config(str(tmp_path))
+    config["tenantId"] = "tenant-id"
+    mode = {
+        "mode": "non-hybrid", "topicSchemas": workday_mode_topics("contoso"), "realm": "dev",
+        "agentId": BOT_ID, "environmentId": ENV_ID, "schemaName": "contoso",
+        "tenantId": "tenant-id", "ring": "test", "makerUsername": "maker@contoso.com",
+    }
+    if defect == "agent":
+        mode["agentId"] = "another-agent"
+    elif defect == "tenant":
+        mode["tenantId"] = "another-tenant"
+    elif defect == "maker":
+        mode["makerUsername"] = "another@contoso.com"
+    elif defect == "unknown":
+        mode.update(mode="unknown", topicSchemas=None, reason="topics unavailable")
+    path = tmp_path / ".local" / "connect" / "workday-da" / "config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"templateMode": mode}), encoding="utf-8")
+    if defect:
+        with pytest.raises(mbe.MinimalBotEvaluationError, match="activation inventory"):
+            push._native_workday_activation(config, "maker@contoso.com")
+    else:
+        assert push._native_workday_activation(config, "maker@contoso.com")
 
 
 def test_minimalbot_activation_rejects_local_topic_content_changes(
@@ -1565,6 +1609,46 @@ def test_minimalbot_verification_rejects_kind_or_schema_drift(
                 }
             ]
         )
+
+
+@pytest.mark.parametrize("change", ["metadata-only", "expression", "structured-only"])
+def test_dialog_verification_ignores_only_derived_record_metadata(monkeypatch, change):
+    client = _mb_client()
+    client._token = "token"
+    properties = {
+        "$kind": "ValueExpression",
+        "expressionText": "{worker: Topic.Worker}",
+    }
+    if change == "structured-only":
+        properties.pop("expressionText")
+    expected = {"$kind": "AdaptiveDialog", "properties": properties}
+    live_properties = {
+        **properties,
+        "structuredRecordExpression": {"$kind": "RecordExpression", "properties": []},
+    }
+    if change == "expression":
+        live_properties["expressionText"] = "{worker: Topic.AnotherWorker}"
+    monkeypatch.setattr(client, "read_components", lambda: {
+        "changeToken": "token-1",
+        "botComponentChanges": [{
+            "$kind": "BotComponentInsert",
+            "component": {
+                "$kind": "DialogComponent", "id": "user-context",
+                "schemaName": "contoso.topic.WorkdaySystemGetUserContextV2",
+                "dialog": {**expected, "properties": live_properties},
+            },
+        }],
+    })
+    expectations = [{
+        "componentId": "user-context",
+        "schemaName": "contoso.topic.WorkdaySystemGetUserContextV2",
+        "dialog": expected,
+    }]
+    if change == "metadata-only":
+        assert client.verify_dialog_components(expectations)["verifiedComponents"] == 1
+    else:
+        with pytest.raises(mbe.MinimalBotEvaluationError, match="dialog verification failed"):
+            client.verify_dialog_components(expectations)
 
 
 def test_minimalbot_activation_reports_diagnostics_without_rejecting(

@@ -60,6 +60,35 @@ python scripts/checkpoint.py "pre-workday-runtime-template-wiring"
 
 ## A.3 - Edit without replacing customer content
 
+Use the recorded template mode to choose the applicable topic treatment.
+The instructions below remain unchanged for hybrid.
+
+The Runtime Template Configurations schema name is shared, but its content
+is mode-specific. For non-hybrid, retain the native SOAP operation, service,
+version, request-template, and response-extraction settings from the selected
+agent. For hybrid, retain that agent's existing runtime configuration content.
+Never copy a hybrid Runtime Template Configurations body into a non-hybrid
+agent or the reverse. This action wires initialization; it does not replace
+either mode's Runtime Template Configurations topic body.
+
+For non-hybrid, preserve the selected agent's native User Context V2 and SOAP
+adapter content. User Context V2 obtains the signed-in worker through the
+Workday connector and calls `WorkdaySystemReadSOAPExecution`; do not replace
+that content with the hybrid Common/REST topic bodies. Both
+`WorkdaySystemReadSOAPExecution` and `WorkdaySystemWriteSOAPExecution` may
+initialize Runtime Template Configurations when the configuration collection
+is empty. Preserve those on-demand adapter calls; they are not the obsolete
+nested User Context V2 call described below. Do not edit or push either SOAP
+adapter as part of this action.
+
+Both modes use the scoped Conversation Start insertion below. Inspect the
+actual mapped User Context V2 file independently: if it has no exact obsolete
+nested call, leave its content untouched. Do not replace it with a stock
+template to satisfy verification. A live/local mismatch requires inspecting
+the current source difference, not applying hybrid content to a native topic.
+Live verification and custom-content preservation remain required for both
+modes; mode selection does not waive either check.
+
 In `Conversation Start`, preserve every existing action and customization.
 Find exactly one top-level `BeginDialog` whose `dialog` is the resolved schema
 name for `[System] - User Context - Validate`. Immediately before that action,

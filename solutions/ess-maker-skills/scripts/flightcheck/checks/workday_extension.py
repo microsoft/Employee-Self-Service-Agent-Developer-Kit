@@ -57,6 +57,7 @@ from pathlib import Path, PureWindowsPath
 import yaml
 
 from auth import query_all
+from workday_connect_mode import is_non_hybrid
 from ..runner import CheckResult, Priority, Role, Status
 from ..agent_scope import resolve_agent_directory, validate_agent_slug
 
@@ -599,7 +600,7 @@ def _check_rest_base_url(runner) -> list[CheckResult]:
 
 
 def _check_native_user_context_redirect(runner) -> list[CheckResult]:
-    from .workday_da import _begin_dialog_targets, _fetch_selected_components
+    from .workday_da import _begin_dialog_targets, _fetch_selected_components, _validation_realm
 
     _slug, schema, bot_id, components = _fetch_selected_components(runner)
     target_schema = f"{schema}.topic.WorkdaySystemGetUserContextV2"
@@ -618,8 +619,12 @@ def _check_native_user_context_redirect(runner) -> list[CheckResult]:
     ):
         if len(matches) != 1:
             issues.append(f"{label}: expected one native topic, found {len(matches)}")
+    native_dev = (
+        is_non_hybrid(getattr(runner, "config", {}) or {})
+        and _validation_realm(runner) == "dev"
+    )
     evidence = {
-        "evidenceBoundary": "selected_promoted_native_content",
+        "evidenceBoundary": "selected_dev_native_content" if native_dev else "selected_promoted_native_content",
         "agentId": bot_id,
         "environmentId": runner.env_id,
         "targetTopic": target_schema,
@@ -653,10 +658,13 @@ def _check_native_user_context_redirect(runner) -> list[CheckResult]:
         status=Status.FAILED.value if issues else Status.PASSED.value,
         description=_REDIRECT_DESC,
         result="; ".join(issues) + "." if issues else (
-            f"The selected promoted agent's User Context OnRedirect calls {target_schema}. "
+            f"The selected {'native' if native_dev else 'promoted'} agent's User Context OnRedirect calls {target_schema}. "
             "This verifies native authored content, not publication or employee runtime success."
         ),
         remediation=(
+            "Use the guarded Workday User Context redirect action for this Development "
+            "agent, then retry native verification."
+        ) if issues and native_dev else (
             "Correct the User Context redirect in Development and promote the corrected agent, "
             "then rerun Workday Connect. Do not push Development-local files into Test or Production."
         ) if issues else "",
@@ -667,6 +675,8 @@ def _check_native_user_context_redirect(runner) -> list[CheckResult]:
 
 def _check_user_context_redirect(runner) -> list[CheckResult]:
     config = getattr(runner, "config", None) or {}
+    if is_non_hybrid(config):
+        return _check_native_user_context_redirect(runner)
     install_path = str(config.get("installPath") or "").strip().lower()
 
     if install_path == "legacy":

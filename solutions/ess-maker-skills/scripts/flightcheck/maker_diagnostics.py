@@ -18,7 +18,7 @@ from agentbuilder import (
     derive_environment_host, environment_id_from_host, ring_from_environment_host,
     validate_environment_host,
 )
-from workday_connect_mode import validate_mode_record
+from workday_connect_mode import is_non_hybrid, validate_mode_record
 from workday_connect_model import template_mode_matches_scope
 
 from .agent_scope import active_agent, validate_agent_slug
@@ -94,6 +94,7 @@ def _configure(runner, args):
     mode = runner.config.get("templateMode")
     if getattr(args, "profile", None) in {
         "workday-da:setup-readiness", "workday-da:external-prerequisites",
+        "workday-da:post-agent-wiring",
     } and mode is not None:
         validate_mode_record(mode)
         if mode["mode"] == "unknown":
@@ -359,7 +360,7 @@ def _check_workday_redirect(runner):
     from .checks.workday_da import _validation_realm
     from .checks.workday_extension import _check_native_user_context_redirect
 
-    if _validation_realm(runner) in {"test", "prod"}:
+    if _validation_realm(runner) in {"test", "prod"} or is_non_hybrid(runner.config):
         return _check_native_user_context_redirect(runner)
     local = SimpleNamespace(
         config=runner.config, agent_slug=runner.agent_slug, env_id=runner.env_id,

@@ -6,6 +6,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import sys
 
 from auth import load_config
@@ -21,6 +22,41 @@ from workspace_state import (
     classify_path, collect_files, compute_diff, inspect_pending_changes,
     _ensure_utf8_stdout as _ensure_utf8_stdout,
 )
+
+
+def _native_workday_activation(config, preferred_username):
+    from workday_connect_mode import validate_mode_record
+    from workday_connect_model import template_mode_matches_scope
+    from minimalbot_evaluation import ring_for_config
+
+    path = Path(".local") / "connect" / "workday-da" / "config.json"
+    if not path.is_file():
+        return False
+    try:
+        projection = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(projection, dict):
+            raise ValueError("Workday Connect configuration must be an object.")
+        mode = projection.get("templateMode")
+        if mode is None:
+            return False
+        validate_mode_record(mode)
+        if mode["mode"] == "unknown":
+            raise ValueError("Workday template mode is unknown; retry Connect Preflight.")
+        if mode["mode"] != "non-hybrid":
+            return False
+        scope = {
+            "agent": config.get("agent"), "environmentId": config.get("environmentId"),
+            "entraTenantId": config.get("tenantId"), "ring": ring_for_config(config),
+        }
+        maker = preferred_username or config.get("account")
+        if (
+            not template_mode_matches_scope(mode, scope) or not maker
+            or mode["makerUsername"].casefold() != str(maker).casefold()
+        ):
+            raise ValueError("Workday template mode does not match the selected Dev agent and maker.")
+        return True
+    except (OSError, ValueError) as exc:
+        raise MinimalBotEvaluationError(f"Cannot resolve Workday activation inventory: {exc}") from exc
 
 
 def _read_only_manifest(path):
@@ -153,6 +189,8 @@ def _minimalbot_push(
             only_globs,
             activate_topics=activate_topics,
             agent_schema=(config.get("agent") or {}).get("schemaName"),
+            non_hybrid=_native_workday_activation(config, preferred_username)
+            if activate_topics else False,
         )
     except MinimalBotEvaluationError as exc:
         print(json.dumps({

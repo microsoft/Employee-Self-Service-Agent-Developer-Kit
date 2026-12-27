@@ -266,6 +266,65 @@ def test_non_hybrid_preflight_still_requires_native_content(setup_workspace, mon
     forbidden.assert_not_called()
 
 
+@pytest.mark.parametrize("valid_redirect", [True, False])
+@pytest.mark.parametrize("dataverse_endpoint", ["", "https://unused.crm.dynamics.com"])
+def test_non_hybrid_runtime_profile_reuses_live_native_checks_without_dataverse(
+    setup_workspace, monkeypatch, valid_redirect, dataverse_endpoint,
+):
+    from tests.flightcheck.checks.test_workday_da_readiness import (
+        SCHEMA, _component_payload, _component,
+    )
+
+    ws = setup_workspace
+    schema = ws.config["agents"][0]["schemaName"]
+    payload = json.loads(json.dumps(_component_payload(non_hybrid=True)).replace(SCHEMA, schema))
+    setup = _component(
+        f"{schema}.topic.Setusercontext",
+        dialog={
+            "$kind": "AdaptiveDialog",
+            "beginDialog": {
+                "$kind": "OnRedirect",
+                "actions": [{
+                    "$kind": "BeginDialog",
+                    "dialog": {
+                        "$kind": "DialogExpression",
+                        "literalValue": f"{schema}.topic.WorkdaySystemGetUserContextV2"
+                        if valid_redirect else f"{schema}.topic.Unrelated",
+                    },
+                }],
+            },
+        },
+    )
+    setup["component"]["displayName"] = "[Admin] - User Context - Setup"
+    ws.content["botComponentChanges"].extend(payload["botComponentChanges"] + [setup])
+    config = {
+        **ws.config, "realm": "dev", "dataverseEndpoint": dataverse_endpoint,
+        "templateMode": _workday_mode_record(ws),
+    }
+    forbidden = Mock(side_effect=AssertionError("Native Runtime must not bootstrap Dataverse"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        result = maker.run_maker_diagnostics(
+            _workday_preflight_args(profile="workday-da:post-agent-wiring"), config,
+        )
+    findings = {row.checkpoint_id: row for row in result.results}
+    assert findings["WD-DA-TOPIC-001"].status == "Passed"
+    assert findings["WD-DA-WIRING-001"].status == "Passed"
+    assert findings["WD-REST-002"].status == ("Passed" if valid_redirect else "Failed"), findings["WD-REST-002"]
+    assert "native" in findings["WD-REST-002"].result or not valid_redirect
+    binding = findings["WD-DA-ATTACH-001"]
+    assert binding.status == "Manual"
+    assert "native Workday binding" in binding.result
+    assert "Workday connection verified in Connections" in binding.remediation
+    assert "expectedFlowNames" not in binding.evidence
+    assert "sharing" not in (binding.description + binding.result + binding.remediation).lower()
+    assert "share parameters" not in binding.remediation.lower()
+    assert findings["WD-REST-002"].evidence["evidenceBoundary"] == "selected_dev_native_content"
+    assert f"{schema}.topic.WorkdaySystemReadSOAPExecution" in findings["WD-DA-TOPIC-001"].evidence["requiredSystemTopics"]
+    forbidden.assert_not_called()
+
+
 def test_non_hybrid_administrator_profile_keeps_existing_checks_without_dataverse(
     setup_workspace, monkeypatch,
 ):

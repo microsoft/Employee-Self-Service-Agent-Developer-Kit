@@ -499,6 +499,20 @@ def _manual_accepted(
     row: Mapping[str, Any],
 ) -> bool:
     requirements = manual_evidence_for(checkpoint_id)
+    if checkpoint_id == "WD-DA-ATTACH-001" and is_non_hybrid(state):
+        requirements = (
+            ("runtime", "connection-references-bound"),
+        )
+        records = ((state.get("phases") or {}).get("runtime") or {}).get("evidence") or []
+        if not all(
+            any(
+                isinstance(record, Mapping) and record.get("action") == action
+                and record.get("outcome") == "verified"
+                for record in records
+            )
+            for _, action in requirements
+        ):
+            return False
     accepted = bool(requirements) and all(
         _has_action(state, phase_id, action)
         for phase_id, action in requirements

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from workday_connect_model import WorkdayConnectModelError, load_catalog
+from workday_connect_mode import is_non_hybrid
 
 
 class WorkdayConnectContractError(WorkdayConnectModelError):
@@ -206,39 +207,38 @@ def validate_agent_binding_evidence(
             "Agent binding verification used a different Power Platform maker."
         )
     flow_attachment = evidence.get("flowAttachment")
+    non_hybrid = is_non_hybrid(state)
+    attachment_label = "Workday connection binding" if non_hybrid else "Workday flow attachment"
     if not isinstance(flow_attachment, Mapping):
         raise WorkdayConnectContractError(
-            "Agent binding evidence must contain the maker-confirmed Workday "
-            "flow attachment."
+            f"Agent binding evidence must contain the maker-confirmed {attachment_label}."
         )
     attachment_allowed = {
         "outcome",
         "botId",
-        "flowNames",
-        "parameterSharingOutcome",
-    }
+    } | ({"connectionId"} if non_hybrid else {"flowNames", "parameterSharingOutcome"})
     attachment_unexpected = sorted(
         set(flow_attachment) - attachment_allowed
     )
     if attachment_unexpected:
         raise WorkdayConnectContractError(
-            "Workday flow attachment evidence contains unsupported fields: "
+            f"{attachment_label} evidence contains unsupported fields: "
             + ", ".join(attachment_unexpected)
         )
     if flow_attachment.get("outcome") != "maker-confirmed":
         raise WorkdayConnectContractError(
-            "Workday flow attachment must be explicitly confirmed by the maker."
+            f"{attachment_label} must be explicitly confirmed by the maker."
         )
     attachment_bot = required_text(
         flow_attachment,
         "botId",
-        "Workday flow attachment agent bot ID",
+        f"{attachment_label} agent bot ID",
     )
     if attachment_bot.casefold() != expected_bot.casefold():
         raise WorkdayConnectContractError(
-            "Workday flow attachment confirmation targeted a different agent."
+            f"{attachment_label} confirmation targeted a different agent."
         )
-    if (
+    if not non_hybrid and (
         flow_attachment.get("parameterSharingOutcome")
         != "enabled-for-exposed-connections"
     ):
@@ -246,38 +246,60 @@ def validate_agent_binding_evidence(
             "Workday flow attachment must confirm parameter sharing for every "
             "connection exposed by the agent."
         )
-    package_flavor = required_text(
-        scope,
-        "packageFlavor",
-        "Workday package flavor",
-    )
-    package = (load_catalog().get("packages") or {}).get(package_flavor)
-    if not isinstance(package, Mapping):
-        raise WorkdayConnectContractError(
-            f"Unsupported Workday package flavor: {package_flavor}."
+    if non_hybrid:
+        records = state["phases"]["connections"]["evidence"]
+        connection = next(
+            (row for row in records if row.get("action") == "physical-connections-verified"),
+            {},
         )
-    expected_flow_names = {
-        str(name)
-        for name in package.get("agentConnectionFlowNames") or []
-    }
-    if not expected_flow_names:
-        raise WorkdayConnectContractError(
-            "The selected Workday package does not define agent-facing flows."
+        expected_connection = (connection.get("connectionIds") or {}).get("workday")
+        connection_id = required_text(
+            flow_attachment, "connectionId", "Confirmed Workday connection",
         )
-    supplied_flow_names = flow_attachment.get("flowNames")
-    if (
-        not isinstance(supplied_flow_names, list)
-        or any(
-            not isinstance(name, str) or not name
-            for name in supplied_flow_names
+        if (
+            not expected_connection
+            or connection.get("outcome") != "verified"
+            or connection.get("source") != "live-power-platform-discovery"
+            or connection_id.casefold() != str(expected_connection).casefold()
+        ):
+            raise WorkdayConnectContractError(
+                "Agent binding must confirm the exact Workday connection verified in Connections."
+            )
+        attachment_selection = {"connectionId": connection_id}
+    else:
+        package_flavor = required_text(
+            scope,
+            "packageFlavor",
+            "Workday package flavor",
         )
-        or len(supplied_flow_names) != len(expected_flow_names)
-        or set(supplied_flow_names) != expected_flow_names
-    ):
-        raise WorkdayConnectContractError(
-            "Workday flow attachment confirmation must name exactly the "
-            "reviewed agent-facing Workday flows."
-        )
+        package = (load_catalog().get("packages") or {}).get(package_flavor)
+        if not isinstance(package, Mapping):
+            raise WorkdayConnectContractError(
+                f"Unsupported Workday package flavor: {package_flavor}."
+            )
+        expected_flow_names = {
+            str(name)
+            for name in package.get("agentConnectionFlowNames") or []
+        }
+        if not expected_flow_names:
+            raise WorkdayConnectContractError(
+                "The selected Workday package does not define agent-facing flows."
+            )
+        supplied_flow_names = flow_attachment.get("flowNames")
+        if (
+            not isinstance(supplied_flow_names, list)
+            or any(
+                not isinstance(name, str) or not name
+                for name in supplied_flow_names
+            )
+            or len(supplied_flow_names) != len(expected_flow_names)
+            or set(supplied_flow_names) != expected_flow_names
+        ):
+            raise WorkdayConnectContractError(
+                "Workday flow attachment confirmation must name exactly the "
+                "reviewed agent-facing Workday flows."
+            )
+        attachment_selection = {"flowNames": sorted(expected_flow_names)}
     topics = evidence.get("workdayTopics")
     if not isinstance(topics, Mapping):
         raise WorkdayConnectContractError(
@@ -311,8 +333,10 @@ def validate_agent_binding_evidence(
         "flowAttachment": {
             "outcome": "maker-confirmed",
             "botId": attachment_bot,
-            "flowNames": sorted(expected_flow_names),
-            "parameterSharingOutcome": "enabled-for-exposed-connections",
+            **attachment_selection,
+            **({} if non_hybrid else {
+                "parameterSharingOutcome": "enabled-for-exposed-connections",
+            }),
         },
         "workdayTopics": {
             "expected": expected_count,

@@ -957,7 +957,15 @@ def discover_runtime_plan(
 ) -> dict[str, Any]:
     """Discover exact runtime targets and return a stable approval plan."""
     context = _runtime_discovery_context(state, catalog, api_version=api_version)
+    if context["nonHybrid"] and dataverse_connection_id:
+        raise WorkdayConnectRuntimeError(
+            "A Dataverse connection is not applicable to a non-hybrid template."
+        )
     selected_ids = context["selectedConnectionIds"]
+    if context["nonHybrid"] and not selected_ids["workday"]:
+        raise WorkdayConnectRuntimeError(
+            "Runtime requires the Workday connection recorded during Connections."
+        )
     workday, dataverse = _discover_physical_connections(
         context,
         workday_connection_id=_effective_connection_id(
@@ -974,6 +982,53 @@ def discover_runtime_plan(
         pac_auth=pac_auth,
         runner=runner,
     )
+    if context["nonHybrid"]:
+        studio_host = (
+            "copilotstudio.microsoft.com" if context["ring"] == "prod"
+            else f"copilotstudio.{context['ring']}.microsoft.com"
+        )
+        plan = {
+            "phase": "runtime",
+            "templateMode": "non-hybrid",
+            "scope": {
+                key: context[key]
+                for key in ("realm", "environmentId", "tenantId", "botId", "ring")
+            },
+            "makerUsername": context["maker"],
+            "connectionBindings": {
+                "workday": {
+                    "connectionId": str(workday["name"]),
+                    "displayName": str(
+                        (workday.get("properties") or {}).get("displayName") or "Workday"
+                    ),
+                    "connector": context["referencesCatalog"]["workday"]["connectorName"],
+                },
+            },
+            "actions": [
+                "Confirm the selected Workday connection in the agent's Connection Settings",
+                (
+                    "Enable the Workday topics and configure employee context"
+                    if context["realm"] == "dev" else
+                    "Verify inherited Workday topics and employee context "
+                    "without changing promoted content"
+                ),
+                "Reread and verify the selected agent's topic wiring",
+            ],
+        }
+        return {
+            "plan": {**plan, "planHash": plan_hash(plan)},
+            "approvalSummary": {
+                "targetRealm": context["realmDisplayName"],
+                "environmentId": context["environmentId"],
+                "agentName": str(context["agent"].get("name") or "ESS HR agent"),
+                "agentUrl": (
+                    f"https://{studio_host}/environments/{context['environmentId']}"
+                    f"/bots/{context['botId']}/overview"
+                ),
+                "connections": [plan["connectionBindings"]["workday"]["displayName"]],
+                "actions": plan["actions"],
+            },
+        }
     _require_shared_connection_selection(state, context, workday, dataverse)
 
     active_token = token or token_provider(
@@ -1187,15 +1242,42 @@ def run_runtime_operation(
     **discovery_dependencies: Any,
 ) -> dict[str, Any]:
     """Run runtime preview or apply while reusing one Dataverse token."""
-    if is_non_hybrid(state):
-        raise WorkdayConnectRuntimeError(
-            "Non-hybrid Runtime is not yet available in this build. No flow operation was started."
-        )
     phases = state.get("phases") or {}
     if (phases.get("connections") or {}).get("status") != "complete":
         raise WorkdayConnectRuntimeError(
             "Complete the Workday connection sign-ins before runtime wiring."
         )
+    if is_non_hybrid(state):
+        if apply and (not approved_hash or verifier is None):
+            raise WorkdayConnectRuntimeError(
+                "Runtime apply requires an approved plan hash."
+            )
+        discovery = discover_runtime_plan(
+            state,
+            workday_connection_id=workday_connection_id,
+            dataverse_connection_id=dataverse_connection_id,
+            **discovery_dependencies,
+        )
+        if not apply:
+            return discovery
+        verifier(discovery["plan"], approved_hash)
+        skipped = [
+            "runtime-flows-active", "delegated-authorization-configured",
+            "agent-parameter-sharing-verified",
+        ]
+        if stage_recorder is not None:
+            for action in skipped:
+                stage_recorder(
+                    action, {"outcome": "not-applicable", "required": False},
+                )
+        return {
+            "requiresAgentConfiguration": True,
+            "skippedStages": skipped,
+            "pendingStages": [
+                "connection-references-bound", "workday-topics-activated",
+                "runtime-template-configured", "user-context-v2-configured",
+            ],
+        }
     scope = state.get("scope") or {}
     operators = state.get("operators") or {}
     environment_url = _required_text(

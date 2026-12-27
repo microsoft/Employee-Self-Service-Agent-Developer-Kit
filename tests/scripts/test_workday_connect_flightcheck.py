@@ -15,6 +15,27 @@ import pytest
 PROFILE = "workday-da:setup-readiness"
 
 
+@pytest.mark.parametrize("confirmed", [False, True, "not-applicable"])
+def test_native_attachment_manual_requires_binding_not_hybrid_only_actions(confirmed):
+    from workday_connect_flightcheck import _manual_accepted
+
+    state = _state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+    phase = state["phases"]["runtime"]
+    phase["completedActions"] = ["flow-attachment-confirmed"]
+    phase["evidence"] = [{
+        "action": "flow-attachment-confirmed",
+        "outcome": "not-applicable", "required": False,
+    }]
+    if confirmed:
+        for action in ("connection-references-bound",):
+            phase["completedActions"].append(action)
+            phase["evidence"].append({
+                "action": action, "outcome": "verified" if confirmed is True else "not-applicable",
+            })
+    assert _manual_accepted(state, "WD-DA-ATTACH-001", {}) is (confirmed is True)
+
+
 def _state():
     from workday_connect_model import default_state
 
