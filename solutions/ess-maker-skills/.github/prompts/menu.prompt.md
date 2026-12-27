@@ -28,7 +28,7 @@ Here's what I can help you with:
 | `/test`                     | Use installed bounded topic testing when ready; otherwise report acceptance pending                  |
 | `/evaluate`                 | Type Enter to create, update, tag, review, run, view results, or delete evaluation test sets         |
 | `/run`                      | Type Enter to run evaluation test sets or view run results                                           |
-| `/flightcheck`              | Type Enter to validate local agent files                                                             |
+| `/flightcheck`              | Check agent readiness or request a specific maker diagnostic                                         |
 | `/push`                     | Inspect pending changes and approve selected topic, instruction, or evaluation saves                 |
 | `/backup-template-configs`  | Back up hybrid Workday reference-data template configs                                               |
 | `/restore-template-configs` | Restore hybrid Workday reference-data template configs                                               |

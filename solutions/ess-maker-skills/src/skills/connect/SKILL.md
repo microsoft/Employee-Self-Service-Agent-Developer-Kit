@@ -20,6 +20,12 @@ Read `src/skills/connect/step1.md` and follow it.
 
 ## Boundaries
 
+- Validation handoffs use `src/skills/flightcheck/SKILL.md` with the complete
+  required selection and existing result contract. FlightCheck alone chooses
+  local/hosted execution. Do not add a backend/version choice to this router
+  or replace a provider's checks with a similarly named hosted scenario.
+  Provider-owned mutation verification and controller-internal readiness
+  checks retain their current contracts; do not bypass them with a diagnostic.
 - Discover providers from their `integration.json` registrations, not from a
   hard-coded provider list or the existence of retained step files.
 - Apply the selected provider's availability before provider state,

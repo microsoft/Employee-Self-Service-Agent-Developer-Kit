@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "FlightCheckService": {
+      "type": "http",
+      "url": "https://substrate.office.com/weveb2/mcp/flightCheck",
+      "oauthClientId": "aebc6443-996d-45c2-90f0-388ff96faa56",
+      "tools": [
+        "flightcheck_catalog",
+        "flightcheck_plan",
+        "flightcheck_run"
+      ]
+    }
+  }
+}

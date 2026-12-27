@@ -1,4 +1,27 @@
+---
+name: flightcheck
+description: "Validate ESS readiness and selected setup or connection checks. Use for FlightCheck, pre-flight checks, environment readiness, or validation requested by setup and connect. Owns local/hosted backend selection, API findings, manual guidance, and rechecks."
+---
+
 # FlightCheck Skill
+
+## Shared entry point
+
+Always read [backend-routing.md](backend-routing.md) first, including when
+Setup, Connect, or another skill requests validation. Callers supply the target,
+the complete required selection, and their existing result contract, never a
+backend or service version. Choose one backend before executing any check and
+keep it for the entire assessment, including retries and manual continuations.
+FlightCheck also owns response validation against the caller's complete evidence
+requirements; a hosted `pass` is not automatically a legacy checkpoint pass.
+
+For a hosted assessment, follow [hosted.md](hosted.md) and return from this
+file. Do not apply the local setup gate, run commands below, or read a previous
+local report. For a delegated local assessment, follow the caller execution
+contract in backend-routing.md. The remaining instructions apply only to a
+direct local assessment.
+
+## Local experience
 
 Setup diagnostics for ESS makers. The maker workspace and standalone command
 use the same CLI, selected target, scopes and structured result contract.
@@ -13,9 +36,9 @@ Do not rephrase, add commentary, or tell the user what tools you are calling.
 
 ## Start
 
-The calling prompt applies the **FlightCheck entry contract** in
-`.github/copilot-instructions.md`. When this skill is invoked directly, apply
-that contract before continuing.
+Before continuing on this direct local route, apply the **FlightCheck entry
+contract** in `.github/copilot-instructions.md` unless it was already applied
+for this assessment.
 
 Continue with this skill for the contract's **Standalone FlightCheck**,
 **Canonical setup ready**, and **Selected DA diagnostics** states. The contract

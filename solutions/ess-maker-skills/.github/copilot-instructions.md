@@ -92,7 +92,10 @@ The selected entry point owns any metadata checks and missing-state handling.
   make API calls, require authentication, or push deletions to Copilot Studio.
   The selected entry point owns target discovery, backup, and confirmation.
 - If the user typed `/flightcheck` or explicitly asked to validate setup or
-  environment readiness, follow the **FlightCheck entry contract** below.
+  environment readiness, read `src/skills/flightcheck/SKILL.md` first. It owns
+  backend selection. Apply the **FlightCheck entry contract** below only when
+  it selects the direct local route. Hosted execution uses the selected target
+  and authenticated host context without a local setup-completion gate.
 - If the user typed `/manage-topics` or its compatibility alias `/topic-actions`,
   explicitly asked to manage ESS topic-set states, enable or disable whole ESS
   topic sets, list their current states, or undo earlier Manage topics changes,
@@ -262,6 +265,10 @@ It only takes a couple minutes.
 **End message.**
 
 #### FlightCheck entry contract
+
+This is the direct **local** FlightCheck admission contract. The shared skill
+selects a backend first. Do not apply this contract to hosted assessments or
+to checkpoint batches called from an already-running Setup or Connect flow.
 
 Read `.local/config.json` and resolve its `activeAgent` to the canonical agent
 whose `agent.workspace_slug` matches. Apply the first matching state:
@@ -439,9 +446,10 @@ After canonical DA setup is complete:
   stop at their explicit routing boundary;
 - `/backup-template-configs` and `/restore-template-configs` are no longer
   supported because they belonged to the retired Dataverse-based agent model;
-- `/flightcheck` and standalone FlightCheck use the same selected-agent
-  read-only DA diagnostics. Offer full checks and explicit local-only checks;
-  do not require all connection/setup checks to pass before diagnosing them.
+- `/flightcheck` supports hosted maker diagnostics and the same read-only
+  full and local-only scopes as standalone FlightCheck. Follow the shared
+  skill's routing before execution. Do not require all connection/setup
+  checks to pass before diagnosing them.
 
 Do not infer availability from a missing Dataverse endpoint and do not add
 capability fields to setup state.
@@ -782,11 +790,13 @@ and selected deployed agent's required `titleId`. The tenant is token-derived;
 the title is not an audience group or author permission. Do not call an Org
 Announcements MCP tool from a generic flow.
 
-**FlightCheck results rendering:** When presenting `/flightcheck` results (Step 3
+**FlightCheck results rendering (local backend only):** When presenting `/flightcheck` results (Step 3
 of `src/skills/flightcheck/SKILL.md`), read `results.json` from the executed run's
 output directory (`--output`, or the CLI default when omitted), and link
 `report.html` from that same directory. For the focused Workday litmus run,
 use `workspace/flightcheck/workday-litmus`, not the previous full-suite folder.
+Hosted assessments follow `src/skills/flightcheck/hosted.md` and use only their
+inline service findings; never read or open a local report for that route.
 Use your file-reading tool and format the summary banner and tables **yourself,
 directly in the chat reply**. Do NOT write or execute any script (`.py`, `.js`,
 `.ps1`, shell one-liner, etc.) to parse the JSON, build the tables, or print the
