@@ -45,6 +45,14 @@ def agent() -> dict[str, Any]:
     }
 
 
+def workday_mode_topics(schema_name: str, mode: str = "non-hybrid") -> list[str]:
+    suffixes = (
+        ("WorkdaySystemReadSOAPExecution", "WorkdaySystemWriteSOAPExecution")
+        if mode == "non-hybrid" else ("WorkdaySystemGetCommonExecution",)
+    )
+    return [f"{schema_name}.topic.{suffix}" for suffix in suffixes]
+
+
 def configuration(*, commit_sha: str = COMMIT_SHA) -> dict[str, Any]:
     """The minimalBots ALM ``configure`` response (realm Dev).
 

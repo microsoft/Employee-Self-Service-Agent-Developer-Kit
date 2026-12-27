@@ -18,6 +18,8 @@ from agentbuilder import (
     derive_environment_host, environment_id_from_host, ring_from_environment_host,
     validate_environment_host,
 )
+from workday_connect_mode import validate_mode_record
+from workday_connect_model import template_mode_matches_scope
 
 from .agent_scope import active_agent, validate_agent_slug
 from .da_checks import resolve_setup_checkpoint
@@ -88,7 +90,25 @@ def _configure(runner, args):
         authenticate_flightcheck_dependency, tenant_id=tenant_id, ring=ring,
         account_hint=account, cache_path=cache,
     )
-    if args.environment_url or (getattr(args, "profile", None) and runner.env_url):
+    non_hybrid_preflight = False
+    mode = runner.config.get("templateMode")
+    if getattr(args, "profile", None) == "workday-da:setup-readiness" and mode is not None:
+        validate_mode_record(mode)
+        if mode["mode"] == "unknown":
+            raise ValueError("Workday template mode is unknown; retry native Connect Preflight.")
+        non_hybrid_preflight = mode["mode"] == "non-hybrid"
+        if non_hybrid_preflight and (
+            runner.validation_context.get("realm") != "dev"
+            or not template_mode_matches_scope(mode, {
+                "agent": selected, "environmentId": env_id,
+                "entraTenantId": tenant_id, "ring": ring,
+            })
+            or mode["makerUsername"].casefold() != account.casefold()
+        ):
+            raise ValueError("Workday template mode does not match the selected Dev target and maker.")
+    if not non_hybrid_preflight and (
+        args.environment_url or (getattr(args, "profile", None) and runner.env_url)
+    ):
         _Access(runner).dataverse()
 
 

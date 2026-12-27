@@ -17,6 +17,8 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 import uuid
 
+from workday_connect_mode import WorkdayConnectModeError, is_non_hybrid, validate_mode_record
+
 
 STATE_SCHEMA_VERSION = 12
 CONTROLLER_CONTRACT_VERSION = 4
@@ -55,6 +57,20 @@ class WorkdayConnectModelError(ValueError):
 
 def environment_id_key(value: Any) -> str:
     return str(value or "").strip().casefold().removeprefix("default-")
+
+
+def template_mode_matches_scope(
+    record: Mapping[str, Any], scope: Mapping[str, Any],
+) -> bool:
+    agent = scope.get("agent") or {}
+    return (
+        environment_id_key(record["environmentId"])
+        == environment_id_key(scope.get("environmentId"))
+        and record["agentId"].casefold() == str(agent.get("botId") or "").casefold()
+        and record["schemaName"].casefold() == str(agent.get("schemaName") or "").casefold()
+        and record["tenantId"].casefold() == str(scope.get("entraTenantId") or "").casefold()
+        and record["ring"] == scope.get("ring")
+    )
 
 
 def lifecycle_status(phases: Mapping[str, Any]) -> str:
@@ -1502,6 +1518,11 @@ def validate_state(state: Any) -> dict[str, Any]:
             "Workday connect state must contain a JSON object."
         )
     reject_sensitive_data(state)
+    if "templateMode" in state:
+        try:
+            validate_mode_record(state["templateMode"], allow_legacy=True)
+        except WorkdayConnectModeError as exc:
+            raise WorkdayConnectModelError(str(exc)) from exc
     if state.get("schemaVersion") != STATE_SCHEMA_VERSION:
         raise WorkdayConnectModelError(
             "Unsupported Workday connect state schema version: "
@@ -1625,6 +1646,8 @@ def next_phase_summary(state: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     definition = PHASE_BY_ID[phase_id]
     what_happens = list(definition.what_happens)
+    if is_non_hybrid(state) and phase_id == Phase.PREFLIGHT.value:
+        what_happens[1:] = ["Reuse setup-complete capacity evidence."]
     if phase_id == "preflight" and state["phases"]["preflight"].get("addressRecovery"):
         what_happens = [
             "Refresh the saved Dataverse address for the same Development target and maker.",

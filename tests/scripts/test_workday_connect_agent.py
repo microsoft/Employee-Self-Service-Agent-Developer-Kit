@@ -53,6 +53,23 @@ def test_local_prerequisite_workspace_validates_required_runtime_mappings(
         }
 
 
+@pytest.mark.parametrize("valid", [True, False])
+def test_non_hybrid_local_workspace_does_not_require_flow_topics(tmp_path, valid):
+    import workday_connect_agent as agent
+
+    _write_workspace(tmp_path)
+    folder = tmp_path / "workspace" / "agents" / "ess-hr"
+    document = folder / "agent.mcs.yml"
+    document.write_text("kind: GptComponent\n" if valid else "- invalid\n", encoding="utf-8")
+    state = _state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+    if valid:
+        assert agent.verify_local_runtime_workspace(tmp_path, state)["botId"] == "bot-id"
+    else:
+        with pytest.raises(agent.WorkdayConnectAgentError, match="must contain an object"):
+            agent.verify_local_runtime_workspace(tmp_path, state)
+
+
 def _complete_preflight(store) -> None:
     store.complete_action(
         "preflight",

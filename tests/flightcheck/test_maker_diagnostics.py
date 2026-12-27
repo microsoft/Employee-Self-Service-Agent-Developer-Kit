@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from unittest.mock import Mock
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 import responses
 import respx
 import yaml
@@ -127,6 +128,142 @@ def _register_native(http, workspace, *, environment_body=None):
     url = urlsplit(environment["request"]["uri"])
     url = url._replace(path=url.path.rsplit("/", 1)[0] + "/" + ENV_ID, query="").geturl()
     http.add("GET", url, json=body)
+
+
+def _workday_mode_record(workspace, mode="non-hybrid"):
+    selected = workspace.config["agents"][0]
+    return {
+        "mode": mode, "topicSchemas": workday_mode_topics(selected["schemaName"], mode),
+        "realm": "dev", "agentId": selected["botId"],
+        "schemaName": selected["schemaName"], "environmentId": ENV_ID,
+        "tenantId": TENANT_ID, "ring": "prod", "makerUsername": "maker@example.test",
+    }
+
+
+def _workday_preflight_args(**overrides):
+    return SimpleNamespace(**{
+        "profile": "workday-da:setup-readiness",
+        "agent_slug": "hr", "environment_id": None, "environment_url": None,
+        "validation_realm": "dev", "ring": None, "preferred_username": None,
+        "tenant_id": None, **overrides,
+    })
+
+
+@pytest.mark.parametrize("source", ["profile-config", "connect-config"])
+@pytest.mark.parametrize("endpoint", ["none", "configured", "explicit"])
+def test_non_hybrid_preflight_cli_reuses_native_checks_without_dataverse(
+    setup_workspace, monkeypatch, source, endpoint,
+):
+    ws = setup_workspace
+    url = "https://unused.crm.dynamics.com"
+    config = {**ws.config, "realm": "dev"}
+    if endpoint != "none":
+        config["dataverseEndpoint"] = url
+    record = _workday_mode_record(ws)
+    if source == "profile-config":
+        from workday_connect_flightcheck import _config_projection
+
+        config = _config_projection({
+            "scope": {
+                "agent": ws.config["agents"][0], "environmentId": ENV_ID,
+                "entraTenantId": TENANT_ID, "ring": "prod",
+                "dataverseUrl": config.get("dataverseEndpoint", ""),
+            },
+            "operators": {"powerPlatformMaker": {"username": record["makerUsername"]}},
+            "templateMode": record,
+        })
+        path = ws.root / "profile-config.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+    else:
+        path = ws.root / "connect-config.json"
+        path.write_text(json.dumps({
+            "schemaVersion": 12, "provider": "workday", "templateMode": record,
+        }), encoding="utf-8")
+        (ws.root / ".local" / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    forbidden = Mock(side_effect=AssertionError("Non-hybrid Preflight must not access Dataverse"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
+    command = [
+        "flightcheck", "--profile", "workday-da:setup-readiness",
+        f"--{source}", str(path), "--validation-realm", "dev",
+        "--output", "report", "--no-open", "--no-telemetry",
+    ]
+    if endpoint == "explicit":
+        command.extend(["--environment-url", url])
+    monkeypatch.setattr("sys.argv", command)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        with pytest.raises(SystemExit) as result:
+            cli.main()
+        assert result.value.code == 0
+        assert len(http.calls) == 2
+        assert all("/minimalBots/api/" in call.request.url for call in http.calls)
+    forbidden.assert_not_called()
+    payload = json.loads((ws.root / "report" / "results.json").read_text(encoding="utf-8"))
+    assert {row["checkpoint_id"]: row["status"] for row in payload["results"]} == {
+        "DA-AGENT-001": "Passed", "DA-CONTENT-001": "Passed",
+    }
+    assert set(payload["contract"]["clientAvailability"]) == {"agentbuilder"}
+
+
+@pytest.mark.parametrize("mode", [None, "hybrid"])
+@pytest.mark.parametrize("endpoint", [False, True])
+def test_hybrid_preflight_preserves_main_branch_dataverse_initialization(
+    setup_workspace, monkeypatch, mode, endpoint,
+):
+    ws = setup_workspace
+    config = {**ws.config, "realm": "dev"}
+    if mode:
+        config["templateMode"] = _workday_mode_record(ws, mode)
+    if endpoint:
+        config["dataverseEndpoint"] = "https://hybrid.crm.dynamics.com"
+    dataverse = Mock(return_value=(config.get("dataverseEndpoint"), "test-token"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", dataverse)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        result = maker.run_maker_diagnostics(_workday_preflight_args(), config)
+    assert {row.checkpoint_id: row.status for row in result.results} == {
+        "DA-AGENT-001": "Passed", "DA-CONTENT-001": "Passed",
+    }
+    assert dataverse.call_count == int(endpoint)
+
+
+@pytest.mark.parametrize("changes", [
+    {"agentId": "00000000-0000-4000-8000-000000009999"},
+    {"environmentId": "00000000-0000-4000-8000-000000009999"},
+    {"schemaName": "another_schema"}, {"tenantId": "another-tenant"}, {"ring": "test"},
+    {"makerUsername": "another@example.test"}, {"realm": "test"}, {"flowCount": 1},
+    {"mode": "unknown", "flowCount": None, "reason": "Dev configuration unavailable."},
+])
+def test_unverified_non_hybrid_mode_never_clears_preflight_or_calls_dataverse(
+    setup_workspace, monkeypatch, changes,
+):
+    ws = setup_workspace
+    config = {
+        **ws.config, "realm": "dev", "dataverseEndpoint": "https://unused.crm.dynamics.com",
+        "templateMode": {**_workday_mode_record(ws), **changes},
+    }
+    forbidden = Mock(side_effect=AssertionError("Unverified mode must stop before Dataverse"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
+    with responses.RequestsMock() as http:
+        result = maker.run_maker_diagnostics(_workday_preflight_args(), config)
+        assert not http.calls
+    assert all(row.status == "Blocked" for row in result.results)
+    forbidden.assert_not_called()
+
+
+def test_non_hybrid_preflight_still_requires_native_content(setup_workspace, monkeypatch):
+    ws = setup_workspace
+    ws.content["botComponentChanges"] = []
+    config = {**ws.config, "realm": "dev", "templateMode": _workday_mode_record(ws)}
+    forbidden = Mock(side_effect=AssertionError("No Dataverse fallback"))
+    monkeypatch.setattr(_connection_dependencies._Access, "dataverse", forbidden)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
+        _register_native(http, ws)
+        result = maker.run_maker_diagnostics(_workday_preflight_args(), config)
+    assert {row.checkpoint_id: row.status for row in result.results} == {
+        "DA-AGENT-001": "Passed", "DA-CONTENT-001": "Failed",
+    }
+    forbidden.assert_not_called()
 
 
 @pytest.mark.parametrize("unverified", [False, True])
