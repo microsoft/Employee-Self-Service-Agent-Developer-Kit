@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 from workday_connect_model import PHASE_REQUIRED_ACTIONS
 from workday_connect_mode import is_non_hybrid
+from workday_connect_readiness_policy import profile_policy
 from workday_connect_readiness_policy import (
     CHECKPOINT_PHASES,
     PHASE_ORDER as _PHASE_ORDER,
@@ -188,6 +189,12 @@ def validation_input_fingerprint(
         "tenantFoundation": state.get("tenantFoundation"),
         "phases": phase_inputs,
     }
+    if is_non_hybrid(state):
+        payload["templateMode"] = state["templateMode"]
+        payload["devModeScope"] = ((state.get("targets") or {}).get("dev") or {}).get("scope")
+        payload["targetIdentity"] = (
+            (state.get("targets") or {}).get(state.get("activeTargetRealm")) or {}
+        ).get("identity")
     encoded = json.dumps(
         payload,
         sort_keys=True,
@@ -239,7 +246,7 @@ def _agent_context(state: Mapping[str, Any]) -> dict[str, str]:
     return {
         "realm": _text(scope.get("validationRealm")) or "dev",
         "environmentId": _text(scope.get("environmentId")),
-        "environmentUrl": _text(scope.get("dataverseUrl")),
+        "environmentUrl": "" if is_non_hybrid(state) else _text(scope.get("dataverseUrl")),
         "tenantId": _text(scope.get("entraTenantId")),
         "agentSlug": _text(agent.get("slug")),
         "agentSchemaName": _text(agent.get("schemaName")),
@@ -270,6 +277,10 @@ def _config_projection(state: Mapping[str, Any]) -> dict[str, Any]:
     mode = state.get("templateMode")
     if isinstance(mode, Mapping) and mode.get("mode") != "hybrid":
         projection["templateMode"] = dict(mode)
+        projection["templateModeSource"] = {
+            "devScope": ((state.get("targets") or {}).get("dev") or {}).get("scope") or {},
+            "targetIdentity": ((state.get("targets") or {}).get(state.get("activeTargetRealm")) or {}).get("identity") or {},
+        }
     return {
         key: value
         for key, value in projection.items()
@@ -383,8 +394,9 @@ def _validate_contract_shape(
 def _validate_profile_membership(
     contract: Mapping[str, Any],
     profile_name: str,
+    state: Mapping[str, Any] | None = None,
 ) -> None:
-    policy = PROFILE_POLICIES[profile_name]
+    policy = profile_policy(profile_name, state or {})
     if tuple(contract["profileCheckpoints"]) != policy.checkpoints:
         raise WorkdayConnectFlightCheckError(
             "Readiness coverage does not match the lifecycle policy.",
@@ -444,8 +456,9 @@ def _validate_target(
 def _validate_clients(
     contract: Mapping[str, Any],
     profile_name: str,
+    state: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
-    policy = PROFILE_POLICIES[profile_name]
+    policy = profile_policy(profile_name, state or {})
     expected = set(policy.clients)
     observed = set(contract["clientAvailability"])
     if observed != expected:
@@ -555,7 +568,7 @@ def _validate_results(
     state: Mapping[str, Any],
     profile_name: str,
 ) -> tuple[dict[str, str], tuple[dict[str, str], ...], tuple[str, ...]]:
-    policy = PROFILE_POLICIES[profile_name]
+    policy = profile_policy(profile_name, state)
     rows: dict[str, Mapping[str, Any]] = {}
     for row in contract["results"]:
         if not isinstance(row, Mapping) or not _text(row.get("checkpointId")):
@@ -719,9 +732,9 @@ def evaluate_contract(
             error_type="unsupported-flightcheck-profile",
         )
     parsed = _validate_contract_shape(contract, profile_name)
-    _validate_profile_membership(parsed, profile_name)
+    _validate_profile_membership(parsed, profile_name, state)
     _validate_target(parsed, state)
-    failed_clients = _validate_clients(parsed, profile_name)
+    failed_clients = _validate_clients(parsed, profile_name, state)
     if parsed["executionErrors"]:
         execution_phases = [
             _checkpoint_phase(

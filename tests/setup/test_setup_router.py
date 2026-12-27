@@ -1226,6 +1226,20 @@ def test_connect_menus_and_callers_use_the_guided_boundary() -> None:
     assert "Never fall back to a provider automatically" in route
 
 
+def test_connect_selection_preserves_main_message_without_presentation_overrides() -> None:
+    route = _CONNECT_STEP1.read_text(encoding="utf-8")
+    selection = route.split("Then show:", 1)[1].split("## 1.3", 1)[0]
+    assert selection.lstrip().startswith(
+        "**Message:**\n\n"
+        "Which system do you want to connect to your agent?\n\n"
+        "{numbered available-integration menu}\n\n"
+        "**End message.**"
+    )
+    assert selection.count("{numbered available-integration menu}") == 1
+    assert "Resolve their number against the displayed mapping" in selection
+    assert "including unavailable ones" in selection
+
+
 def test_generic_connect_guidance_has_no_provider_specific_content() -> None:
     registrations = [
         json.loads(path.read_text(encoding="utf-8"))

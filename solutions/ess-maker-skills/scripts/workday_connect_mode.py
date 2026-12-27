@@ -99,11 +99,61 @@ def is_non_hybrid(state: Mapping[str, Any]) -> bool:
     return (state.get("templateMode") or {}).get("mode") == "non-hybrid"
 
 
+def validate_native_mode_target(
+    record: Mapping[str, Any], scope: Mapping[str, Any], *,
+    realm: str, maker_username: str, dev_scope: Mapping[str, Any] | None = None,
+    target_identity: Mapping[str, Any] | None = None,
+) -> None:
+    from workday_connect_model import template_mode_matches_scope
+
+    validate_mode_record(record)
+    if record.get("reason"):
+        raise WorkdayConnectModeError(record["reason"])
+    if (
+        record["mode"] != "non-hybrid"
+        or not template_mode_matches_scope(record, scope if realm == "dev" else dev_scope or {})
+        or record["makerUsername"].casefold() != maker_username.casefold()
+    ):
+        raise WorkdayConnectModeError(
+            "Workday template mode does not match the selected Dev target and maker."
+        )
+    if realm == "dev":
+        return
+    identity = target_identity or {}
+    agent = scope.get("agent") or {}
+    if (
+        realm not in {"test", "prod"}
+        or str(identity.get("sourceAgentId") or "").casefold() != record["agentId"].casefold()
+        or str(identity.get("tenantId") or "").casefold() != record["tenantId"].casefold()
+        or not identity.get("almFamilyId") or not identity.get("commitSha")
+        or str(agent.get("schemaName") or "").casefold() not in {
+            record["schemaName"].casefold(), f'{record["schemaName"]}_{realm}'.casefold(),
+        }
+        or any(
+            str(observed or "").casefold() != str(identity.get(key) or "").casefold()
+            or not observed
+            for key, observed in (
+                ("environmentId", scope.get("environmentId")),
+                ("tenantId", scope.get("entraTenantId")),
+                ("agentId", agent.get("botId")),
+                ("agentSchemaName", agent.get("schemaName")),
+            )
+        )
+    ):
+        raise WorkdayConnectModeError(
+            "The promoted target does not match the Dev-derived template mode and deployment identity."
+        )
+
+
 def validate_mode_record(record: object, *, allow_legacy: bool = False) -> None:
     if not isinstance(record, dict) or record.get("mode") not in {
         "hybrid", "non-hybrid", "unknown",
     }:
         raise WorkdayConnectModeError("Workday template mode is invalid.")
+    if "reason" in record and (
+        not isinstance(record["reason"], str) or not record["reason"].strip()
+    ):
+        raise WorkdayConnectModeError("Workday template mode has an invalid diagnostic.")
     for key in ("agentId", "environmentId", "schemaName", "tenantId", "ring"):
         if key == "tenantId" and record["mode"] == "unknown" and record.get(key) is None:
             continue

@@ -266,8 +266,8 @@ def test_non_hybrid_preflight_needs_no_dataverse_or_package(tmp_path, monkeypatc
     }
     _run(tmp_path)
     assert len(observed) == 2
-    with pytest.raises(WorkdayConnectStoreError, match="through Runtime only"):
-        WorkdayConnectStore(tmp_path).require_supported_template_mode()
+    WorkdayConnectStore(tmp_path).require_supported_template_mode()
+    WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="maker-validation")
     WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="connections")
     WorkdayConnectStore(tmp_path).require_supported_template_mode(phase_id="runtime")
     with pytest.raises(preflight.WorkdayConnectPreflightError, match="Complete the Microsoft Entra"):
@@ -403,7 +403,7 @@ def test_non_hybrid_controller_requires_shared_native_readiness(tmp_path, monkey
         assert observed == ["workday-da:setup-readiness"]
 
 
-def test_non_hybrid_cli_blocks_maker_validation_before_migration_or_flow_operations(tmp_path, monkeypatch, capsys):
+def test_non_hybrid_cli_keeps_runtime_prerequisite_for_maker_validation(tmp_path, monkeypatch, capsys):
         import workday_connect as controller
 
         _write_foundation(tmp_path)
@@ -416,13 +416,18 @@ def test_non_hybrid_cli_blocks_maker_validation_before_migration_or_flow_operati
             "workday_connect.py", "--root", str(tmp_path), "record-validation",
             "--evidence-file", str(tmp_path / "unused.json"),
         ])
-        monkeypatch.setattr(controller, "_ensure_migration_baseline", _forbidden)
-        monkeypatch.setitem(controller._COMMAND_HANDLERS, "record-validation", _forbidden)
+        monkeypatch.setattr(controller, "_ensure_migration_baseline", lambda *_a: None)
+        (tmp_path / "unused.json").write_text(json.dumps({
+            "testUserCategory": "maker", "outcome": "passed",
+            "timestamp": "2026-06-01T10:00:00Z",
+        }), encoding="utf-8")
+        monkeypatch.setattr(controller, "_run_final_readiness", _forbidden)
         with pytest.raises(SystemExit) as raised:
             controller.main()
         assert raised.value.code == 1
-        assert "through Runtime only" in capsys.readouterr().err
-        assert store.load()["phases"] == before
+        assert "runtime" in capsys.readouterr().err.lower()
+        assert store.load()["phases"]["runtime"] == before["runtime"]
+        assert "maker-smoke-test" not in store.load()["phases"]["maker-validation"]["completedActions"]
 
 
 def test_saved_hybrid_mode_cannot_be_borrowed_for_another_dev_agent(tmp_path):
@@ -480,7 +485,8 @@ def test_non_hybrid_preflight_can_resume_after_temporary_unknown_mode(tmp_path, 
 
 
 @pytest.mark.parametrize("realm", ["test", "prod"])
-def test_promotion_retains_dev_mode_without_reclassification(tmp_path, monkeypatch, realm):
+@pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])
+def test_promotion_retains_dev_mode_without_reclassification(tmp_path, monkeypatch, realm, mode):
         from tests.scripts.test_workday_connect_realms import (
             _identity, _record_dev, TEST_AGENT_ID, TEST_ENVIRONMENT_ID, TEST_URL,
         )
@@ -489,9 +495,10 @@ def test_promotion_retains_dev_mode_without_reclassification(tmp_path, monkeypat
         store = WorkdayConnectStore(tmp_path)
         store.initialize()
         _record_dev(store)
+        store.merge_section("operators", {"powerPlatformMaker": {"username": MAKER}})
         scope = store.load()["scope"]
         record = {
-            "mode": "hybrid", "topicSchemas": workday_mode_topics(scope["agent"]["schemaName"], "hybrid"), "realm": "dev",
+            "mode": mode, "topicSchemas": workday_mode_topics(scope["agent"]["schemaName"], mode), "realm": "dev",
             "agentId": scope["agent"]["botId"], "schemaName": scope["agent"]["schemaName"],
             "environmentId": scope["environmentId"], "tenantId": scope["entraTenantId"],
             "ring": scope["ring"], "makerUsername": MAKER,
@@ -516,6 +523,30 @@ def test_promotion_retains_dev_mode_without_reclassification(tmp_path, monkeypat
         assert store.load()["phases"] == before
 
 
+def test_native_mode_allows_rediscovery_but_not_work_on_incomplete_promoted_identity(tmp_path, monkeypatch):
+        from tests.scripts.test_workday_connect_realms import _record_dev
+
+        store = WorkdayConnectStore(tmp_path)
+        store.initialize()
+        _record_dev(store)
+        dev_scope = copy.deepcopy(store.load()["scope"])
+        state = store.load()
+        state["operators"] = {"powerPlatformMaker": {"username": MAKER}}
+        state["templateMode"] = {
+            "mode": "non-hybrid",
+            "topicSchemas": workday_mode_topics(dev_scope["agent"]["schemaName"]), "realm": "dev",
+            "agentId": dev_scope["agent"]["botId"], "schemaName": dev_scope["agent"]["schemaName"],
+            "environmentId": dev_scope["environmentId"], "tenantId": dev_scope["entraTenantId"],
+            "ring": dev_scope["ring"], "makerUsername": MAKER,
+        }
+        state["activeTargetRealm"] = "test"
+        state["targets"]["test"] = {"identity": {}}
+        monkeypatch.setattr(store, "load", lambda: state)
+        store.require_supported_template_mode()
+        with pytest.raises(WorkdayConnectStoreError, match="promoted target"):
+            store.require_supported_template_mode(phase_id="maker-validation")
+
+
 @pytest.mark.parametrize("changes", [
         {"mode": "non-hybrid", "flowCount": 1},
         {"mode": "hybrid", "flowCount": 0},
@@ -535,12 +566,27 @@ def test_invalid_mode_evidence_cannot_be_persisted(tmp_path, changes):
         assert "templateMode" not in store.load()
 
 
-def test_non_hybrid_does_not_convert_existing_hybrid_progress(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ready", [False, True])
+def test_non_hybrid_does_not_convert_existing_hybrid_progress(tmp_path, monkeypatch, ready):
     _write_foundation(tmp_path, dataverse_url=ENV_URL)
     store = WorkdayConnectStore(tmp_path)
     store.initialize()
+    store.merge_section("scope", {
+        "agent": {"botId": BOT_ID, "schemaName": SCHEMA},
+        "environmentId": "agent-environment", "entraTenantId": "tenant-id", "ring": "prod",
+    })
+    store.merge_section("operators", {
+        "powerPlatformMaker": {"username": MAKER, "tenantId": "tenant-id"},
+    })
     store.complete_action("preflight", "verify-target", evidence={"outcome": "passed"})
     store.set_phase_status("preflight", "complete")
+    if ready:
+        from workday_connect_model import PHASE_REQUIRED_ACTIONS
+        from tests.scripts.test_workday_connect_store import _complete_phase
+
+        for phase in ("entra", "workday-admin", "connections", "runtime", "maker-validation"):
+            _complete_phase(store, phase, set(PHASE_REQUIRED_ACTIONS[phase]))
+        assert store.status()["status"] == "ready"
     before = copy.deepcopy(store.load())
     monkeypatch.setattr(preflight, "read_dev_template_mode", lambda *_a, **_kw: _observe("non-hybrid"))
     for _attempt in range(2):
@@ -548,6 +594,12 @@ def test_non_hybrid_does_not_convert_existing_hybrid_progress(tmp_path, monkeypa
             _run(tmp_path, store=store)
         assert store.load()["phases"] == before["phases"]
         assert store.load()["scope"] == before["scope"]
+        assert store.status()["continuationBlocked"]
+        assert store.status()["status"] != "ready"
+        assert "hybrid progress" in store.status()["blocker"]["summary"]
+        for phase in (None, "runtime", "maker-validation"):
+            with pytest.raises(WorkdayConnectStoreError, match="hybrid progress"):
+                store.require_supported_template_mode(phase_id=phase)
 
 
 def test_hybrid_mode_metadata_preserves_ready_and_validation_fingerprints(tmp_path):
@@ -570,6 +622,26 @@ def test_hybrid_mode_metadata_preserves_ready_and_validation_fingerprints(tmp_pa
     assert before["phases"] == after["phases"]
     assert validation_input_fingerprint(after, "workday-da:setup-readiness") == fingerprint
     store.require_supported_template_mode()
+
+
+@pytest.mark.parametrize("realm", ["dev", "test", "prod"])
+def test_native_phase_summary_describes_only_applicable_operations(realm):
+    from workday_connect_model import default_state, next_phase_summary
+
+    state = default_state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+    state["activeTargetRealm"] = realm
+    preflight = " ".join(next_phase_summary(state)["whatHappens"])
+    assert "Dataverse" not in preflight and "package" not in preflight
+    for phase in ("preflight", "entra", "workday-admin", "connections"):
+        state["phases"][phase]["status"] = "complete"
+    runtime = " ".join(next_phase_summary(state)["whatHappens"])
+    assert "flows" not in runtime and "permissions" not in runtime
+    if realm != "dev":
+        assert "read-only" in runtime
+        assert "enable the Workday topics" not in runtime
+    else:
+        assert "enable the Workday topics" in runtime
 
 
 @pytest.mark.parametrize("mode", ["hybrid", "non-hybrid"])

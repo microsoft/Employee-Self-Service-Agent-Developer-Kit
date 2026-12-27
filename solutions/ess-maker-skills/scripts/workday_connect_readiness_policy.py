@@ -228,3 +228,40 @@ def manual_evidence_for(
 ) -> tuple[tuple[str, str], ...]:
     policy = CHECKPOINT_POLICIES.get(checkpoint_id)
     return policy.manual_evidence if policy is not None else ()
+
+
+def required_profiles(state: Mapping, phase_id: str) -> tuple[str, ...]:
+    from workday_connect_mode import is_non_hybrid
+
+    if not is_non_hybrid(state):
+        return PHASE_REQUIRED_PROFILES[phase_id]
+    return {
+        "preflight": ("workday-da:setup-readiness",),
+        "entra": (),
+        "workday-admin": ("workday-da:external-prerequisites",),
+        "connections": (),
+        "runtime": ("workday-da:post-agent-wiring",),
+        "maker-validation": ("workday-da:final",),
+    }[phase_id]
+
+
+def profile_policy(profile_name: str, state: Mapping) -> ProfilePolicy:
+    from workday_connect_mode import is_non_hybrid
+
+    policy = PROFILE_POLICIES[profile_name]
+    if not is_non_hybrid(state):
+        return policy
+    applicable = {name for phase in PHASE_ORDER for name in required_profiles(state, phase)}
+    if profile_name not in applicable:
+        raise ValueError(f"{profile_name} is not applicable to non-hybrid Workday Connect.")
+    if profile_name != "workday-da:final":
+        return policy
+    native_checkpoints = {"WD-REST-001"}
+    for name in applicable - {profile_name}:
+        native_checkpoints.update(PROFILE_POLICIES[name].checkpoints)
+    return ProfilePolicy(
+        phase_id=policy.phase_id,
+        checkpoints=tuple(key for key in policy.checkpoints if key in native_checkpoints),
+        families=policy.families,
+        clients=tuple(client for client in policy.clients if client != "dataverse"),
+    )

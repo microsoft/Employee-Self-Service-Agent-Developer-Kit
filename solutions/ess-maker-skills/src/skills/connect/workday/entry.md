@@ -84,8 +84,8 @@ Stop immediately without creating Workday state or entering a lifecycle.
 For `gptagent_copilotforemployeeselfservicehr`, first satisfy the entry
 prerequisites above. If they are already satisfied, skip Setup entirely even
 when `connect_ready` is false. Then read
-`src/skills/connect/workday/SKILL.md` and follow it. That lifecycle uses
-`WD-DA-PKG-001`. Do not create CEA Workday lifecycle state or run
+`src/skills/connect/workday/SKILL.md` and follow it. Hybrid uses
+`WD-DA-PKG-001`; non-hybrid does not require a package check. Do not create CEA Workday lifecycle state or run
 `WD-PKG-001`: DA packages share some Workday connection-reference names with
 CEA, so the CEA package fingerprint is not an architecture discriminator.
 Preserve explicit Test or Production intent so the lifecycle can run

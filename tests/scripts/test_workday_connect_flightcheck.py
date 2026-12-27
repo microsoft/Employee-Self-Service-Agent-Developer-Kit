@@ -36,6 +36,27 @@ def test_native_attachment_manual_requires_binding_not_hybrid_only_actions(confi
     assert _manual_accepted(state, "WD-DA-ATTACH-001", {}) is (confirmed is True)
 
 
+@pytest.mark.parametrize("section", ["templateMode", "devScope", "targetIdentity"])
+def test_native_final_fingerprint_tracks_dev_mode_and_deployment(section):
+    from copy import deepcopy
+    from workday_connect_flightcheck import validation_input_fingerprint
+
+    state = _state()
+    state["templateMode"] = {"mode": "non-hybrid"}
+    state["targets"]["dev"] = {"scope": {"environmentId": "source"}}
+    state["targets"]["test"] = {"identity": {"commitSha": "old-commit"}}
+    state["activeTargetRealm"] = "test"
+    previous = validation_input_fingerprint(state, "workday-da:final")
+    changed = deepcopy(state)
+    if section == "templateMode":
+        changed["templateMode"]["agentId"] = "different-source"
+    elif section == "devScope":
+        changed["targets"]["dev"]["scope"]["environmentId"] = "different-source"
+    else:
+        changed["targets"]["test"]["identity"]["commitSha"] = "new-commit"
+    assert validation_input_fingerprint(changed, "workday-da:final") != previous
+
+
 def _state():
     from workday_connect_model import default_state
 
@@ -59,10 +80,10 @@ def _state():
     return state
 
 
-def _contract(*, status: str = "Passed", profile: str = PROFILE):
-    from workday_connect_flightcheck import PROFILE_POLICIES
+def _contract(*, status: str = "Passed", profile: str = PROFILE, state=None):
+    from workday_connect_readiness_policy import profile_policy
 
-    policy = PROFILE_POLICIES[profile]
+    policy = profile_policy(profile, state or {})
     context = {
         "realm": "dev",
         "environmentId": "environment-id",
@@ -72,6 +93,9 @@ def _contract(*, status: str = "Passed", profile: str = PROFILE):
         "agentSchemaName": "contoso_agent",
         "agentId": "bot-id",
     }
+    if state is not None:
+        from workday_connect_flightcheck import _agent_context
+        context = _agent_context(state)
     return {
         "schemaVersion": "flightcheck.result.v2",
         "profile": profile,

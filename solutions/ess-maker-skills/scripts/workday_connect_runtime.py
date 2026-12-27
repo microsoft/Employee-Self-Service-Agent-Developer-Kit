@@ -29,8 +29,8 @@ from install_workday_da_extension import (
     ensure_pac_auth,
     resolve_pac_executable,
 )
-from workday_connect_model import load_catalog, plan_hash, template_mode_matches_scope
-from workday_connect_mode import is_non_hybrid, validate_mode_record
+from workday_connect_model import load_catalog, plan_hash
+from workday_connect_mode import WorkdayConnectModeError, is_non_hybrid, validate_native_mode_target
 from workday_connect_auth import (
     WorkdayConnectIdentityError,
     require_identity,
@@ -512,18 +512,17 @@ def _runtime_discovery_context(
     non_hybrid = is_non_hybrid(state)
     if non_hybrid:
         mode = state["templateMode"]
-        validate_mode_record(mode)
         maker = str((operators.get("powerPlatformMaker") or {}).get("username") or "")
-        if (
-            realm != "dev" or not template_mode_matches_scope(mode, {
+        try:
+            validate_native_mode_target(mode, {
                 **scope, "environmentId": environment_id, "entraTenantId": tenant_id,
                 "agent": {**agent, "botId": bot_id},
-            })
-            or mode["makerUsername"].casefold() != maker.casefold()
-        ):
-            raise WorkdayConnectRuntimeError(
-                "Workday template mode does not match the selected Dev target and maker."
+            }, realm=realm, maker_username=maker,
+                dev_scope=((state.get("targets") or {}).get("dev") or {}).get("scope"),
+                target_identity=target_identity,
             )
+        except WorkdayConnectModeError as exc:
+            raise WorkdayConnectRuntimeError(str(exc)) from exc
     package_flavor = (
         None if non_hybrid else _required_text(scope, "packageFlavor", "Workday package flavor")
     )

@@ -11,6 +11,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from tests.mocks.agentbuilder_connectivity import workday_mode_topics
 
 
 def _state():
@@ -462,11 +463,12 @@ def promoted_verification(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("realm", ["test", "prod"])
 @pytest.mark.parametrize("same_environment", [False, True])
+@pytest.mark.parametrize("non_hybrid", [False, True])
 @pytest.mark.parametrize("operation", [
     "verify_topic_activation", "verify_agent_binding", "verify_runtime_template_wiring",
 ])
 def test_promoted_verification_reads_actual_target_without_local_topic_ids(
-    tmp_path, promoted_verification, realm, same_environment, operation,
+    tmp_path, promoted_verification, realm, same_environment, operation, non_hybrid,
 ):
     import workday_connect_agent as agent
     from agentbuilder import derive_environment_host
@@ -479,6 +481,26 @@ def test_promoted_verification_reads_actual_target_without_local_topic_ids(
     state["activeTargetRealm"] = realm
     state["targets"][realm] = target
     state["scope"]["agent"]["schemaName"] = new_schema
+    if non_hybrid:
+        source = state["targets"]["dev"]["identity"]
+        state["targets"]["dev"]["scope"] = {
+            "agent": {"botId": source["agentId"], "schemaName": source["agentSchemaName"]},
+            "environmentId": source["environmentId"], "entraTenantId": source["tenantId"],
+            "ring": "prod",
+        }
+        state["templateMode"] = {
+            "mode": "non-hybrid",
+            "topicSchemas": workday_mode_topics(source["agentSchemaName"]), "realm": "dev",
+            "agentId": source["agentId"], "schemaName": source["agentSchemaName"],
+            "environmentId": source["environmentId"], "tenantId": source["tenantId"],
+            "ring": "prod", "makerUsername": "maker@example.com",
+        }
+        state["scope"]["dataverseUrl"] = target["identity"]["environmentUrl"] = ""
+        for before_name, after_name in (
+            ("WorkdaySystemGetCommonExecution", "WorkdaySystemReadSOAPExecution"),
+            ("WorkdaySystemGetRESTExecution", "WorkdaySystemWriteSOAPExecution"),
+        ):
+            payload.update(json.loads(json.dumps(payload).replace(before_name, after_name)))
     if same_environment:
         source = state["targets"]["dev"]["identity"]
         target["identity"].update(
@@ -487,6 +509,8 @@ def test_promoted_verification_reads_actual_target_without_local_topic_ids(
         state["scope"].update(
             environmentId=source["environmentId"], dataverseUrl=source["environmentUrl"],
         )
+        if non_hybrid:
+            state["scope"]["dataverseUrl"] = target["identity"]["environmentUrl"] = ""
     payload.update(json.loads(json.dumps(payload).replace(old_schema, new_schema)))
     before = foundation_path.read_bytes()
     state_before = json.dumps(state, sort_keys=True)

@@ -28,6 +28,7 @@ from agentbuilder import (
     validate_environment_host,
 )
 from workday_connect_model import TARGET_IDENTITY_FIELDS, load_catalog
+from workday_connect_mode import is_non_hybrid
 from workday_connect_store import WorkdayConnectStore
 
 
@@ -164,6 +165,7 @@ def _environment_candidates(
     environment_id: str | None,
     environment_url: str | None,
     environment_selector: str | None,
+    non_hybrid: bool = False,
 ) -> list[tuple[str, str, str]]:
     requested_id = (
         _normalize_guid(environment_id, "Target environment ID")
@@ -197,9 +199,9 @@ def _environment_candidates(
             continue
         id_counts[normalized_id] = id_counts.get(normalized_id, 0) + 1
         try:
-            candidate_url = _environment_url_from_inventory(
-                [environment],
-                normalized_id,
+            candidate_url = (
+                "" if non_hybrid and not requested_url and not selector.startswith("https://")
+                else _environment_url_from_inventory([environment], normalized_id)
             )
         except WorkdayConnectRealmError:
             if requested_id:
@@ -227,7 +229,7 @@ def _candidate_labels(
     candidates: list[tuple[str, str, str]],
 ) -> str:
     labels = [
-        display_name or environment_url
+        display_name or environment_url or _environment_id_value
         for _environment_id_value, environment_url, display_name in candidates
     ]
     return ", ".join(sorted(dict.fromkeys(labels), key=str.casefold))
@@ -244,6 +246,7 @@ def discover_realm_target(
     environment_url: str,
     expected_source_family_id: str = "",
     catalog: Mapping[str, Any] | None = None,
+    non_hybrid: bool = False,
 ) -> dict[str, str]:
     normalized_realm = str(realm or "").casefold()
     if normalized_realm not in {"test", "prod"}:
@@ -259,7 +262,10 @@ def discover_realm_target(
         environment_id,
         "Target environment ID",
     )
-    normalized_environment_url = _normalize_environment_url(environment_url)
+    normalized_environment_url = (
+        _normalize_environment_url(environment_url)
+        if environment_url or not non_hybrid else ""
+    )
 
     realms = source_client.get_realms(normalized_source_id)
     if not _matches_realm(realms.get("routeRealm"), DEV_REALM):
@@ -454,6 +460,8 @@ def _discover_promoted_realm_identity(
     environment_loader: Callable[..., list[dict[str, Any]]] = list_environments,
 ) -> tuple[dict[str, str], str]:
     state = store.load()
+    if is_non_hybrid(state):
+        store.require_supported_template_mode()
     dev_target = state["targets"]["dev"]
     if not isinstance(dev_target, Mapping):
         raise WorkdayConnectRealmError(
@@ -542,6 +550,7 @@ def _discover_promoted_realm_identity(
             environment_id=environment_id,
             environment_url=environment_url,
             environment_selector=environment_selector,
+            non_hybrid=is_non_hybrid(state),
         )
         explicit_selection = bool(
             environment_id or environment_url or environment_selector
@@ -578,6 +587,7 @@ def _discover_promoted_realm_identity(
                         expected_source_family_id=str(
                             source_identity.get("almFamilyId") or ""
                         ),
+                        non_hybrid=is_non_hybrid(state),
                     )
                 )
             except AgentBuilderHTTPError as exc:
@@ -679,7 +689,8 @@ def revalidate_active_realm_target(
         for key in TARGET_IDENTITY_FIELDS
     }
     missing = [
-        key for key, value in approved_identity.items() if not value
+        key for key, value in approved_identity.items()
+        if not value and not (key == "environmentUrl" and is_non_hybrid(state))
     ]
     if missing:
         raise WorkdayConnectRealmError(

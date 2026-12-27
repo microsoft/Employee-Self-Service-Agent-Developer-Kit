@@ -18,8 +18,7 @@ from agentbuilder import (
     derive_environment_host, environment_id_from_host, ring_from_environment_host,
     validate_environment_host,
 )
-from workday_connect_mode import is_non_hybrid, validate_mode_record
-from workday_connect_model import template_mode_matches_scope
+from workday_connect_mode import is_non_hybrid, validate_mode_record, validate_native_mode_target
 
 from .agent_scope import active_agent, validate_agent_slug
 from .da_checks import resolve_setup_checkpoint
@@ -95,20 +94,20 @@ def _configure(runner, args):
     if getattr(args, "profile", None) in {
         "workday-da:setup-readiness", "workday-da:external-prerequisites",
         "workday-da:post-agent-wiring",
+        "workday-da:final",
     } and mode is not None:
         validate_mode_record(mode)
         if mode["mode"] == "unknown":
             raise ValueError("Workday template mode is unknown; retry native Connect Preflight.")
         non_hybrid_native_profile = mode["mode"] == "non-hybrid"
-        if non_hybrid_native_profile and (
-            runner.validation_context.get("realm") != "dev"
-            or not template_mode_matches_scope(mode, {
+        if non_hybrid_native_profile:
+            source = runner.config.get("templateModeSource") or {}
+            validate_native_mode_target(mode, {
                 "agent": selected, "environmentId": env_id,
                 "entraTenantId": tenant_id, "ring": ring,
-            })
-            or mode["makerUsername"].casefold() != account.casefold()
-        ):
-            raise ValueError("Workday template mode does not match the selected Dev target and maker.")
+            }, realm=runner.validation_context.get("realm"), maker_username=account,
+                dev_scope=source.get("devScope"), target_identity=source.get("targetIdentity"),
+            )
     if not non_hybrid_native_profile and (
         args.environment_url or (getattr(args, "profile", None) and runner.env_url)
     ):
@@ -443,8 +442,14 @@ def run_maker_diagnostics(args, config) -> RunResult:
         if getattr(args, "no_telemetry", False):
             command.append("--no-telemetry")
         runner.rerun_command = subprocess.list2cmdline(command)
+    native_policy = None
+    if profile and is_non_hybrid(config):
+        from workday_connect_readiness_policy import profile_policy
+
+        native_policy = profile_policy(profile, config)
     requested, specs, aliases = plan_da_checks(
         checkpoint=checkpoint, profile=profile, local=scope == "local", scope=scope,
+        profile_checkpoints=native_policy.checkpoints if native_policy else None,
     )
     runner.da_explicit_selection = bool(checkpoint or profile)
     wanted = frozenset(spec.key for spec in specs)
@@ -493,7 +498,7 @@ def run_maker_diagnostics(args, config) -> RunResult:
                 "reason": "" if authenticated and available.get(client, False)
                 else "The required client did not complete verified authentication.",
             }
-            for client in sorted(profile_requirements(profile).clients)
+            for client in sorted(native_policy.clients if native_policy else profile_requirements(profile).clients)
         }
     else:
         result.overall = maker_diagnostic_outcome(result)
