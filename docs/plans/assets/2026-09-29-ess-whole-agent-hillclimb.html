@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESS Whole-Agent Hill-Climb</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #6b7280; --line: #9aa1ab;
+    --accent: #b45309; --accent-soft: #fde9cf;
+    --sandbox: #2563eb; --sandbox-soft: #e5edff;
+    --studio: #7c3aed; --studio-soft: #efe7fd;
+    --tune: #047857; --tune-soft: #d1fae5;   /* weight fine-tune path */
+    --panel: #f6f7f9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161a; --fg: #e8eaed; --muted: #9aa1ab; --line: #6b7280;
+      --accent: #f0a44e; --accent-soft: #3a2a12;
+      --sandbox: #7aa2ff; --sandbox-soft: #172236;
+      --studio: #b794f6; --studio-soft: #241733;
+      --tune: #34d399; --tune-soft: #0f2f24;
+      --panel: #1c1f25;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a; --fg: #e8eaed; --muted: #9aa1ab; --line: #6b7280;
+    --accent: #f0a44e; --accent-soft: #3a2a12;
+    --sandbox: #7aa2ff; --sandbox-soft: #172236;
+    --studio: #b794f6; --studio-soft: #241733;
+    --tune: #34d399; --tune-soft: #0f2f24;
+    --panel: #1c1f25;
+  }
+  html, body { background: var(--bg); color: var(--fg); }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; padding: 24px 16px 48px; }
+  main { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; font-size: 0.95rem; }
+  figure { margin: 0 0 28px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px 22px; margin: 18px 0 8px; font-size: 0.85rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; color: var(--fg); }
+  .swatch { width: 26px; height: 0; border-top-width: 3px; border-top-style: solid; display: inline-block; }
+  .box { width: 14px; height: 14px; border-radius: 3px; display: inline-block; border: 1.5px solid; }
+  .note { background: var(--panel); border-left: 3px solid var(--tune); padding: 12px 16px; border-radius: 6px; font-size: 0.9rem; margin-top: 22px; }
+  .note b { color: var(--fg); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ESS agent — whole-agent RLE hill climb (instructions <em>and</em> weights)</h1>
+  <p class="sub">Two climbs, one sandbox. Instruction wins port back as text; the weight-tuned model lands as an MCP server that both the M365 Copilot Declarative Agent and the Copilot Studio agent call into.</p>
+
+  <figure>
+    <svg viewBox="0 0 1020 720" role="img" aria-label="Whole-agent hill-climb: the ESS world is mirrored into a frontier-tuning RLE. An instruction/rubric climb produces refined instructions that port back to the Copilot Studio author, which publishes to M365 Copilot as a Declarative Agent. In parallel, a weight fine-tune climb produces a tuned model exposed as an MCP server; both the Declarative Agent and the Copilot Studio agent call that MCP tool at inference time. A shared baseline-and-compare stage with a held-out split and denominator check gates both climbs.">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        <marker id="a-studio" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--studio)"/></marker>
+        <marker id="a-tune" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--tune)"/></marker>
+        <marker id="a-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker>
+      </defs>
+
+      <!-- ===== LEFT: authoring + published surfaces ===== -->
+      <rect x="14" y="80" width="216" height="632" rx="12" fill="var(--studio-soft)" stroke="var(--studio)" stroke-width="1.5"/>
+      <text x="122" y="104" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--studio)">Author &amp; published surfaces</text>
+
+      <!-- Copilot Studio author -->
+      <rect x="36" y="120" width="172" height="86" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="122" y="141" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Copilot Studio</text>
+      <text x="122" y="159" text-anchor="middle" font-size="10" fill="var(--muted)">authors instructions,</text>
+      <text x="122" y="174" text-anchor="middle" font-size="10" fill="var(--muted)">topics, KB, evals</text>
+      <text x="122" y="194" text-anchor="middle" font-size="10" fill="var(--tune)" font-weight="600">calls MCP tool</text>
+
+      <!-- publishes to -->
+      <line x1="122" y1="206" x2="122" y2="232" stroke="var(--studio)" stroke-width="1.8" marker-end="url(#a-studio)"/>
+      <text x="176" y="223" text-anchor="middle" font-size="9.5" fill="var(--studio)">publishes to</text>
+
+      <!-- M365 Copilot DA -->
+      <rect x="36" y="234" width="172" height="86" rx="8" fill="var(--studio-soft)" stroke="var(--studio)" stroke-width="1.8"/>
+      <text x="122" y="255" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--studio)">M365 Copilot</text>
+      <text x="122" y="272" text-anchor="middle" font-size="10.5" fill="var(--fg)">Declarative Agent</text>
+      <text x="122" y="289" text-anchor="middle" font-size="10" fill="var(--muted)">the live runtime surface</text>
+      <text x="122" y="308" text-anchor="middle" font-size="10" fill="var(--tune)" font-weight="600">calls MCP tool</text>
+
+      <!-- KB + evals -->
+      <rect x="36" y="336" width="172" height="40" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="122" y="361" text-anchor="middle" font-size="11" fill="var(--fg)">Knowledge base · eval sets</text>
+
+      <!-- shared MCP tool (tuned model) -->
+      <rect x="36" y="470" width="172" height="82" rx="8" fill="var(--tune-soft)" stroke="var(--tune)" stroke-width="2"/>
+      <text x="122" y="493" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--tune)">Tuned model — MCP server</text>
+      <text x="122" y="511" text-anchor="middle" font-size="10" fill="var(--fg)">shared tool, one endpoint</text>
+      <text x="122" y="527" text-anchor="middle" font-size="10" fill="var(--muted)">called by DA and Studio</text>
+      <text x="122" y="543" text-anchor="middle" font-size="10" fill="var(--muted)">at inference time</text>
+
+      <!-- re-validate -->
+      <rect x="36" y="638" width="172" height="58" rx="7" fill="var(--bg)" stroke="var(--studio)" stroke-width="1.5"/>
+      <text x="122" y="662" text-anchor="middle" font-size="11" fill="var(--fg)">Re-validate + approve</text>
+      <text x="122" y="679" text-anchor="middle" font-size="10" fill="var(--muted)">real evals · maker gate</text>
+
+      <!-- MCP tool -> both surfaces (inference-time calls) -->
+      <path d="M108 470 C 100 400, 100 340, 100 322" fill="none" stroke="var(--tune)" stroke-width="1.8" marker-end="url(#a-tune)"/>
+      <path d="M140 470 C 150 260, 150 220, 150 208" fill="none" stroke="var(--tune)" stroke-width="1.8" marker-end="url(#a-tune)"/>
+      <text x="196" y="430" text-anchor="middle" font-size="9" fill="var(--tune)">invoked per request</text>
+
+      <!-- ===== CENTER: RLE sandbox ===== -->
+      <rect x="260" y="40" width="520" height="620" rx="14" fill="var(--sandbox-soft)" stroke="var(--sandbox)" stroke-width="1.8" stroke-dasharray="7 5"/>
+      <text x="520" y="64" text-anchor="middle" font-size="13" font-weight="700" fill="var(--sandbox)">frontier-tuning RLE — whole-workspace sandbox</text>
+
+      <!-- mirror world -->
+      <rect x="286" y="92" width="150" height="96" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="361" y="114" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Mirrored world</text>
+      <text x="361" y="134" text-anchor="middle" font-size="10.5" fill="var(--muted)">env.md + skills</text>
+      <text x="361" y="152" text-anchor="middle" font-size="10.5" fill="var(--sandbox)">train samples</text>
+      <text x="361" y="170" text-anchor="middle" font-size="10.5" fill="var(--accent)">held-out samples</text>
+
+      <!-- shared baseline / compare -->
+      <rect x="286" y="214" width="150" height="86" rx="8" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.8"/>
+      <text x="361" y="236" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent)">baseline + compare</text>
+      <text x="361" y="256" text-anchor="middle" font-size="10" fill="var(--fg)">evaluate · per-rubric</text>
+      <text x="361" y="272" text-anchor="middle" font-size="10" fill="var(--fg)">denominator = sent?</text>
+      <text x="361" y="288" text-anchor="middle" font-size="10" fill="var(--muted)">held-out delta gate</text>
+
+      <!-- ---- CLIMB 1: instructions ---- -->
+      <rect x="470" y="96" width="288" height="150" rx="10" fill="none" stroke="var(--studio)" stroke-width="1.5"/>
+      <text x="614" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--studio)">Climb 1 — instructions / rubrics</text>
+
+      <rect x="490" y="130" width="118" height="46" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="549" y="151" text-anchor="middle" font-size="11" fill="var(--fg)">skills refine</text>
+      <text x="549" y="167" text-anchor="middle" font-size="9.5" fill="var(--muted)">rubrics refine</text>
+
+      <rect x="628" y="130" width="110" height="46" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="683" y="151" text-anchor="middle" font-size="11" fill="var(--fg)">refine detail</text>
+      <text x="683" y="167" text-anchor="middle" font-size="9.5" fill="var(--muted)">preview → apply</text>
+
+      <rect x="490" y="192" width="248" height="42" rx="7" fill="var(--studio-soft)" stroke="var(--studio)" stroke-width="1.4"/>
+      <text x="614" y="218" text-anchor="middle" font-size="10.5" fill="var(--fg)">refined instruction text (a new skill version)</text>
+
+      <!-- ---- CLIMB 2: weights ---- -->
+      <rect x="470" y="330" width="288" height="196" rx="10" fill="none" stroke="var(--tune)" stroke-width="1.5"/>
+      <text x="614" y="350" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--tune)">Climb 2 — weight fine-tune</text>
+
+      <rect x="490" y="364" width="118" height="50" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="549" y="385" text-anchor="middle" font-size="11" fill="var(--fg)">tune start</text>
+      <text x="549" y="401" text-anchor="middle" font-size="9.5" fill="var(--muted)">whole workspace</text>
+
+      <rect x="628" y="364" width="110" height="50" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="683" y="385" text-anchor="middle" font-size="11" fill="var(--fg)">evaluate tuned</text>
+      <text x="683" y="401" text-anchor="middle" font-size="9.5" fill="var(--muted)">vs baseline</text>
+
+      <rect x="490" y="430" width="248" height="80" rx="8" fill="var(--tune-soft)" stroke="var(--tune)" stroke-width="1.6"/>
+      <text x="614" y="452" text-anchor="middle" font-size="11" font-weight="700" fill="var(--tune)">tuned model artifact</text>
+      <text x="614" y="472" text-anchor="middle" font-size="10" fill="var(--fg)">days on fungible capacity ·</text>
+      <text x="614" y="487" text-anchor="middle" font-size="10" fill="var(--fg)">baseline ≠ tuned base (not like-for-like)</text>
+      <text x="614" y="503" text-anchor="middle" font-size="10" fill="var(--muted)">wrapped as a plugin →</text>
+
+      <!-- budget strip -->
+      <rect x="286" y="574" width="472" height="62" rx="8" fill="var(--panel)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 4"/>
+      <text x="522" y="598" text-anchor="middle" font-size="11" font-weight="600" fill="var(--fg)">iteration + wall-clock budget · smoke-test --limit 1 · re-upload samples after every rubric change</text>
+      <text x="522" y="618" text-anchor="middle" font-size="10" fill="var(--muted)">both climbs share the held-out split and the denominator check — a win is a gated win or it does not leave the sandbox</text>
+
+      <!-- ===== RIGHT: report ===== -->
+      <rect x="812" y="214" width="192" height="180" rx="10" fill="var(--panel)" stroke="var(--line)" stroke-width="1.4"/>
+      <text x="908" y="238" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">Quality report</text>
+      <text x="908" y="262" text-anchor="middle" font-size="10.5" fill="var(--muted)">per-rubric right / wrong</text>
+      <text x="908" y="280" text-anchor="middle" font-size="10.5" fill="var(--muted)">instr. delta vs weight delta</text>
+      <text x="908" y="298" text-anchor="middle" font-size="10.5" fill="var(--muted)">token-cost delta</text>
+      <line x1="828" y1="312" x2="988" y2="312" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3"/>
+      <text x="908" y="334" text-anchor="middle" font-size="10.5" fill="var(--fg)">maker chooses what</text>
+      <text x="908" y="352" text-anchor="middle" font-size="10.5" fill="var(--fg)">to port back:</text>
+      <text x="908" y="372" text-anchor="middle" font-size="10" fill="var(--studio)">text</text>
+      <text x="936" y="372" text-anchor="middle" font-size="10" fill="var(--muted)">and / or</text>
+      <text x="978" y="372" text-anchor="middle" font-size="10" fill="var(--tune)">plugin</text>
+
+      <!-- ===== ARROWS ===== -->
+      <!-- mirror in -->
+      <g color="var(--line)">
+        <line x1="204" y1="190" x2="284" y2="130" stroke="currentColor" stroke-width="1.6" marker-end="url(#a)"/>
+        <line x1="204" y1="306" x2="284" y2="150" stroke="currentColor" stroke-width="1.5" marker-end="url(#a)"/>
+        <line x1="204" y1="364" x2="284" y2="240" stroke="currentColor" stroke-width="1.5" marker-end="url(#a)"/>
+      </g>
+      <text x="244" y="150" text-anchor="middle" font-size="10" fill="var(--muted)">mirror in</text>
+
+      <!-- baseline feeds both climbs -->
+      <g color="var(--accent)">
+        <line x1="436" y1="238" x2="488" y2="165" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#a-accent)"/>
+        <line x1="436" y1="278" x2="488" y2="388" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#a-accent)"/>
+      </g>
+
+      <!-- climb1 internal -->
+      <line x1="608" y1="153" x2="626" y2="153" stroke="var(--line)" stroke-width="1.4" marker-end="url(#a)"/>
+      <line x1="614" y1="176" x2="614" y2="190" stroke="var(--line)" stroke-width="1.4" marker-end="url(#a)"/>
+      <!-- climb1 result back to compare (gate) -->
+      <path d="M490 213 C 420 213, 400 260, 400 300" fill="none" stroke="var(--studio)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-studio)"/>
+      <text x="430" y="205" text-anchor="middle" font-size="9.5" fill="var(--studio)">gate on held-out</text>
+
+      <!-- climb2 internal -->
+      <line x1="608" y1="388" x2="626" y2="388" stroke="var(--line)" stroke-width="1.4" marker-end="url(#a)"/>
+      <line x1="614" y1="414" x2="614" y2="428" stroke="var(--line)" stroke-width="1.4" marker-end="url(#a)"/>
+      <!-- climb2 result back to compare -->
+      <path d="M490 470 C 420 470, 400 360, 400 302" fill="none" stroke="var(--tune)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a-tune)"/>
+      <text x="430" y="360" text-anchor="middle" font-size="9.5" fill="var(--tune)">gate on held-out</text>
+
+      <!-- compare -> report -->
+      <path d="M436 258 C 700 258, 810 290, 810 300" fill="none" stroke="var(--line)" stroke-width="1.4" marker-end="url(#a)"/>
+
+      <!-- PORT BACK: instructions (text) -> Copilot Studio author -->
+      <path d="M490 205 C 250 150, 220 150, 210 160" fill="none" stroke="var(--studio)" stroke-width="2" marker-end="url(#a-studio)"/>
+      <text x="336" y="92" text-anchor="middle" font-size="10.5" fill="var(--studio)" font-weight="600">port instructions back (text) → Studio → DA</text>
+
+      <!-- PORT BACK: tuned model -> MCP server -->
+      <path d="M490 486 C 300 505, 240 508, 210 508" fill="none" stroke="var(--tune)" stroke-width="2.2" marker-end="url(#a-tune)"/>
+      <text x="336" y="470" text-anchor="middle" font-size="10.5" fill="var(--tune)" font-weight="600">expose tuned model as MCP server</text>
+
+      <!-- report -> re-validate (subtle) -->
+      <path d="M908 394 C 908 700, 300 706, 212 686" fill="none" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#a)"/>
+    </svg>
+    <figcaption>The same mirrored world feeds two climbs that share one <b>baseline + compare</b> gate (held-out split, denominator check). <b>Climb 1</b> refines instruction text, which ports back to the <b>Copilot Studio</b> author and is <b>published to M365 Copilot as a Declarative Agent</b> (the live runtime surface). <b>Climb 2</b> runs <code>tune start</code> across the whole workspace and exposes the tuned model as an <b>MCP server</b> — one shared tool that <b>both the Declarative Agent and the Copilot Studio agent call at inference time</b> (green). The maker reads one report comparing an instruction-delta against a weight-delta (and token cost) and chooses to port back text, the MCP tool, or both.</figcaption>
+  </figure>
+
+  <div class="legend">
+    <span><i class="box" style="border-color: var(--studio); background: var(--studio-soft);"></i> Copilot Studio → M365 Copilot DA</span>
+    <span><i class="box" style="border-color: var(--sandbox); background: var(--sandbox-soft);"></i> frontier-tuning RLE</span>
+    <span><i class="box" style="border-color: var(--accent); background: var(--accent-soft);"></i> shared gate (held-out)</span>
+    <span><i class="box" style="border-color: var(--tune); background: var(--tune-soft);"></i> tuned model as MCP server</span>
+    <span><i class="swatch" style="border-top-color: var(--studio);"></i> instruction port-back</span>
+    <span><i class="swatch" style="border-top-color: var(--tune);"></i> MCP tool path</span>
+  </div>
+
+  <div class="note">
+    <b>What the MCP assumption unlocks:</b> weight fine-tuning was previously a sandbox-only demo because a tuned frontier model had nowhere to run. Exposing it as an <b>MCP server</b> gives it one shared landing spot — the same tool is called by the <b>M365 Copilot Declarative Agent</b> (the published surface) and by the <b>Copilot Studio</b> agent, so Climb 2 becomes a real deliverable, not just a chart. The caveats from the runbook still hold and belong in the report: tuning is <b>whole-workspace</b> (no per-skill scope — disable other skills to isolate one), it runs for <b>days</b>, and the baseline model is <b>not</b> the tuned base, so the comparison is not like-for-like and must be labelled as such.
+  </div>
+</main>
+</body>
+</html>

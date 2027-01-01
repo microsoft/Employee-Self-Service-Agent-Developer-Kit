@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ESS Cowork plugin architecture</title>
+<style>
+  :root {
+    --fg: #1b1f24;
+    --bg: #ffffff;
+    --muted: #6b7280;
+    --accent: #b45309;
+    --repo-a: #eef2ff;
+    --repo-a-border: #6366f1;
+    --repo-b: #ecfdf5;
+    --repo-b-border: #059669;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --fg: #e6e8eb;
+      --bg: #14171a;
+      --muted: #9aa1aa;
+      --accent: #f0a858;
+      --repo-a: #1e2240;
+      --repo-a-border: #818cf8;
+      --repo-b: #112d24;
+      --repo-b-border: #34d399;
+    }
+  }
+  :root[data-theme="dark"] {
+    --fg: #e6e8eb;
+    --bg: #14171a;
+    --muted: #9aa1aa;
+    --accent: #f0a858;
+    --repo-a: #1e2240;
+    --repo-a-border: #818cf8;
+    --repo-b: #112d24;
+    --repo-b-border: #34d399;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 24px 16px 40px;
+  }
+  figure { margin: 0 auto; max-width: 1100px; }
+  svg { width: 100%; height: auto; max-width: 100%; }
+  figcaption {
+    margin-top: 14px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
+    max-width: 900px;
+  }
+  h1 {
+    font-size: 18px;
+    max-width: 900px;
+    margin: 0 auto 20px;
+  }
+</style>
+</head>
+<body>
+<h1>ESS Cowork plugin: request path and auth legs</h1>
+<figure>
+  <svg viewBox="0 0 1180 560" role="img" aria-label="A user request flows from Cowork through a plugin skill and MCP connector into an MCP gateway in ESSVivaCopilot, which calls Work IQ over A2A to reach the fixed Employee Self Service Core agent; two separate auth legs are called out, Cowork-to-gateway using OAuthPluginVault and gateway-to-Work-IQ still to be spiked.">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+      </marker>
+    </defs>
+
+    <!-- repo boundary: this repo (plugin) -->
+    <rect x="30" y="60" width="330" height="220" rx="10" fill="var(--repo-a)" stroke="var(--repo-a-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="46" y="82" font-size="12" fill="var(--repo-a-border)" font-weight="600">Employee-Self-Service-Agent-Developer-Kit (this repo)</text>
+
+    <!-- repo boundary: ESSVivaCopilot -->
+    <rect x="420" y="60" width="730" height="420" rx="10" fill="var(--repo-b)" stroke="var(--repo-b-border)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="436" y="82" font-size="12" fill="var(--repo-b-border)" font-weight="600">ESSVivaCopilot</text>
+
+    <!-- User -->
+    <rect x="46" y="260" width="120" height="50" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="106" y="290" font-size="13" text-anchor="middle">User</text>
+
+    <!-- Cowork -->
+    <rect x="200" y="260" width="140" height="50" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="270" y="282" font-size="13" text-anchor="middle">Copilot Cowork</text>
+    <text x="270" y="298" font-size="11" text-anchor="middle" fill="var(--muted)">plans the task</text>
+
+    <!-- Plugin box (skill + connector) -->
+    <rect x="60" y="100" width="280" height="120" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="200" y="122" font-size="13" text-anchor="middle" font-weight="600">ESS Cowork Plugin</text>
+    <rect x="76" y="136" width="240" height="34" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="196" y="157" font-size="11.5" text-anchor="middle">Skill: when/how to ask ESS</text>
+    <rect x="76" y="178" width="240" height="34" rx="6" fill="none" stroke="currentColor" stroke-width="1" />
+    <text x="196" y="199" font-size="11.5" text-anchor="middle">Connector: remote MCP server</text>
+
+    <!-- MCP Gateway -->
+    <rect x="460" y="100" width="300" height="130" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="610" y="122" font-size="13" text-anchor="middle" font-weight="600">ESS MCP Gateway</text>
+    <text x="610" y="140" font-size="11" text-anchor="middle" fill="var(--muted)">tool: ask_employee_self_service</text>
+    <text x="610" y="158" font-size="11" text-anchor="middle" fill="var(--muted)">fixed server-side agent ID</text>
+    <text x="610" y="176" font-size="11" text-anchor="middle" fill="var(--muted)">validates · authorizes · normalizes</text>
+    <text x="610" y="194" font-size="11" text-anchor="middle" fill="var(--muted)">(new service, this phase)</text>
+
+    <!-- Work IQ / A2A -->
+    <rect x="460" y="280" width="300" height="90" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+    <text x="610" y="302" font-size="13" text-anchor="middle" font-weight="600">Work IQ SDK</text>
+    <text x="610" y="320" font-size="11" text-anchor="middle" fill="var(--muted)">resolves agent · A2A client</text>
+    <text x="610" y="338" font-size="11" text-anchor="middle" fill="var(--muted)">(auth leg: to be spiked)</text>
+
+    <!-- ESS Core Agent -->
+    <rect x="860" y="280" width="250" height="90" rx="8" fill="none" stroke="var(--accent)" stroke-width="2" />
+    <text x="985" y="304" font-size="13" text-anchor="middle" font-weight="600" fill="var(--accent)">ESS Core Agent</text>
+    <text x="985" y="322" font-size="11" text-anchor="middle" fill="var(--muted)">Declarative Agent</text>
+    <text x="985" y="338" font-size="11" text-anchor="middle" fill="var(--muted)">(HR / IT added later)</text>
+
+    <!-- arrows: user -> cowork -->
+    <line x1="166" y1="285" x2="196" y2="285" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="181" y="277" font-size="10" text-anchor="middle">asks</text>
+
+    <!-- cowork -> plugin (up) -->
+    <line x1="270" y1="258" x2="200" y2="222" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="258" y="235" font-size="10" text-anchor="middle">selects tool</text>
+
+    <!-- plugin -> cowork return (down, offset) -->
+    <line x1="230" y1="222" x2="296" y2="258" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+    <text x="300" y="235" font-size="10" text-anchor="middle">result</text>
+
+    <!-- plugin connector -> gateway: leg 1 -->
+    <line x1="340" y1="160" x2="458" y2="160" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="399" y="145" font-size="10.5" text-anchor="middle" font-weight="600">tools/call</text>
+    <text x="399" y="178" font-size="10" text-anchor="middle" fill="var(--muted)">auth: OAuthPluginVault</text>
+
+    <!-- gateway return -->
+    <line x1="458" y1="198" x2="340" y2="198" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+    <text x="399" y="213" font-size="10" text-anchor="middle" fill="var(--muted)">normalized response</text>
+
+    <!-- gateway -> workiq: leg 2 -->
+    <line x1="610" y1="230" x2="610" y2="278" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="700" y="252" font-size="10.5" text-anchor="middle" font-weight="600">client.ask(prompt)</text>
+    <text x="700" y="266" font-size="10" text-anchor="middle" fill="var(--muted)">auth: backend leg, open</text>
+
+    <!-- workiq -> agent: A2A -->
+    <line x1="760" y1="325" x2="858" y2="325" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" />
+    <text x="809" y="310" font-size="10.5" text-anchor="middle" font-weight="600">A2A request</text>
+
+    <!-- agent -> workiq return -->
+    <line x1="858" y1="350" x2="760" y2="350" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+    <text x="809" y="365" font-size="10" text-anchor="middle" fill="var(--muted)">A2A response + citations</text>
+
+    <!-- workiq -> gateway return, drawn as part of leg2 reverse, re-using gateway box edge -->
+
+    <!-- auth leg callouts -->
+    <rect x="70" y="420" width="420" height="60" rx="8" fill="none" stroke="var(--repo-a-border)" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="90" y="440" font-size="11" fill="var(--repo-a-border)" font-weight="600">Auth leg A — Cowork ↔ Gateway</text>
+    <text x="90" y="458" font-size="10.5" fill="var(--muted)">OAuthPluginVault: user consents once, token stored in Enterprise Token Store</text>
+    <text x="90" y="472" font-size="10.5" fill="var(--muted)">(resolved — matches Cowork's supported connector auth types)</text>
+
+    <rect x="520" y="420" width="580" height="60" rx="8" fill="none" stroke="var(--repo-b-border)" stroke-width="1" stroke-dasharray="3 3" />
+    <text x="540" y="440" font-size="11" fill="var(--repo-b-border)" font-weight="600">Auth leg B — Gateway ↔ Work IQ / A2A</text>
+    <text x="540" y="458" font-size="10.5" fill="var(--muted)">No prior art in-repo; Sydney OBO guidance targets a different leg (Sydney → plugin backend)</text>
+    <text x="540" y="472" font-size="10.5" fill="var(--muted)">and doesn't apply here — this leg is Phase 1's open technical spike</text>
+  </svg>
+  <figcaption>
+    The plugin (built in this repo) and the gateway + agent (both in ESSVivaCopilot) are two
+    independently deployed boundaries connected by MCP. The request crosses two distinct auth
+    legs that must not be conflated: Cowork authenticates to the gateway with
+    <strong>OAuthPluginVault</strong> (Cowork's own connector auth schema), while the gateway's
+    outbound call through Work IQ to the Declarative Agent is a separate, still-unresolved
+    backend auth leg. The gateway always targets a fixed, server-side-configured agent
+    ID — Cowork can never choose which agent is invoked.
+  </figcaption>
+</figure>
+</body>
+</html>

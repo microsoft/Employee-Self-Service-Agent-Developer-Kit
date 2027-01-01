@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESS Instruction Hill-Climb</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --muted: #6b7280;
+    --line: #9aa1ab;
+    --accent: #b45309;      /* the gate — the load-bearing element */
+    --accent-soft: #fde9cf;
+    --sandbox: #2563eb;     /* frontier-tuning RLE boundary */
+    --sandbox-soft: #e5edff;
+    --studio: #7c3aed;      /* Copilot Studio boundary */
+    --studio-soft: #efe7fd;
+    --panel: #f6f7f9;
+  }
+  :root:not([data-theme="light"]) {
+    @media (prefers-color-scheme: dark) {
+      :root { }
+    }
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161a;
+      --fg: #e8eaed;
+      --muted: #9aa1ab;
+      --line: #6b7280;
+      --accent: #f0a44e;
+      --accent-soft: #3a2a12;
+      --sandbox: #7aa2ff;
+      --sandbox-soft: #172236;
+      --studio: #b794f6;
+      --studio-soft: #241733;
+      --panel: #1c1f25;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a;
+    --fg: #e8eaed;
+    --muted: #9aa1ab;
+    --line: #6b7280;
+    --accent: #f0a44e;
+    --accent-soft: #3a2a12;
+    --sandbox: #7aa2ff;
+    --sandbox-soft: #172236;
+    --studio: #b794f6;
+    --studio-soft: #241733;
+    --panel: #1c1f25;
+  }
+  html, body { background: var(--bg); color: var(--fg); }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+    padding: 24px 16px 48px;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; font-size: 0.95rem; }
+  figure { margin: 0 0 28px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px 22px; margin: 18px 0 8px; font-size: 0.85rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; color: var(--fg); }
+  .swatch { width: 26px; height: 0; border-top-width: 3px; border-top-style: solid; display: inline-block; }
+  .box { width: 14px; height: 14px; border-radius: 3px; display: inline-block; border: 1.5px solid; }
+  .note { background: var(--panel); border-left: 3px solid var(--accent); padding: 12px 16px; border-radius: 6px; font-size: 0.9rem; margin-top: 22px; }
+  .note b { color: var(--fg); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ESS agent — instruction / rubric hill-climb (Approach B)</h1>
+  <p class="sub">The RLE is an offline optimization sandbox. Only the instruction text crosses back into the live agent — and only after the gate passes.</p>
+
+  <figure>
+    <svg viewBox="0 0 1000 640" role="img" aria-label="Data-flow diagram: ESS agent instructions, knowledge base, and evaluations are mirrored into a frontier-tuning RLE sandbox where a held-out-split hill-climb loop refines instructions, an acceptance gate accepts or rolls back each candidate, and only winning instructions are ported back to Copilot Studio for re-validation.">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0L10 5L0 10z" fill="currentColor"/>
+        </marker>
+        <marker id="arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+          <path d="M0 0L10 5L0 10z" fill="var(--accent)"/>
+        </marker>
+        <marker id="arrow-studio" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+          <path d="M0 0L10 5L0 10z" fill="var(--studio)"/>
+        </marker>
+      </defs>
+
+      <!-- ===== LEFT: Copilot Studio (live agent) ===== -->
+      <rect x="16" y="60" width="196" height="520" rx="12" fill="var(--studio-soft)" stroke="var(--studio)" stroke-width="1.5"/>
+      <text x="114" y="86" text-anchor="middle" font-size="13" font-weight="700" fill="var(--studio)">Copilot Studio</text>
+      <text x="114" y="103" text-anchor="middle" font-size="11" fill="var(--muted)">live ESS agent</text>
+
+      <rect x="40" y="128" width="148" height="52" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="114" y="150" text-anchor="middle" font-size="12" fill="var(--fg)">Agent instructions</text>
+      <text x="114" y="167" text-anchor="middle" font-size="10.5" fill="var(--muted)">topic YAML / prompt</text>
+
+      <rect x="40" y="196" width="148" height="46" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="114" y="216" text-anchor="middle" font-size="12" fill="var(--fg)">Knowledge base</text>
+      <text x="114" y="232" text-anchor="middle" font-size="10.5" fill="var(--muted)">SharePoint / KB</text>
+
+      <rect x="40" y="258" width="148" height="46" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="114" y="278" text-anchor="middle" font-size="12" fill="var(--fg)">Evaluation sets</text>
+      <text x="114" y="294" text-anchor="middle" font-size="10.5" fill="var(--muted)">existing ESS evals</text>
+
+      <!-- re-validate landing -->
+      <rect x="40" y="486" width="148" height="66" rx="7" fill="var(--bg)" stroke="var(--studio)" stroke-width="1.6"/>
+      <text x="114" y="510" text-anchor="middle" font-size="12" fill="var(--fg)">Re-validate</text>
+      <text x="114" y="527" text-anchor="middle" font-size="10.5" fill="var(--muted)">against real evals,</text>
+      <text x="114" y="541" text-anchor="middle" font-size="10.5" fill="var(--muted)">maker approves push</text>
+
+      <!-- ===== MIDDLE: RLE sandbox ===== -->
+      <rect x="248" y="40" width="512" height="560" rx="14" fill="var(--sandbox-soft)" stroke="var(--sandbox)" stroke-width="1.8" stroke-dasharray="7 5"/>
+      <text x="504" y="64" text-anchor="middle" font-size="13" font-weight="700" fill="var(--sandbox)">frontier-tuning RLE — offline optimization sandbox</text>
+
+      <!-- mirror-in -->
+      <rect x="276" y="128" width="150" height="176" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="351" y="150" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Mirrored world</text>
+      <text x="351" y="172" text-anchor="middle" font-size="10.5" fill="var(--muted)">env.md instructions</text>
+      <text x="351" y="190" text-anchor="middle" font-size="10.5" fill="var(--muted)">skill + rubrics</text>
+      <line x1="292" y1="204" x2="410" y2="204" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3"/>
+      <text x="351" y="224" text-anchor="middle" font-size="10.5" fill="var(--sandbox)" font-weight="600">train split</text>
+      <text x="351" y="240" text-anchor="middle" font-size="10" fill="var(--muted)">refine sees this</text>
+      <text x="351" y="266" text-anchor="middle" font-size="10.5" fill="var(--accent)" font-weight="600">held-out split</text>
+      <text x="351" y="282" text-anchor="middle" font-size="10" fill="var(--muted)">gate judges on this</text>
+
+      <!-- the loop cluster -->
+      <text x="600" y="112" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--sandbox)">budgeted hill-climb loop</text>
+
+      <!-- refine -->
+      <rect x="470" y="128" width="128" height="54" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="534" y="150" text-anchor="middle" font-size="11.5" fill="var(--fg)">skills refine</text>
+      <text x="534" y="167" text-anchor="middle" font-size="10" fill="var(--muted)">rubrics refine</text>
+
+      <!-- re-upload + evaluate -->
+      <rect x="636" y="128" width="100" height="54" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="686" y="150" text-anchor="middle" font-size="11.5" fill="var(--fg)">evaluate</text>
+      <text x="686" y="167" text-anchor="middle" font-size="10" fill="var(--muted)">+ re-upload</text>
+
+      <!-- denominator check -->
+      <rect x="636" y="212" width="100" height="54" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.3"/>
+      <text x="686" y="234" text-anchor="middle" font-size="11" fill="var(--fg)">denominator</text>
+      <text x="686" y="250" text-anchor="middle" font-size="10" fill="var(--muted)">graded = sent?</text>
+
+      <!-- THE GATE -->
+      <rect x="452" y="300" width="284" height="96" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2.4"/>
+      <text x="594" y="324" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent)">acceptance gate</text>
+      <text x="594" y="345" text-anchor="middle" font-size="10.5" fill="var(--fg)">held-out delta &gt; 0</text>
+      <text x="594" y="361" text-anchor="middle" font-size="10.5" fill="var(--fg)">AND no per-rubric regression</text>
+      <text x="594" y="377" text-anchor="middle" font-size="10.5" fill="var(--fg)">AND denominator intact</text>
+
+      <!-- accept / reject -->
+      <rect x="470" y="430" width="120" height="52" rx="7" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.6"/>
+      <text x="530" y="452" text-anchor="middle" font-size="11.5" fill="var(--fg)">accept</text>
+      <text x="530" y="469" text-anchor="middle" font-size="10" fill="var(--muted)">keep new version</text>
+
+      <rect x="616" y="430" width="120" height="52" rx="7" fill="var(--bg)" stroke="var(--line)" stroke-width="1.4"/>
+      <text x="676" y="452" text-anchor="middle" font-size="11.5" fill="var(--fg)">reject</text>
+      <text x="676" y="469" text-anchor="middle" font-size="10" fill="var(--muted)">versions rollback</text>
+
+      <!-- budget -->
+      <rect x="452" y="512" width="284" height="60" rx="8" fill="var(--panel)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 4"/>
+      <text x="594" y="535" text-anchor="middle" font-size="11" font-weight="600" fill="var(--fg)">iteration + wall-clock budget</text>
+      <text x="594" y="553" text-anchor="middle" font-size="10" fill="var(--muted)">smoke-test --limit 1 before full eval · loops until budget or plateau</text>
+
+      <!-- ===== RIGHT: consolidated report ===== -->
+      <rect x="796" y="128" width="188" height="176" rx="10" fill="var(--panel)" stroke="var(--line)" stroke-width="1.4"/>
+      <text x="890" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">Quality report</text>
+      <text x="890" y="176" text-anchor="middle" font-size="10.5" fill="var(--muted)">per-rubric: right / wrong</text>
+      <text x="890" y="194" text-anchor="middle" font-size="10.5" fill="var(--muted)">baseline → best delta</text>
+      <text x="890" y="212" text-anchor="middle" font-size="10.5" fill="var(--muted)">what changed, what didn't</text>
+      <line x1="812" y1="228" x2="968" y2="228" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3"/>
+      <text x="890" y="250" text-anchor="middle" font-size="10.5" fill="var(--fg)">maker reviews →</text>
+      <text x="890" y="268" text-anchor="middle" font-size="10.5" fill="var(--fg)">approves port-back</text>
+
+      <!-- ============ ARROWS ============ -->
+      <!-- mirror in: studio -> sandbox -->
+      <g color="var(--line)">
+        <line x1="188" y1="154" x2="274" y2="160" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/>
+        <line x1="188" y1="219" x2="274" y2="196" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/>
+        <line x1="188" y1="281" x2="274" y2="250" stroke="currentColor" stroke-width="1.6" marker-end="url(#arrow)"/>
+      </g>
+      <text x="230" y="135" text-anchor="middle" font-size="10" fill="var(--muted)">mirror in</text>
+
+      <!-- loop internal flow -->
+      <g color="var(--line)">
+        <line x1="426" y1="200" x2="470" y2="165" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="598" y1="155" x2="634" y2="155" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="686" y1="182" x2="686" y2="210" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+      </g>
+      <text x="616" y="146" text-anchor="middle" font-size="9.5" fill="var(--muted)">re-upload</text>
+
+      <!-- into the gate -->
+      <g color="var(--accent)">
+        <line x1="660" y1="266" x2="620" y2="298" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+        <line x1="534" y1="182" x2="534" y2="298" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+      </g>
+      <text x="470" y="250" text-anchor="middle" font-size="9.5" fill="var(--accent)">candidate</text>
+
+      <!-- gate -> accept / reject -->
+      <g color="var(--accent)">
+        <line x1="560" y1="396" x2="536" y2="428" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+        <line x1="640" y1="396" x2="668" y2="428" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+      </g>
+      <text x="512" y="416" text-anchor="middle" font-size="9.5" fill="var(--accent)">pass</text>
+      <text x="700" y="416" text-anchor="middle" font-size="9.5" fill="var(--muted)">fail</text>
+
+      <!-- reject loops back to refine (next candidate) -->
+      <path d="M676 430 C 676 300, 770 250, 770 205 C 770 180, 620 175, 600 172" fill="none" stroke="var(--line)" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+      <text x="784" y="330" text-anchor="middle" font-size="9.5" fill="var(--muted)">next candidate</text>
+
+      <!-- accept -> report -->
+      <path d="M590 452 C 760 452, 890 360, 890 306" fill="none" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+
+      <!-- evaluate -> report (baseline + per-iter scores) -->
+      <line x1="736" y1="150" x2="794" y2="165" stroke="var(--line)" stroke-width="1.4" marker-end="url(#arrow)"/>
+      <text x="768" y="140" text-anchor="middle" font-size="9.5" fill="var(--muted)">scores</text>
+
+      <!-- port back: sandbox winning instructions -> studio re-validate -->
+      <path d="M470 456 C 300 456, 240 490, 190 512" fill="none" stroke="var(--studio)" stroke-width="2" marker-end="url(#arrow-studio)"/>
+      <text x="326" y="476" text-anchor="middle" font-size="10.5" fill="var(--studio)" font-weight="600">port winning instructions back</text>
+
+      <!-- report -> studio (maker approval loop, subtle) -->
+      <path d="M890 306 C 890 600, 340 610, 190 552" fill="none" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+    </svg>
+    <figcaption>Instructions, KB, and evals are mirrored into the RLE (dashed blue boundary). The loop refines instructions against the <b>train split</b> but the <b>acceptance gate</b> (amber) judges every candidate on the <b>held-out split</b> — plus a no-regression check and the graded-equals-sent denominator check — accepting into a new version or rolling back. Only instruction text that survived the gate crosses back to Copilot Studio (purple), where it is re-validated against the real ESS evals before the maker approves the push.</figcaption>
+  </figure>
+
+  <div class="legend">
+    <span><i class="box" style="border-color: var(--studio); background: var(--studio-soft);"></i> Copilot Studio (live agent)</span>
+    <span><i class="box" style="border-color: var(--sandbox); background: var(--sandbox-soft);"></i> frontier-tuning RLE (sandbox)</span>
+    <span><i class="box" style="border-color: var(--accent); background: var(--accent-soft);"></i> acceptance gate / overfit guard</span>
+    <span><i class="swatch" style="border-top-color: var(--studio);"></i> instruction port-back</span>
+    <span><i class="swatch" style="border-top-color: var(--accent);"></i> gated (candidate) path</span>
+  </div>
+
+  <div class="note">
+    <b>The one claim this diagram makes:</b> nothing reaches the live agent except instruction text that improved the <b>held-out</b> score without regressing any rubric — the train/held-out split and the gate are what stop the loop from overfitting to the eval set, which was the original concern. Weight fine-tuning is deliberately absent: it has nowhere to land in Copilot Studio.
+  </div>
+</main>
+</body>
+</html>
